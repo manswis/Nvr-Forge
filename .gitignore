@@ -1,0 +1,89 @@
+# ==============================================================================
+# NVR-Forge .gitignore
+# ==============================================================================
+
+# --- Sensitive Captures, APKs, Keys & Secrets (NEVER commit) ---
+*.pcap
+*.pcapng
+*.apk
+*.key
+*.pem
+.master.key
+.env
+.env.*
+!.env.example
+secrets/
+credentials*.json
+
+# --- NVR Runtime Data, Databases & Recordings ---
+data/
+storage/
+recordings/
+snapshots/
+logs/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.locked
+*.log
+*.pid
+*.sock
+
+# --- Media / Stream Artifacts ---
+*.mp4
+*.mkv
+*.ts
+*.h264
+*.h265
+*.hevc
+*.aac
+*.jpg
+*.jpeg
+!.github/**/*.jpg
+!.github/**/*.png
+
+# --- Phase 0b Spike & Temp Outputs ---
+spike/output/
+spike/recordings/
+tmp/
+
+# --- Downloaded Binaries (installed/verified in Dockerfile or local scripts) ---
+mediamtx
+tailwindcss
+tailwindcss-*
+
+# --- Python / FastAPI / Pytest ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+build/
+dist/
+.venv/
+venv/
+env/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+
+# --- Frontend Tooling ---
+node_modules/
+npm-debug.log*
+
+# --- macOS / Linux / Editors ---
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
