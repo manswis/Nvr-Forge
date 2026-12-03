@@ -1,0 +1,38 @@
+# Phase 0b Spike MediaMTX Configuration (Pinned baseline: v1.22.1)
+# Bind management & HTTP planes strictly to loopback; expose only WebRTC ICE.
+logLevel: info
+logDestinations: [stdout]
+
+rtsp: yes
+rtspAddress: 127.0.0.1:8554
+
+rtmp: no
+srt: no
+
+hls: yes
+hlsAddress: 127.0.0.1:8888
+
+webrtc: yes
+webrtcAddress: 127.0.0.1:8889
+webrtcLocalUDPAddress: :8555
+webrtcLocalTCPAddress: :8555
+
+api: yes
+apiAddress: 127.0.0.1:9997
+
+pathDefaults:
+  record: yes
+  recordPath: /tmp/nvr-forge-spike/%path/%Y-%m-%d_%H-%M-%S-%f
+  recordFormat: fmp4
+  recordSegmentDuration: 3m
+  recordDeleteAfter: 0s
+
+paths:
+  cam_1:
+    source: publisher
+
+  cam_1_live:
+    source: publisher
+    runOnDemand: ffmpeg -i rtsp://127.0.0.1:8554/cam_1 -c:v libx264 -preset ultrafast -tune zerolatency -c:a libopus -b:a 32k -f rtsp rtsp://127.0.0.1:8554/$MTX_PATH
+    runOnDemandRestart: yes
+    runOnDemandCloseAfter: 10s

@@ -1,0 +1,65 @@
+services:
+  nvr-forge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: nvr-forge
+    restart: unless-stopped
+    stop_grace_period: 15s
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      UMASK: "022"
+      TZ: "America/Toronto"
+      NVR_DATA_DIR: "/app/data"
+      NVR_STORAGE_DIR: "/storage"
+      NVR_PORT: "7799"
+      # Set your Debian host LAN IP and/or Tailscale IP (comma-separated) for WebRTC ICE over bridge:
+      NVR_WEBRTC_ADDITIONAL_HOSTS: "${NVR_WEBRTC_ADDITIONAL_HOSTS:-}"
+    ports:
+      # WebRTC media (SRTP ICE) bypasses Nginx HTTP and requires direct host UDP/TCP mapping:
+      - "8555:8555/udp"
+      - "8555:8555/tcp"
+      # HTTP :7799 is served over the external `isolated_lan` network to Nginx (like MKV-Forge).
+      # Uncomment below only if you want direct loopback/LAN HTTP without Nginx:
+      # - "127.0.0.1:7799:7799"
+    volumes:
+      - ./data:/app/data:rw
+      # On Debian USB storage mount, set e.g. /mnt/usbmedia/nvr:/storage:rw (ext4)
+      - ${NVR_STORAGE_PATH:-./storage}:/storage:rw
+    tmpfs:
+      - /tmp:size=512M,mode=1777
+      - /run/nvr-forge:size=32M,mode=0755
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      # `isolated_lan` connects cleanly to your Nginx proxy; `default` provides WAN DNS/egress for KP2P relays
+      - isolated_lan
+      - default
+
+  # Containerized Phase 0b / CI test & lint runner (run with: docker compose --profile test run --rm nvr-test)
+  nvr-test:
+    profiles: ["test"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: test
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./app:/app/app:ro
+      - ./spike:/app/spike:ro
+      - ./tests:/app/tests:ro
+      - ./pyproject.toml:/app/pyproject.toml:ro
+    command:
+      - /bin/sh
+      - -c
+      - "pytest --cov=app --cov-branch --cov-fail-under=95 && ruff check . && mypy app tests spike"
+
+networks:
+  isolated_lan:
+    external: true

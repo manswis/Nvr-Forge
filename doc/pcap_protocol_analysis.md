@@ -20,8 +20,9 @@
 | **Aliyun Log STS** | `tokens.dvr163.com` | `47.77.215.195:443` | HTTPS (TLS 1.3) | STS tokens for Aliyun diagnostic log upload (`AliLogClientHelper` — **not** user login) |
 | **Firmware OTA API** | `update.dvr163.com` | `:8088` / `:443` | HTTPS | Firmware version checks |
 | **Relay Locator API** | `ngw-cli-4.dvr163.com` | `47.251.143.58:80` | HTTP `80` (Plaintext) | Resolves regional relay IP, ports, `sid`, and `apconv`/`amconv` keys |
-| **Cam 1 Relay Nodes** | `80-225-228-13.kp2p.dvr163.com`<br>`161-118-184-0.kp2p.dvr163.com`<br>`161-118-183-133.kp2p.dvr163.com` | `:19000 / :19999` | TCP WebSocket (`ws://`) | Oracle Cloud relays carrying Cam 1 control & live H.265/AAC media |
-| **Cam 2 Relay Node** | `172-236-152-221.kp2p.dvr163.com` | `:19000 / :19999` | TCP WebSocket (`ws://`) | Relay node assigned to Cam 2 (`6116915405`) |
+| **Cam 1 Stage 1 Dispatchers** | `161-118-184-0.kp2p.dvr163.com`<br>`80-225-228-13.kp2p.dvr163.com` | `:19000` (`ws://`)<br>`:19001` (`wss://`) | Stage 1 relay dispatcher (`0x2d` → `0x10` redirect) |
+| **Cam 1 Stage 2 Media Nodes** | `161.118.183.133`, `130.210.56.26`,<br>`92.4.84.178`, `92.4.79.112`,<br>`137.23.34.188`, `141.148.222.156` | `:19999` (`ws://` only) | Dynamic Stage 2 relays carrying live H.265/AAC & `0x50` RPC |
+| **Cam 2 Relay Node** | `172-236-152-221.kp2p.dvr163.com` | `:19000` (`ws://`) / `:19001` (`wss://`) | Dispatcher assigned to Cam 2 (`6116915405`, `-1003` offline) |
 | **STUN Server** | Juancloud STUN | `14.17.121.21:3478` | UDP `3478` | NAT traversal probe (skipped for media because `forcetcp: 1`) |
 
 ---
@@ -118,8 +119,8 @@ def ngw_sign(dev_id: str, ch_count: int, extconv: int, r: int, timestamp: int) -
 }
 ```
 * **Important:** `clientV2` still returns HTTP `200 OK` with a relay IP and fresh `sid`/`apconv`/`amconv` **even when the target camera is offline**.
-* **Channel Keys (`apconv`, `adconv`, `amconv`):** Always read `amconv` (media stream key) and `apconv` (control key) directly from the `clientV2` JSON response rather than deriving `amconv` arithmetically.
-* **`sslport: 19001` (Untested TLS):** `clientV2` returns `sslport: 19001` alongside `tcpport: 19000`. Phase 0b spike will test whether the relay speaks the same WebSocket/KP2P framing over TLS (`wss://<ipv4>:19001`) to encrypt the camera-to-NVR leg.
+* **Channel Keys (`apconv`, `adconv`, `amconv`):** `apconv` is used strictly on the **Stage 1 Dispatcher** (`cmd=0x2d`), whereas **`amconv`** establishes the **Stage 2 Media & Control session** on the redirected media relay (`:19999`). Do **not** open a parallel `apconv` session on Stage 2 (`:19999`)—doing so disrupts the active `amconv` video stream.
+* **`sslport: 19001` (Live-Verified TLS on Stage 1 Dispatcher):** `wss://<dash-ip>.kp2p.dvr163.com:19001` works on Stage 1 Dispatcher (`clientV2` hosts). Redirected Stage 2 media relays (`cmd=0x10`, port `19999`) listen only on plain `ws://` at the returned `media_port`.
 * **`forcetcp: 1`:** Carrier-grade NAT (4G LTE); skip UDP hole-punching and connect over TCP WebSocket.
 
 ---
@@ -143,7 +144,7 @@ Server replies `HTTP/1.1 101 Switching Protocols` (`WebSocket-Server: uWebSocket
 | :--- | :--- | :--- | :--- |
 | `0x00` | `4 B` | `magic` | `ab bc cd de` |
 | `0x04` | `4 B` | `cmd` | `0x2d`/`0x10`/`0x16` probe, `0x24`/`0x25` bind, `0x14`/`0x15` hello, `0x11`/`0x12` ID, `0x2b` P2PK RPC, `0x13` media |
-| `0x08` | `4 B` | `version` | `1` |
+| `0x08` | `4 B` | `version` | **`1` in Big-Endian (`00 00 00 01`)** *(all other header fields are Little-Endian)* |
 | `0x0C` | `4 B` | `seq` | Rolling transaction ID |
 | `0x10` | `4 B` | `sid` | Camera session UID (`uint32` LE, e.g. `0x272e08b9`) |
 | `0x14` | `4 B` | `reserved` | `0` |
@@ -160,21 +161,30 @@ Server replies `HTTP/1.1 101 Switching Protocols` (`WebSocket-Server: uWebSocket
 | `0x10` | `4 B` | `result` | `int32` (`0` = OK, `-40` = busy slot, `-70` = unsupported node) |
 | `0x14` | `4 B` | `payload_len` | Byte length after 24-byte header |
 
-#### 4. Online vs. Offline Detection & Session Handshake Sequence
-1. **Relay Probe (`cmd=0x2d` → `0x10` / `0x16`) [Captured in `trueview_login_live_stream.pcapng`]:**
-   - Client sends `0x2d` (`40 B` payload: `uint32 0`, `uint32 conv_key`, 10-digit ID zero-padded to 32 bytes).
-   - **Online (`6233744713`):** Relay replies `cmd=0x10` with **`ecode=0`**.
-   - **Offline (`6116915405`):** Relay replies **`cmd=0x10` with `ecode=-1003`** followed by **`cmd=0x16` with `ecode=-381`**, and closes. *(Client must NOT start FFmpeg or create empty `.mp4` files; back off with exponential jitter.)*
-2. **Bind & Version Hello:**
-   - `C→S` `0x24` (`sid`) → `S→C` `0x25` (`ecode=0`).
-   - `C→S` `0x14` (`0x10`) → `S→C` `0x15` (`"25.2"` or `"118..."` ASCII).
-3. **`P2PK 0x0a` → `0x0b` Authentication (`64 Bytes`) — Capture-Verified:**
+#### 4. Two-Stage Relay Handoff, Online vs. Offline Detection & Handshake (Live-Verified)
+1. **Stage 1 Dispatcher Probe (`cmd=0x2d` → `0x10` / `0x16` on `apconv`, `:19000` / `:19001`):**
+   - Client connects WebSocket with **`key=<apconv>`** to Stage 1 (`clientV2` IP `:19000` `ws://` or `<dash-ip>.kp2p.dvr163.com:19001` `wss://`). *(Note: Stage 1 Dispatcher IPs do **not** listen on `:19999`.)*
+   - Client sends an **`80 B` `cmd=0x2d`** wire message: `32 B` IOT header (`ecode=-1`, **`payload_len=40`**) + `40 B` payload (`uint32 0`, `uint32 apconv`, 10-digit ID null-padded to `32 B`) + **`8 B` trailer (`01 00 00 00 01 00 00 00`)**.
+   - **Online (`6233744713`):** Dispatcher replies **`96 B` `cmd=0x10`** (`ecode=0`, `64 B` payload):
+     - `payload[0:4]`: `sid` (`uint32` LE)
+     - `payload[4:36]`: 10-digit device ID (null-padded `32 B`)
+     - `payload[36:40]`: `has_addr` (`uint32` LE = `1`)
+     - `payload[40:44]`: **`media_ipv4` in reversed byte order** (e.g. `85 b7 76 a1` → `161.118.183.133`)
+     - `payload[44:60]`: IPv6 / routing metadata (`16 B`)
+     - `payload[60:64]`: **`media_port` (`uint32` LE, observed `0x4e1f` = `19999`)**
+     - Client closes Stage 1 immediately after receiving `0x10`.
+   - **Offline (`6116915405`):** Dispatcher replies **`cmd=0x10` with `ecode=-1003`** (aborted in `~1.0s`; no Stage 2 connection is opened).
+2. **Stage 2 Bind & Version Hello (on redirected `<media_ipv4>:<media_port>` with `amconv`, NO `0x2d`):**
+   - Stage 2 nodes only listen on the returned `media_port` (`:19999` `ws://`, not `:19001`), and the client must **not** send `0x2d` on Stage 2.
+   - `C→S` `0x24` (`sid`, `ecode=-1`, empty payload) → `S→C` `0x25` (`ecode=0`).
+   - `C→S` `0x14` (`sid` + `uint32 0x10`) → `S→C` `0x15` (`"25.2"` or `"118..."` ASCII).
+3. **`P2PK 0x0a` → `0x0b` Authentication (`64 Bytes`) — Capture & Live-Verified:**
    - Payload = `AES-128-ECB(username_32B_zero_padded) + AES-128-ECB(password_32B_zero_padded)` using fixed key **`~!JUAN*&Vision-=`** (NoPadding).
-   - Verified byte-for-byte against `Frame 1834` in `trueview.pcapng`: `admin` encrypts to `c85f111a922abe0691cc43859ab119f3998a2144ca6a3e9306197b414157bbbd`.
-4. **Device ID Registration & Keepalive (`0x11` → `0x12`):**
+   - Uses the per-camera **`device_password`** (decrypted from `/device/device` `list_v3` when `monopoly == "1"`), which is distinct from the user's TrueCloud portal password. Wrong credentials fail fast with `P2PK 0x0b` `result=-20`.
+4. **Device ID Registration & Keepalive (`0x11` → `0x12`) — Verified Past `75s`:**
    - `0x11` sends 10-digit ID ASCII null-padded to `96` bytes (`0x60`). Relay replies `0x12` (`ecode=0`, `16 B`).
-   - **Observed Cloud-Relay Heartbeat (`trueview_login_live_stream.pcapng`):** The Android client repeated `cmd=0x11` (`96 B`) → `cmd=0x12` (`16 B`) every `~10s` (`timeout=60` in WebSocket URL), whereas `cmd=0x17`/`0x18` (`PING/PONG`) from `hiseeu-kp2p` was *not* observed on the cloud relay. Phase 0b spike will confirm keepalive behavior past `60s`.
-5. **Live Stream Request (`P2PK 0x1e` → `0x1f`) — Verified Across 5 Transitions:**
+   - Repeating `0x11` every `10s` keeps the live stream alive cleanly past the WebSocket URL `timeout=60` boundary (verified continuously for `75s` / `899` H.265 frames + `562` AAC frames).
+5. **Live Stream Request (`P2PK 0x1e` → `0x1f`) — Capture & Live-Verified (`SD` & `HD`):**
    - Payload = 3 `uint32`s (`12 B`): **`(channel, stream, action)`**:
      - `channel = 0` (Channel 0)
      - `stream = 0` (**Main HD** `2304×1296`) | `1` (**Sub SD** `800×448`)
@@ -188,7 +198,9 @@ Server replies `HTTP/1.1 101 Switching Protocols` (`WebSocket-Server: uWebSocket
 
 Wire layout for `P2PK 0x50` (`CMD_SETUP_REQ`) and `0x51` (`CMD_SETUP_RSP`):
 - Payload starts with `uint32 json_len` (`4 B` LE) followed by UTF-8 JSON (total buffer `2052 B` in app captures; JSON starts at `P2PK + 28`).
-- Queries unsupported nodes return `P2PK result = -70`, so request `CapabilitySet` first and query optional nodes independently.
+- Run `0x50` setup RPCs strictly on the **shared `amconv` Stage 2 socket**, never on a secondary `apconv` socket to `:19999`.
+- **Important Schema Detail:** **`"CapabilitySet"` is a top-level JSON key** (`{"IPCam": {"DeviceInfo": {}}, "CapabilitySet": {}, "Version": "2.1.0", "Method": "get", ...}`), not nested inside `"IPCam"`. Strip `"Authorization"` before persisting or logging decoded `0x51` responses.
+- Unsupported nodes return `P2PK result = -70`, so request `CapabilitySet` first and query optional nodes independently.
 
 #### Observed `CapabilitySet` (`T18185-A` / `C3-Q-APS-4G`, FW `4.6.24.5`)
 ```json
@@ -258,7 +270,8 @@ Inside `0xABBCCDDE` `cmd=0x13` binary WebSocket messages (multi-chunk frames exc
 | **Cloud Auth & Devices** | `https://openapi-dualstack.dvr163.com:443` | TCP `443` (HTTPS) | `/nonce?method=get`, `/user/user` (`login_v2`), `/device/device` (`list_v3`) |
 | **LAN Discovery** | `dc f1 23 37` / `<SOUP version="1.1">` | UDP `9014` / `9015` | Local camera search (`eseeid`) |
 | **Relay Locator** | `GET /address/clientV2?...` (`9an-ngw$app&*{ts}`) | TCP `80` (`ngw-cli-4.dvr163.com`) | Resolves relay `ipv4`, `sid`, `apconv`, `amconv` |
-| **WebSocket Tunnel** | `GET /index.html?key=<conv>&version=2...` | TCP `19999` (`*.kp2p.dvr163.com`) | Binary `0x02` WebSocket relay tunnel |
-| **Outer KP2P** | `0xABBCCDDE` (`32 B`) | WebSocket `0x02` | `0x2d`/`0x10` probe (`-1003` offline), `0x24`/`0x14`/`0x11` handshake, `0x2b` RPC, `0x13` media |
+| **Stage 1 Dispatcher WS** | `GET /index.html?key=<apconv>&version=2...` | `:19000` `ws://` / `:19001` `wss://` | `0x2d` (`80 B`, `ecode=-1`) → `0x10` (`-1003` offline or Stage 2 redirect) |
+| **Stage 2 Media WS** | `GET /index.html?key=<amconv>&version=2...` | `:19999` `ws://` (redirected host) | Starts at `0x24` (no `0x2d`), carries shared `0x50` RPC & H.265/AAC stream |
+| **Outer KP2P** | `0xABBCCDDE` (`32 B`, `version` BE `1`) | WebSocket `0x02` | `0x2d`/`0x10` probe, `0x24`/`0x14`/`0x11` handshake, `0x2b` RPC, `0x13` media |
 | **Inner P2PK** | `0x4B503250` (`"P2PK"`, `24 B`) | Inside `0x2b` / `0x13` | `0x0a` AES-128-ECB auth, `0x1e` `(ch, stream, action)`, `0x50` `IPCam 2.1.0` JSON |
 | **Media Frame** | `"NARF"` + `"MARF"` (`64 B` header) | Inside `0x13` | `MARF + 16` = `pts_ms` (`uint64`); `MARF + 64` = Annex-B `H265` / ADTS `AAC1` |
