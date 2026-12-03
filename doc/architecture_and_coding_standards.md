@@ -1,7 +1,7 @@
 # NVR Forge (`NVR-Forge`) — Software Architecture, Coding Standards & UI Design Specification
 
 > **Audience:** All Software Engineers, Contributors, Reviewers & Maintainers  
-> **Companion Documents:** [implementation_plan.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/implementation_plan.md) · [engineering_phases.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/engineering_phases.md) · [pcap_protocol_analysis.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/pcap_protocol_analysis.md)  
+> **Companion Documents:** [implementation_plan.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/implementation_plan.md) · [engineering_phases.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/engineering_phases.md) · [ui_design_and_layouts.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/ui_design_and_layouts.md) · [pcap_protocol_analysis.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/pcap_protocol_analysis.md)  
 > **Compliance Rule:** Every module, endpoint, background worker, and UI view merged into `NVR-Forge` must adhere strictly to this specification. Architecture, test coverage, and UI resilience are non-negotiable gates—never afterthoughts.
 
 ---

@@ -4,6 +4,7 @@
 > **Companion Protocol Spec:** [pcap_protocol_analysis.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/pcap_protocol_analysis.md)  
 > **Phase Playbook:** [engineering_phases.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/engineering_phases.md)  
 > **Architecture & Coding Standards:** [architecture_and_coding_standards.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/architecture_and_coding_standards.md)  
+> **UI/UX & Responsive Layouts:** [ui_design_and_layouts.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/ui_design_and_layouts.md)  
 > **Architecture Goal:** A **single-container, self-hosted NVR** (`linux/amd64`, `ghcr.io/manswis/nvr-forge`) modeled on **MKV-Forge** (`manswis/Mkv-Forge`) UI/UX and engineering standards, isolating the **recorder daemon** from the **web/UI server**, storing **control-plane state on internal disk** and **customizable rolling `fMP4` recordings on an external `ext4` USB 3.0 drive**.
 
 ---
