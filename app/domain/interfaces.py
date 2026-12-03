@@ -7,6 +7,14 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from app.domain.models import (
+    AuditEntry,
+    CameraRecord,
+    EventEntry,
+    RecordingClip,
+    UserRecord,
+)
+
 
 class Clock(Protocol):
     """Monotonic and UTC epoch clock abstraction for deterministic testing."""
@@ -80,4 +88,171 @@ class TsPacketSink(Protocol):
 
     def flush(self) -> None:
         """Flush buffered bytes if applicable."""
+        ...
+
+
+class FormHttpClient(Protocol):
+    """Async HTTP GET/POST/PATCH/DELETE abstraction for TrueCloud and MediaMTX APIs."""
+
+    async def get_json(
+        self,
+        url: str,
+        headers: dict[str, str],
+        timeout_sec: float,
+    ) -> tuple[int, str]:
+        """Execute HTTP GET and return ``(status_code, body_text)``."""
+        ...
+
+    async def post_form(
+        self,
+        url: str,
+        form_data: dict[str, str],
+        headers: dict[str, str],
+        timeout_sec: float,
+    ) -> tuple[int, str]:
+        """Execute URL-encoded HTTP POST and return ``(status_code, body_text)``."""
+        ...
+
+    async def request_json(
+        self,
+        method: str,
+        url: str,
+        body: dict[str, object] | None,
+        headers: dict[str, str],
+        timeout_sec: float,
+    ) -> tuple[int, str]:
+        """Execute JSON HTTP request (POST/PATCH/DELETE/GET) and return status & body."""
+        ...
+
+
+class SecretVault(Protocol):
+    """Authenticated encryption contract for storing credentials and webhook secrets at rest."""
+
+    def encrypt(self, plaintext: str) -> str:
+        """Encrypt UTF-8 plaintext into an authenticated versioned token."""
+        ...
+
+    def decrypt(self, ciphertext: str) -> str:
+        """Decrypt and verify integrity of a versioned vault token."""
+        ...
+
+
+class CameraRepository(Protocol):
+    """Persistence contract for camera records."""
+
+    def upsert(self, camera: CameraRecord) -> None:
+        """Insert or update a camera row keyed by id or (device_id, channel)."""
+        ...
+
+    def get_by_id(self, camera_id: str) -> CameraRecord | None:
+        """Return camera by primary ID or None if missing."""
+        ...
+
+    def list_all(self) -> list[CameraRecord]:
+        """Return all cameras sorted deterministically by name and channel."""
+        ...
+
+    def update_runtime_state(
+        self,
+        camera_id: str,
+        last_seen_at: str | None = None,
+        paused_until_utc: str | None = None,
+        last_error_code: str | None = None,
+        capabilities_json: str | None = None,
+        last_snapshot_path: str | None = None,
+    ) -> None:
+        """Update non-credential operational state columns for one camera."""
+        ...
+
+    def delete(self, camera_id: str) -> bool:
+        """Delete a camera row and return True if removed."""
+        ...
+
+
+class RecordingRepository(Protocol):
+    """Persistence contract for indexed fMP4 clips."""
+
+    def upsert_clip(self, clip: RecordingClip) -> None:
+        """Insert or update an indexed clip record."""
+        ...
+
+    def get_by_id(self, clip_id: str) -> RecordingClip | None:
+        """Fetch clip by primary ID or None."""
+        ...
+
+    def list_in_range(
+        self,
+        camera_id: str,
+        start_utc: str,
+        end_utc: str,
+    ) -> list[RecordingClip]:
+        """Return clips overlapping ``[start_utc, end_utc]`` ordered chronologically."""
+        ...
+
+    def set_locked(self, clip_id: str, locked: bool) -> bool:
+        """Toggle locked state on a clip; returns True if clip existed."""
+        ...
+
+    def list_expired_unlocked(self, camera_id: str, cutoff_utc: str) -> list[RecordingClip]:
+        """Return unlocked clips older than ``cutoff_utc`` ordered oldest-first."""
+        ...
+
+    def list_oldest_unlocked(self, limit: int) -> list[RecordingClip]:
+        """Return oldest unlocked clips across cameras for emergency quota pruning."""
+        ...
+
+    def delete_by_ids(self, clip_ids: list[str]) -> int:
+        """Delete clip metadata rows by ID list and return row count removed."""
+        ...
+
+
+class EventRepository(Protocol):
+    """Persistence contract for events, audit_log, and daily bandwidth telemetry."""
+
+    def append_event(self, ts_utc: str, camera_id: str | None, event_type: str, detail: str) -> None:
+        """Record an operational camera/storage lifecycle event."""
+        ...
+
+    def list_events(self, camera_id: str | None = None, limit: int = 100) -> list[EventEntry]:
+        """Return recent events optionally filtered by camera_id."""
+        ...
+
+    def append_audit(self, ts_utc: str, actor: str, action: str, target: str, detail: str) -> None:
+        """Record an immutable security audit entry."""
+        ...
+
+    def list_audit(self, limit: int = 100) -> list[AuditEntry]:
+        """Return newest audit log entries."""
+        ...
+
+    def add_bandwidth_usage(self, day_utc: str, camera_id: str, bytes_rx: int, clips_delta: int = 0) -> None:
+        """Atomically increment per-camera daily RX bytes and clip count."""
+        ...
+
+    def sum_bandwidth_since(self, camera_id: str, start_day_utc: str) -> int:
+        """Return cumulative bytes_rx from ``start_day_utc`` inclusive."""
+        ...
+
+
+class SettingsRepository(Protocol):
+    """Persistence contract for key/value configuration and web users."""
+
+    def get_setting(self, key: str) -> str | None:
+        """Fetch raw JSON/ciphertext string for setting ``key``."""
+        ...
+
+    def set_setting(self, key: str, value_json: str, updated_at: str) -> None:
+        """Insert or update setting ``key``."""
+        ...
+
+    def upsert_user(self, user: UserRecord) -> None:
+        """Insert or update user account."""
+        ...
+
+    def get_user_by_username(self, username: str) -> UserRecord | None:
+        """Look up user by exact unique username."""
+        ...
+
+    def count_users(self) -> int:
+        """Return number of configured local web accounts."""
         ...

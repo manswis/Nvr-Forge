@@ -1,0 +1,140 @@
+"""Parameterized SQLite repository implementing Domain RecordingRepository.
+
+Architectural Layer: Persistence Infrastructure.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+
+from app.db.database import SqliteDatabase
+from app.domain.errors import ValidationError
+from app.domain.models import RecordingClip
+
+
+def _row_to_clip(row: sqlite3.Row) -> RecordingClip:
+    """Convert SQLite row into immutable RecordingClip."""
+    return RecordingClip(
+        id=str(row["id"]),
+        camera_id=str(row["camera_id"]),
+        start_utc=str(row["start_utc"]),
+        end_utc=str(row["end_utc"]),
+        duration_sec=float(row["duration_sec"]),
+        size_bytes=int(row["size_bytes"]),
+        stream_type=int(row["stream_type"]),
+        codec=str(row["codec"]),
+        width=int(row["width"]),
+        height=int(row["height"]),
+        has_audio=bool(row["has_audio"]),
+        file_path=str(row["file_path"]),
+        is_locked=bool(row["is_locked"]),
+        status=str(row["status"]),
+    )
+
+
+class SqliteRecordingRepository:
+    """SQLite WAL repository for fMP4 segment metadata, range queries, and retention."""
+
+    def __init__(self, db: SqliteDatabase) -> None:
+        self._db = db
+
+    def upsert_clip(self, clip: RecordingClip) -> None:
+        """Insert or update recording metadata keyed on unique ``file_path``."""
+        sql = """
+        INSERT INTO recordings (
+            id, camera_id, start_utc, end_utc, duration_sec, size_bytes,
+            stream_type, codec, width, height, has_audio, file_path, is_locked, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(file_path) DO UPDATE SET
+            duration_sec = excluded.duration_sec,
+            size_bytes = excluded.size_bytes,
+            end_utc = excluded.end_utc,
+            is_locked = MAX(recordings.is_locked, excluded.is_locked),
+            status = excluded.status;
+        """
+        with self._db.transaction() as tx:
+            tx.execute(
+                sql,
+                (
+                    clip.id,
+                    clip.camera_id,
+                    clip.start_utc,
+                    clip.end_utc,
+                    clip.duration_sec,
+                    clip.size_bytes,
+                    clip.stream_type,
+                    clip.codec,
+                    clip.width,
+                    clip.height,
+                    int(clip.has_audio),
+                    clip.file_path,
+                    int(clip.is_locked),
+                    clip.status,
+                ),
+            )
+
+    def get_by_id(self, clip_id: str) -> RecordingClip | None:
+        """Return recording clip by ID or None if missing."""
+        with self._db.transaction() as tx:
+            row = tx.execute("SELECT * FROM recordings WHERE id = ?", (clip_id,)).fetchone()
+        return _row_to_clip(row) if row is not None else None
+
+    def list_in_range(
+        self,
+        camera_id: str,
+        start_utc: str,
+        end_utc: str,
+    ) -> list[RecordingClip]:
+        """Return chronologically ordered clips intersecting ``[start_utc, end_utc]``."""
+        sql = """
+        SELECT * FROM recordings
+        WHERE camera_id = ? AND end_utc >= ? AND start_utc <= ?
+        ORDER BY start_utc ASC;
+        """
+        with self._db.transaction() as tx:
+            rows = tx.execute(sql, (camera_id, start_utc, end_utc)).fetchall()
+        return [_row_to_clip(r) for r in rows]
+
+    def set_locked(self, clip_id: str, locked: bool) -> bool:
+        """Set or clear the lock bit on a clip; returns True if clip existed."""
+        with self._db.transaction() as tx:
+            cur = tx.execute(
+                "UPDATE recordings SET is_locked = ? WHERE id = ?",
+                (int(locked), clip_id),
+            )
+            return cur.rowcount > 0
+
+    def list_expired_unlocked(self, camera_id: str, cutoff_utc: str) -> list[RecordingClip]:
+        """Return unlocked clips ending strictly before ``cutoff_utc`` oldest-first."""
+        sql = """
+        SELECT * FROM recordings
+        WHERE camera_id = ? AND is_locked = 0 AND end_utc < ?
+        ORDER BY end_utc ASC;
+        """
+        with self._db.transaction() as tx:
+            rows = tx.execute(sql, (camera_id, cutoff_utc)).fetchall()
+        return [_row_to_clip(r) for r in rows]
+
+    def list_oldest_unlocked(self, limit: int) -> list[RecordingClip]:
+        """Return up to ``limit`` oldest unlocked clips globally for free-space enforcement."""
+        if limit <= 0:
+            raise ValidationError(f"limit must be positive, got {limit}")
+        sql = """
+        SELECT * FROM recordings
+        WHERE is_locked = 0
+        ORDER BY end_utc ASC
+        LIMIT ?;
+        """
+        with self._db.transaction() as tx:
+            rows = tx.execute(sql, (limit,)).fetchall()
+        return [_row_to_clip(r) for r in rows]
+
+    def delete_by_ids(self, clip_ids: list[str]) -> int:
+        """Delete recordings by parameterized ID list cleanly."""
+        if not clip_ids:
+            return 0
+        placeholders = ",".join("?" for _ in clip_ids)
+        sql = f"DELETE FROM recordings WHERE id IN ({placeholders})"
+        with self._db.transaction() as tx:
+            cur = tx.execute(sql, tuple(clip_ids))
+            return int(cur.rowcount)

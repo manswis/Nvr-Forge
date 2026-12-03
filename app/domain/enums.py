@@ -55,3 +55,38 @@ class CameraSessionOutcome(str, Enum):
     PLACEHOLDER_BUSY = "placeholder_busy"
     STREAM_STALLED = "stream_stalled"
     PROTOCOL_ERROR = "protocol_error"
+
+
+class RelayMode(str, Enum):
+    """Transport mode selected for camera stream acquisition."""
+
+    CLOUD_TCP = "cloud_tcp"
+    LAN_SOUP = "lan_soup"
+
+
+class RecordingStatus(str, Enum):
+    """Integrity state of an indexed fMP4 clip."""
+
+    COMPLETE = "complete"
+    PARTIAL = "partial"
+    CORRUPT = "corrupt"
+
+
+class CameraEventType(str, Enum):
+    """Normalized camera lifecycle and health event identifiers."""
+
+    ONLINE = "online"
+    OFFLINE_ECODE = "offline_ecode"
+    SLOT_BUSY = "slot_busy"
+    PAUSED_FOR_APP = "paused_for_app"
+    AUTH_FAILED = "auth_failed"
+    USB_OFFLINE = "usb_offline"
+    PTS_DRIFT = "pts_drift"
+    STALL_2X_SEGMENT = "stall_2x_segment"
+
+
+class UserRole(str, Enum):
+    """Web RBAC role levels."""
+
+    ADMIN = "admin"
+    VIEWER = "viewer"

@@ -1,0 +1,212 @@
+"""Exhaustive unit tests for MediaMTX YAML generation, ICE host discovery, and Control API."""
+
+from __future__ import annotations
+
+import json
+import socket
+from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
+
+from app.config import AppConstants
+from app.domain.errors import MediaServerError, ValidationError
+from app.services.http_client import HttpTransportError
+from app.services.mediamtx_manager import (
+    MediaMtxControlClient,
+    build_rtsp_url,
+    build_srt_publish_url,
+    detect_webrtc_ice_hosts,
+    generate_internal_secret,
+    render_mediamtx_config,
+    validate_camera_slug,
+)
+
+
+class FakeMediaMtxHttp:
+    """Stub FormHttpClient simulating MediaMTX v3 Control API responses and failures."""
+
+    def __init__(self, responses: Sequence[tuple[int, str] | Exception]) -> None:
+        self._responses = list(responses)
+        self.calls: list[tuple[str, str, dict[str, object] | None, dict[str, str]]] = []
+
+    async def get_json(
+        self,
+        url: str,
+        headers: dict[str, str],
+        timeout_sec: float,
+    ) -> tuple[int, str]:
+        assert timeout_sec > 0
+        self.calls.append(("GET", url, None, headers))
+        return self._next()
+
+    async def post_form(
+        self,
+        url: str,
+        form_data: dict[str, str],
+        headers: dict[str, str],
+        timeout_sec: float,
+    ) -> tuple[int, str]:  # pragma: no cover
+        raise NotImplementedError
+
+    async def request_json(
+        self,
+        method: str,
+        url: str,
+        body: dict[str, object] | None,
+        headers: dict[str, str],
+        timeout_sec: float,
+    ) -> tuple[int, str]:
+        assert timeout_sec > 0
+        self.calls.append((method, url, body, headers))
+        return self._next()
+
+    def _next(self) -> tuple[int, str]:
+        item = self._responses.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+@pytest.mark.unit
+def test_build_srt_publish_url_valid_and_rejects_unsafe_credentials() -> None:
+    """Builds MediaMTX SRT publish streamid and rejects separators/injection characters."""
+    url = build_srt_publish_url("cam_1", "nvr_internal", "abc-DEF_123")
+    assert url == "srt://127.0.0.1:8890?streamid=publish:cam_1:nvr_internal:abc-DEF_123"
+
+    for user, pw in (
+        ("bad:user", "pw"),
+        ("user", "p@ss"),
+        ("user", ""),
+        ("", "pw"),
+        ("user", "x" * 129),
+        ("user", "pw&streamid=evil"),
+    ):
+        with pytest.raises(ValidationError):
+            build_srt_publish_url("cam_1", user, pw)
+    with pytest.raises(ValidationError):
+        build_srt_publish_url("../x", "user", "pw")
+
+
+@pytest.mark.unit
+def test_validate_camera_slug_and_rtsp_url_encoding() -> None:
+    """Rejects traversal/shell chars and percent-encodes internal credentials safely."""
+    assert validate_camera_slug("  front_cam-01  ") == "front_cam-01"
+    for bad in ("", "../etc/passwd", "cam 1", "cam;rm", "a" * 65):
+        with pytest.raises(ValidationError):
+            validate_camera_slug(bad)
+
+    url_auth = build_rtsp_url("cam_1", "nvr_internal", "p@ss:w/ord")
+    assert url_auth == "rtsp://nvr_internal:p%40ss%3Aw%2Ford@127.0.0.1:8554/cam_1"
+    assert build_rtsp_url("cam_1") == "rtsp://127.0.0.1:8554/cam_1"
+
+
+@pytest.mark.unit
+def test_detect_webrtc_ice_hosts_filters_and_merges_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Includes LAN and Tailscale 100.64.0.0/10 IPs, ignores loopback/public/junk, honors CSV."""
+    hosts = detect_webrtc_ice_hosts(
+        extra_hosts_csv="192.168.1.50, 100.88.1.2, 192.168.1.50",
+        candidate_ips=["127.0.0.1", "0.0.0.0", "224.0.0.1", "192.168.1.50", "8.8.8.8", "not-ip"],
+    )
+    assert hosts == ["192.168.1.50", "100.88.1.2"]
+
+    with pytest.raises(ValidationError):
+        detect_webrtc_ice_hosts(extra_hosts_csv="not_an_ip", candidate_ips=[])
+
+    # Cover socket resolution success + OSError graceful fallback
+    monkeypatch.setattr(socket, "gethostbyname_ex", lambda _h: ("host", [], ["10.0.0.5"]))
+    assert detect_webrtc_ice_hosts() == ["10.0.0.5"]
+
+    def _boom(_h: str) -> object:
+        raise OSError("no resolver")
+
+    monkeypatch.setattr(socket, "gethostbyname_ex", _boom)
+    assert detect_webrtc_ice_hosts(extra_hosts_csv=" , ") == []
+
+
+@pytest.mark.unit
+def test_render_mediamtx_config_security_invariants_and_errors(tmp_path: Path) -> None:
+    """Renders 127.0.0.1 bindings, internal auth, fMP4 zero-delete, hook, and empty fallback."""
+    secret = generate_internal_secret()
+    assert len(secret) >= 24
+
+    cfg = render_mediamtx_config(
+        camera_ids=["1", "2"],
+        internal_password=secret,
+        storage_dir=tmp_path,
+        segment_sec=180,
+        webrtc_ice_hosts=["192.168.1.10", "100.64.0.5"],
+        segment_complete_cmd="/usr/bin/nvr-hook $MTX_SEGMENT_PATH",
+    )
+    assert "rtspAddress: 127.0.0.1:8554" in cfg
+    assert "apiAddress: 127.0.0.1:9997" in cfg
+    assert "rtmp: no" in cfg
+    assert "srt: yes" in cfg and "srtAddress: 127.0.0.1:8890" in cfg
+    assert "authMethod: internal" in cfg
+    assert "recordFormat: fmp4" in cfg
+    assert "recordDeleteAfter: 0s" in cfg
+    assert "runOnRecordSegmentComplete:" in cfg
+    assert "cam_1:" in cfg and "cam_1_live:" in cfg and "cam_2_live:" in cfg
+    assert AppConstants.MEDIAMTX_PATH_PREFIX == "cam_"
+
+    empty_cfg = render_mediamtx_config(camera_ids=[], internal_password="pw")
+    assert "all_others:" in empty_cfg
+
+    with pytest.raises(ValidationError):
+        render_mediamtx_config(["1"], "")
+    with pytest.raises(ValidationError):
+        render_mediamtx_config(["1"], "pw", segment_sec=0)
+
+
+@pytest.mark.unit
+async def test_mediamtx_control_client_upsert_patch_delete_list_and_errors() -> None:
+    """Covers POST add, 400/409->PATCH fallback, DELETE 200/404, list_paths, and error branches."""
+    with pytest.raises(ValidationError):
+        MediaMtxControlClient(internal_password="")
+
+    # Successful upsert (add=200 on raw, add=409->patch=200 on live) + delete (404 + 200) + list
+    http_ok = FakeMediaMtxHttp(
+        [
+            (200, "{}"),
+            (409, "exists"),
+            (200, "{}"),
+            (404, "not found"),
+            (200, "{}"),
+            (200, json.dumps({"items": [{"name": "cam_1"}]})),
+        ]
+    )
+    client = MediaMtxControlClient(internal_password="boot-secret", http_client=http_ok)
+    await client.upsert_camera_paths("1")
+    await client.delete_camera_paths("1")
+    listed = await client.list_paths()
+    assert listed == {"items": [{"name": "cam_1"}]}
+    assert all("Basic " in c[3]["Authorization"] for c in http_ok.calls)
+
+    # Error matrix across add, patch, delete, and list_paths
+    upsert_errors: tuple[Sequence[tuple[int, str] | Exception], ...] = (
+        [HttpTransportError("down")],
+        [(500, "boom")],
+        [(400, "exists"), HttpTransportError("patch net err")],
+        [(400, "exists"), (500, "patch bad")],
+    )
+    for responses in upsert_errors:
+        bad_upsert = MediaMtxControlClient("pw", http_client=FakeMediaMtxHttp(responses))
+        with pytest.raises(MediaServerError):
+            await bad_upsert.upsert_camera_paths("1")
+
+    for del_resp in ([HttpTransportError("down")], [(500, "err")]):
+        bad_del = MediaMtxControlClient("pw", http_client=FakeMediaMtxHttp(del_resp))
+        with pytest.raises(MediaServerError):
+            await bad_del.delete_camera_paths("1")
+
+    for list_resp in (
+        [HttpTransportError("down")],
+        [(401, "unauth")],
+        [(200, "{bad")],
+        [(200, "[]")],
+    ):
+        bad_list = MediaMtxControlClient("pw", http_client=FakeMediaMtxHttp(list_resp))
+        with pytest.raises(MediaServerError):
+            await bad_list.list_paths()

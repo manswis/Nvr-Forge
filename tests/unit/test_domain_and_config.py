@@ -6,24 +6,41 @@ import pytest
 
 from app.config import AppConstants, SpikeTargetConfig
 from app.domain.enums import (
+    CameraEventType,
     CameraSessionOutcome,
     MediaCodec,
     MediaFrameType,
+    RecordingStatus,
+    RelayMode,
     SetupRpcMode,
     StreamAction,
     StreamProfile,
+    UserRole,
 )
 from app.domain.errors import (
     CameraOfflineError,
+    ClipLockedError,
+    CloudAuthError,
+    DatabaseError,
+    MediaServerError,
     MuxerError,
     NvrError,
     ProtocolParseError,
     RelayAuthError,
     RelayLookupError,
     SlotBusyError,
+    StorageUnavailableError,
     ValidationError,
+    VaultError,
 )
-from app.domain.models import MediaFrame, RelayEndpoint
+from app.domain.models import (
+    CameraRecord,
+    DiscoveredCamera,
+    MediaFrame,
+    RelayEndpoint,
+    TrueCloudSession,
+    UserRecord,
+)
 
 
 @pytest.mark.unit
@@ -107,6 +124,12 @@ def test_domain_errors_hierarchy_and_attributes() -> None:
         ProtocolParseError("p"),
         RelayLookupError("l"),
         MuxerError("m"),
+        CloudAuthError("c"),
+        VaultError("vlt"),
+        DatabaseError("db"),
+        StorageUnavailableError("usb"),
+        ClipLockedError("lock"),
+        MediaServerError("mtx"),
     ):
         assert isinstance(err, NvrError)
     assert offline.ecode == -1003
@@ -125,3 +148,53 @@ def test_enums_values() -> None:
     assert int(StreamAction.OPEN) == 2
     assert SetupRpcMode.SPLIT_CONTROL_APCONV.value == "apconv"
     assert CameraSessionOutcome.CAMERA_OFFLINE.value == "camera_offline"
+    assert RelayMode.CLOUD_TCP.value == "cloud_tcp"
+    assert RecordingStatus.COMPLETE.value == "complete"
+    assert CameraEventType.OFFLINE_ECODE.value == "offline_ecode"
+    assert UserRole.ADMIN.value == "admin"
+
+
+@pytest.mark.unit
+def test_secret_bearing_domain_models_redact_repr() -> None:
+    """Credential-bearing dataclasses mask tokens, passwords, and hashes in repr."""
+    sess = TrueCloudSession(
+        access_token="tok_secret_123",
+        refresh_token="ref_secret_456",
+        esee_user="u1",
+        nickname="Nick",
+        expires_in=3600,
+    )
+    assert "tok_secret_123" not in repr(sess)
+    assert "ref_secret_456" not in repr(sess)
+
+    disc = DiscoveredCamera(
+        esee_id="JAS5D86233744713",
+        numeric_id="6233744713",
+        nickname="Front Gate",
+        device_user="admin",
+        device_password="CamPasswordSecret",
+        channel_count=1,
+        device_type="IPC",
+        status=1,
+        monopoly=True,
+    )
+    assert "CamPasswordSecret" not in repr(disc)
+
+    cam = CameraRecord(
+        id="cam_1",
+        name="Front Gate",
+        device_id="6233744713",
+        channel=0,
+        username="admin",
+        password_enc="v1:ciphertext_blob",
+    )
+    assert "ciphertext_blob" not in repr(cam)
+
+    user = UserRecord(
+        id="usr_1",
+        username="manoj",
+        password_hash="$argon2id$very_secret_hash",
+        role="admin",
+        created_at="2026-12-03T00:00:00Z",
+    )
+    assert "very_secret_hash" not in repr(user)

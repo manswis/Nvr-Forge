@@ -48,3 +48,27 @@ class RelayLookupError(NvrError):
 
 class MuxerError(NvrError):
     """Raised when an invalid frame or codec cannot be packetized into MPEG-TS."""
+
+
+class CloudAuthError(NvrError):
+    """Raised when TrueCloud OpenAPI authentication or device discovery fails."""
+
+
+class VaultError(NvrError):
+    """Raised when master key loading, encryption, or authenticated decryption fails."""
+
+
+class DatabaseError(NvrError):
+    """Raised when SQLite WAL initialization, migration, or repository operations fail."""
+
+
+class StorageUnavailableError(NvrError):
+    """Raised when external USB storage is missing, read-only, or invalid filesystem."""
+
+
+class ClipLockedError(NvrError):
+    """Raised when an operation attempts to delete or overwrite a locked or leased clip."""
+
+
+class MediaServerError(NvrError):
+    """Raised when MediaMTX configuration or Control API v3 synchronization fails."""

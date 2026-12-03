@@ -1,0 +1,170 @@
+"""Parameterized SQLite repository implementing Domain CameraRepository.
+
+Architectural Layer: Persistence Infrastructure.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+
+from app.db.database import SqliteDatabase
+from app.domain.models import CameraRecord
+
+
+def _row_to_camera(row: sqlite3.Row) -> CameraRecord:
+    """Map one SQLite row onto an immutable CameraRecord."""
+    return CameraRecord(
+        id=str(row["id"]),
+        name=str(row["name"]),
+        device_id=str(row["device_id"]),
+        channel=int(row["channel"]),
+        username=str(row["username"]),
+        password_enc=str(row["password_enc"]),
+        relay_mode=str(row["relay_mode"]),
+        default_stream=int(row["default_stream"]),
+        record_audio=bool(row["record_audio"]),
+        auto_revert_min=int(row["auto_revert_min"]),
+        monthly_cap_gb=(
+            float(row["monthly_cap_gb"]) if row["monthly_cap_gb"] is not None else None
+        ),
+        retention_days_override=(
+            int(row["retention_days_override"])
+            if row["retention_days_override"] is not None
+            else None
+        ),
+        segment_sec_override=(
+            int(row["segment_sec_override"])
+            if row["segment_sec_override"] is not None
+            else None
+        ),
+        timezone=str(row["timezone"]),
+        enabled=bool(row["enabled"]),
+        capabilities_json=(
+            str(row["capabilities_json"]) if row["capabilities_json"] is not None else None
+        ),
+        last_seen_at=str(row["last_seen_at"]) if row["last_seen_at"] is not None else None,
+        paused_until_utc=(
+            str(row["paused_until_utc"]) if row["paused_until_utc"] is not None else None
+        ),
+        last_error_code=(
+            str(row["last_error_code"]) if row["last_error_code"] is not None else None
+        ),
+        last_snapshot_path=(
+            str(row["last_snapshot_path"]) if row["last_snapshot_path"] is not None else None
+        ),
+    )
+
+
+class SqliteCameraRepository:
+    """SQLite WAL repository for managing persisted KP2P cameras."""
+
+    def __init__(self, db: SqliteDatabase) -> None:
+        self._db = db
+
+    def upsert(self, camera: CameraRecord) -> None:
+        """Insert or update a camera row keyed cleanly on unique (device_id, channel)."""
+        sql = """
+        INSERT INTO cameras (
+            id, name, device_id, channel, username, password_enc,
+            relay_mode, default_stream, record_audio, auto_revert_min,
+            monthly_cap_gb, retention_days_override, segment_sec_override,
+            timezone, enabled, capabilities_json, last_seen_at,
+            paused_until_utc, last_error_code, last_snapshot_path
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(device_id, channel) DO UPDATE SET
+            name = excluded.name,
+            username = excluded.username,
+            password_enc = excluded.password_enc,
+            relay_mode = excluded.relay_mode,
+            default_stream = excluded.default_stream,
+            record_audio = excluded.record_audio,
+            auto_revert_min = excluded.auto_revert_min,
+            monthly_cap_gb = excluded.monthly_cap_gb,
+            retention_days_override = excluded.retention_days_override,
+            segment_sec_override = excluded.segment_sec_override,
+            timezone = excluded.timezone,
+            enabled = excluded.enabled,
+            capabilities_json = excluded.capabilities_json,
+            last_seen_at = excluded.last_seen_at,
+            paused_until_utc = excluded.paused_until_utc,
+            last_error_code = excluded.last_error_code,
+            last_snapshot_path = excluded.last_snapshot_path;
+        """
+        with self._db.transaction() as tx:
+            tx.execute(
+                sql,
+                (
+                    camera.id,
+                    camera.name,
+                    camera.device_id,
+                    camera.channel,
+                    camera.username,
+                    camera.password_enc,
+                    camera.relay_mode,
+                    camera.default_stream,
+                    int(camera.record_audio),
+                    camera.auto_revert_min,
+                    camera.monthly_cap_gb,
+                    camera.retention_days_override,
+                    camera.segment_sec_override,
+                    camera.timezone,
+                    int(camera.enabled),
+                    camera.capabilities_json,
+                    camera.last_seen_at,
+                    camera.paused_until_utc,
+                    camera.last_error_code,
+                    camera.last_snapshot_path,
+                ),
+            )
+
+    def get_by_id(self, camera_id: str) -> CameraRecord | None:
+        """Fetch one camera by ID or return None if absent."""
+        with self._db.transaction() as tx:
+            row = tx.execute("SELECT * FROM cameras WHERE id = ?", (camera_id,)).fetchone()
+        return _row_to_camera(row) if row is not None else None
+
+    def list_all(self) -> list[CameraRecord]:
+        """Return all configured cameras ordered deterministically."""
+        with self._db.transaction() as tx:
+            rows = tx.execute(
+                "SELECT * FROM cameras ORDER BY name ASC, device_id ASC, channel ASC"
+            ).fetchall()
+        return [_row_to_camera(r) for r in rows]
+
+    def update_runtime_state(
+        self,
+        camera_id: str,
+        last_seen_at: str | None = None,
+        paused_until_utc: str | None = None,
+        last_error_code: str | None = None,
+        capabilities_json: str | None = None,
+        last_snapshot_path: str | None = None,
+    ) -> None:
+        """Update non-credential operational state columns using fixed parameterized SQL."""
+        sql = """
+        UPDATE cameras
+        SET last_seen_at = COALESCE(?, last_seen_at),
+            paused_until_utc = ?,
+            last_error_code = ?,
+            capabilities_json = COALESCE(?, capabilities_json),
+            last_snapshot_path = COALESCE(?, last_snapshot_path)
+        WHERE id = ?;
+        """
+        with self._db.transaction() as tx:
+            tx.execute(
+                sql,
+                (
+                    last_seen_at,
+                    paused_until_utc,
+                    last_error_code,
+                    capabilities_json,
+                    last_snapshot_path,
+                    camera_id,
+                ),
+            )
+
+    def delete(self, camera_id: str) -> bool:
+        """Delete camera row by ID and return True when a row was removed."""
+        with self._db.transaction() as tx:
+            cur = tx.execute("DELETE FROM cameras WHERE id = ?", (camera_id,))
+            return cur.rowcount > 0

@@ -178,6 +178,58 @@ class AppConstants:
     CODEC_H264: str = "H264"
     CODEC_AAC1: str = "AAC1"
 
+    # --- TrueCloud OpenAPI (openapi-dualstack.dvr163.com) ---
+    TRUECLOUD_BASE_URL: str = "https://openapi-dualstack.dvr163.com"
+    TRUECLOUD_NONCE_PATH: str = "/message/nonce"
+    TRUECLOUD_USER_PATH: str = "/user/user"
+    TRUECLOUD_DEVICE_PATH: str = "/device/device"
+    TRUECLOUD_APP_BUNDLE: str = "om9Adm4SojoVcz4Pdj0Ncz0T"
+    TRUECLOUD_VERIFY_SALT: str = "Japass^2>.j"
+    TRUECLOUD_PHONE_TYPE: str = "NVRForge"
+    TRUECLOUD_HTTP_TIMEOUT_SEC: float = 15.0
+    TRUECLOUD_MAX_JSON_BYTES: int = 1024 * 1024
+    TRUECLOUD_DEV_PW_AES_KEY: bytes = b"JA*%abDef!EeHJa("
+    TRUECLOUD_DEV_PW_AES_IV: bytes = b"0392039203920300"
+    TRUECLOUD_DEV_PW_FALLBACK_SALT: str = "JAE&.^F12"
+    TRUECLOUD_AES_BLOCK_BYTES: int = 16
+    TRUECLOUD_AES_BLOCK_BITS: int = 128
+
+    # --- Secret Vault (AES-256-GCM) ---
+    VAULT_KEY_BYTES: int = 32
+    VAULT_NONCE_BYTES: int = 12
+    VAULT_TAG_BYTES: int = 16
+    VAULT_VERSION_PREFIX: str = "v1:"
+    VAULT_MASTER_KEY_FILENAME: str = ".master.key"
+    VAULT_MASKED_DISPLAY: str = "••••••••"
+    SECRET_FILE_MODE: int = 0o600
+
+    # --- Control-Plane SQLite WAL Storage ---
+    DEFAULT_DATA_DIR: str = "/app/data"
+    DEFAULT_STORAGE_DIR: str = "/storage"
+    DB_FILENAME: str = "nvr.db"
+    DB_BACKUP_SUFFIX: str = ".pre_migration.bak"
+    DB_BUSY_TIMEOUT_MS: int = 5000
+    DB_LATEST_SCHEMA_VERSION: int = 1
+
+    # --- MediaMTX Loopback Media Core ---
+    MEDIAMTX_LOOPBACK_HOST: str = "127.0.0.1"
+    MEDIAMTX_RTSP_PORT: int = 8554
+    MEDIAMTX_HLS_PORT: int = 8888
+    MEDIAMTX_SRT_PORT: int = 8890
+    MEDIAMTX_WEBRTC_PORT: int = 8889
+    MEDIAMTX_API_PORT: int = 9997
+    MEDIAMTX_ICE_PORT: int = 8555
+    MEDIAMTX_PATH_PREFIX: str = "cam_"
+    MEDIAMTX_LIVE_SUFFIX: str = "_live"
+    MEDIAMTX_RECORD_FORMAT: str = "fmp4"
+    MEDIAMTX_RECORD_DELETE_AFTER: str = "0s"
+    MEDIAMTX_RUN_ON_DEMAND_CLOSE_AFTER: str = "10s"
+    MEDIAMTX_OPUS_BITRATE: str = "32k"
+    MEDIAMTX_HTTP_TIMEOUT_SEC: float = 5.0
+    MEDIAMTX_INTERNAL_USER: str = "nvr_internal"
+    MEDIAMTX_TAILSCALE_CIDR: str = "100.64.0.0/10"
+    FFMPEG_RTSP_TIMEOUT_SEC: float = 10.0
+
 
 @dataclass(frozen=True, slots=True)
 class SpikeTargetConfig:

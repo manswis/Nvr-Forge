@@ -53,10 +53,10 @@ Extracted from `base.apk` (`VRCamOpenApi`, `EseeUserApi`, `EseeDeviceApi`, `Nonc
    - `host`: `https://openapi-dualstack.dvr163.com:443`
    - `app_bundle` / `real_bundle`: `"om9Adm4SojoVcz4Pdj0Ncz0T"`
    - `verifyMixStr`: `"Japass^2>.j"` (`SERVER_SIGN_KEYS[4] ^ 0x03` in `libencrypt.so`)
-2. **Step 1 — Fetch Nonce (`GET /nonce?method=get`):**
+2. **Step 1 — Fetch Nonce (`GET /message/nonce?method=get`):**
    - Returns JSON `{ "nonce": "<str>", "request_id": "<str>" }`.
 3. **Step 2 — Compute `verify` (`NonceInterceptor` + `confuse_perform`):**
-   - Concatenate `nonce.upper() + "Japass^2>.j" + confusion_esee_id.upper() + request_id.upper()` (for login, `confusion_esee_id` is the `user` string or `""`) and take lowercase 32-char hex `md5`.
+   - Concatenate `nonce.upper() + confusion_esee_id.upper() + request_id.upper() + "Japass^2>.j"` (for login, `confusion_esee_id` is the `user` string or `""`) and take lowercase 32-char hex `md5`.
    - Attach `request_id` and `verify` to form/query params.
 4. **Step 3 — User Login (`POST /user/user`):**
    - **Query:** `app_bundle=om9Adm4SojoVcz4Pdj0Ncz0T`
@@ -267,7 +267,7 @@ Inside `0xABBCCDDE` `cmd=0x13` binary WebSocket messages (multi-chunk frames exc
 
 | Layer | Signature / Endpoint | Port / Transport | Verified Role |
 | :--- | :--- | :--- | :--- |
-| **Cloud Auth & Devices** | `https://openapi-dualstack.dvr163.com:443` | TCP `443` (HTTPS) | `/nonce?method=get`, `/user/user` (`login_v2`), `/device/device` (`list_v3`) |
+| **Cloud Auth & Devices** | `https://openapi-dualstack.dvr163.com:443` | TCP `443` (HTTPS) | `/message/nonce?method=get`, `/user/user` (`login_v2`), `/device/device` (`list_v3`) |
 | **LAN Discovery** | `dc f1 23 37` / `<SOUP version="1.1">` | UDP `9014` / `9015` | Local camera search (`eseeid`) |
 | **Relay Locator** | `GET /address/clientV2?...` (`9an-ngw$app&*{ts}`) | TCP `80` (`ngw-cli-4.dvr163.com`) | Resolves relay `ipv4`, `sid`, `apconv`, `amconv` |
 | **Stage 1 Dispatcher WS** | `GET /index.html?key=<apconv>&version=2...` | `:19000` `ws://` / `:19001` `wss://` | `0x2d` (`80 B`, `ecode=-1`) → `0x10` (`-1003` offline or Stage 2 redirect) |
