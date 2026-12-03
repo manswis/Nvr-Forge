@@ -53,7 +53,8 @@ To match `MKV-Forge` ergonomics while tailoring the workspace for a 24/7 NVR, na
 ┌──────────────────────────────────────────────┐
 │ [Logo] NVR Forge               [⚙]   [⋮]     │  ← Sticky Header (h-11 touch targets)
 ├──────────────────────────────────────────────┤
-│ ● Recording 2 Cams · 1.4 Mbps · 312 GB free  │  ← Slim Top-Docked Strip (auto-hides if idle)
+│ ● Recording 2 Cams · 1.4 Mbps · 312 GB free  │  ← Slim Top-Docked Strip (auto-hides if idle;
+│   (Switches to "Reconnecting to NVR…" if SSE drops) │ switches cleanly on SSE disconnect + auto-resync)
 ├──────────────────────────────────────────────┤
 │                                              │
 │          MAIN VIEWPORT (px-3 py-4)           │
@@ -105,7 +106,10 @@ Monitor live WebRTC feeds & control relay streams
 └───────────────────────────────────────────────┘  └───────────────────────────────────────────────┘
 ```
 
+- **Zero-Camera Post-Onboarding State:** Immediately after Admin onboarding when `cameras.length === 0`, Live Home displays a centered empty-state hero card with two clear setup paths (**`Import from TrueCloud Account`** vs. **`Add Camera Manually`**) alongside a live **USB Mount Readiness Check** pill (`ext4 mounted & writable` vs. warning banner).
 - **Grid Behavior:** `grid-cols-1 md:grid-cols-2` in `Auto`/`2×2`, expanding to single-column full-width in `1×1`. Never fixes pixel widths (`min-w-0` + `aspect-video` keeps `16:9` intact).
+- **Autoplay Audio Policy (Muted by Default + Single-Focus Unmute):** Modern browsers block unmuted WebRTC autoplay. Every tile initializes **Muted (`🔇`)** so video starts instantaneously; unmuting one tile automatically mutes all other active live tiles so two audio tracks never collide.
+- **Snapshot Action (`[📷]`):** Clicking Snapshot triggers an instant JPEG browser download (`{cam_slug}_{utc_ts}.jpg`), updates the camera's cached offline-preview thumbnail under `/app/data/snapshots/`, and raises a non-blocking confirmation toast.
 - **Non-HEVC Browser Banner:** When `RTCRtpReceiver.getCapabilities('video')` shows no HEVC support and Compat mode is off, displays a sleek dismissible strip inside the video overlay: `"Browser does not decode native H.265 WebRTC — [Switch to H.264 Compat]"`.
 - **`15m` HD Auto-Revert Pill:** Switching a tile to `[HD]` activates a subtle live countdown chip `(14m left)` to protect 4G SIM data caps.
 
@@ -146,7 +150,7 @@ Recordings                                                        [UTC+05:30 Loc
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 Filter Bar:  [Cam 1 · Front Gate ▾]   [◀] [ 2026-12-03 ] [▶]   [All | Locked Only]   [🔍 Jump to HH:MM]
 
-24h Timeline Strip (Click any green/amber block to seek & play; gap markers explain every hole):
+24h Timeline Strip   Zoom: [ 24h | 6h | 1h ]   Hover/Touch Scrub Tooltip: [ 14:03:00 · HD · 24.1 MB ]
 00h       04h       08h       12h       16h       20h       24h
 ├─────────██████████▓▓███████░░░░█████──████████████████──────┤
   Legend: █ SD Recorded  █ HD Recorded  ▓ Paused (App)  ░ Cam Offline  ─ No Data
@@ -164,14 +168,14 @@ Sticky Multi-Select Action Bar (appears when >= 1 clip checked or Range active):
 #### Mobile View (`390px`)
 
 - Filter row collapses cleanly into a stacked `[Camera ▾] + [Date ◀ 📅 ▶]` bar (`min-h-[44px]` inputs).
-- The 24h timeline renders as an interactive horizontal touch-scrollable track with `min-h-[44px]` tap lane and concise status chips beneath (`14m Offline · 2 Clips Locked`).
+- **Timeline Zoom & Touch Scrub (`[ 24h | 6h | 1h ]`):** At `24h` on a `390px` viewport, a 3-minute clip is `< 1 px` wide (`0.27 px/min`). Providing `[ 24h | 6h | 1h ]` zoom pills plus an interactive touch/hover scrub tooltip (showing exact local timestamp and clip/gap status) lets users tap any 3-minute clip accurately on a phone.
 - Table switches automatically to **`.ui-list-group` Card Rows** (`md:hidden`): Row 1 = Checkbox (`44×44px` hit box) + Time range (`tabular-nums`) + `HD`/`SD` & Lock tags; Row 2 = Size + Duration + `[▶ Play]` & `[⋮ Clip Actions]`.
 - Bottom sticky selection bar docks cleanly right above the Mobile Bottom Tab Bar (`pb-safe`) so thumbs can tap `ZIP` or `Range Export` without scrolling to the page bottom.
 
 #### Inline VOD Player `.ui-sheet` (Shared Desktop Center / Mobile Full Sheet)
 - Opens when clicking `[▶ Play]`.
 - Contains `<video controls playsinline>` backed by `/api/recordings/{id}/stream` (HTTP `206` Range) with automatic `?compat=h264` fallback toggle if browser lacks HEVC decode.
-- Controls: `[0.5x | 1x | 2x | 4x]` playback speed segmented bar, `[← Prev Clip]` / `[Next Clip →]`, `[🔒 Lock / Unlock]`, `[⬇ Download MP4]`.
+- Controls & Keyboard Accessibility: `[0.5x | 1x | 2x | 4x]` playback speed segmented bar, `[← Prev Clip]` / `[Next Clip →]`, `[🔒 Lock / Unlock]`, `[⬇ Download MP4]`; supports `Space` (play/pause), `←`/`→` (`5s` seek), and `Esc` (close active `.ui-sheet` or Settings modal). Every icon-only button carries an explicit `aria-label`, and UI animations honor `prefers-reduced-motion`.
 
 ---
 

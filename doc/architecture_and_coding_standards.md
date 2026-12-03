@@ -92,8 +92,9 @@ Every Python package follows a **strict 5-layer Clean Architecture** dependency 
    - Services return domain entities or dedicated result dataclasses; Routers serialize explicit Pydantic `Response` models that structurally omit `password_enc` and internal secrets.
 3. **Recorder ↔ Web Inter-Process Coordination:**
    - **Shared State:** SQLite in `WAL` mode (`synchronous=NORMAL`, `busy_timeout=5000 ms`, micro-transactions). `nvr-recorder` owns live camera health, `recordings` inserts, `bandwidth_daily`, and `retention_reaper` deletions. `nvr-web` owns user auth, configuration edits, lock pinning, and `audit_log` writes.
-   - **Control Signals:** Camera control mutations from `nvr-web` (`start`, `stop`, `pause_15m`, `switch_stream`, `retry_now`, `sync_settings`) issue explicit commands over a local authenticated internal IPC socket/loopback endpoint exposed by `nvr-recorder` (with clean timeout & `503 Recorder Unavailable` mapping if the daemon is restarting).
-   - **Active Clip Protection:** Before `nvr-web` streams a multi-clip ZIP or range concatenation, it registers active clip IDs in a lease registry so `retention_reaper.py` never deletes a file mid-transfer.
+   - **Control Signals:** Camera control mutations from `nvr-web` (`start`, `stop`, `pause_15m`, `switch_stream`, `retry_now`, `sync_settings`) flow over a local Unix Domain Socket **`/run/nvr-forge/recorder.sock`** (`0600` permissions inside `/run` tmpfs) speaking HTTP/JSON RPC exposed by `nvr-recorder` (avoiding extra host TCP listeners under `network_mode: host`, mapping daemon restarts to `503 Recorder Unavailable`).
+   - **Active Clip Protection:** Before `nvr-web` streams a multi-clip ZIP or range concatenation, it writes a monotonic TTL lease file `/run/nvr-forge/leases/{recording_id}.{uuid}.lease` (`time.monotonic() + ttl_sec`). `retention_reaper.py` skips any clip with a non-expired lease so a crashed download self-expires cleanly without permanently blocking disk cleanup.
+   - **Offline Snapshots Isolation:** Latest 1-per-camera JPEG previews live under `/app/data/snapshots/` on internal SSD so offline camera tiles retain thumbnails even when the USB drive disconnects.
 4. **Intra-Process Streaming Pipeline (Backpressure Contract):**
    - KP2P WebSocket reader places parsed frames into a **bounded queue (`MAX_QUEUE_FRAMES = 90`)**.
    - If the queue fills due to downstream muxer/disk stall, the worker drains queued frames to the next **IDR keyframe** (`is_keyframe=True`), increments telemetry `dropped_frames`, and keeps draining the WebSocket so the vendor relay never drops the connection for read starvation.
@@ -250,12 +251,18 @@ def decode_marf_packet(payload: bytes) -> MediaFrame:
 - **Frontend:** Every UI timing constant, chart bucket count, touch target threshold (`MIN_TOUCH_TARGET_PX = 44`), font-scale range (`85`–`125`), and auto-revert duration belongs in `app/static/js/constants.js` or CSS custom properties in `frontend/input.css`.
 - Always encode measurement units directly in identifier names (`timeout_sec`, `pts_ms`, `quota_bytes`, `interval_min`).
 
-### 4.3 Type Safety, Mutability & Error Handling
+### 4.3 Type Safety, Asyncio Discipline, Time & Error Handling
 - **Strict Static Typing (`mypy --strict` / `ruff`):** Every function parameter, return type, and module variable is explicitly typed. Never use bare `Any` where a `TypedDict`, `Protocol`, `Literal`, or `dataclass` fits.
+- **Strict Non-Blocking `asyncio` Event Loop Rule:** Because `nvr-recorder` multiplexes multiple camera WebSocket loops on one event loop, **forbid synchronous SQLite calls, sync USB `os.statvfs`/file probes, or blocking `subprocess.run` (`ffprobe`) on the event loop thread**. Always use `await asyncio.to_thread(...)` or `await asyncio.create_subprocess_exec(...)` with explicit timeouts so slow USB storage never delays `10s` `cmd=0x11` relay keepalives.
+- **Monotonic Timers & NTP Clock-Step Guard:** All runtime intervals (`10s` keepalive, `8s` stall watchdog, backoff delays, `15m` HD auto-revert, `Pause 15m` countdown, clip lease TTLs) must use `time.monotonic()`, paired with persisted `cameras.paused_until_utc` for restarts. `retention_reaper.py` must validate `now_utc.year >= 2026` before executing age-based deletions so un-synced RTC boots cannot wipe footage.
+- **Pre-Migration Database Backup:** Before `database.py` executes pending `schema_migrations`, checkpoint any open WAL and copy `/app/data/nvr.db` to `/app/data/nvr.db.pre_migration.bak` (when `nvr.db` exists).
 - **Prefer Immutability:** Use `@dataclass(frozen=True, slots=True)` for decoded frames, config snapshots, and value objects so cross-layer state cannot mutate unexpectedly.
 - **Explicit Domain Exceptions (`app/domain/errors.py`):**
   - Define typed subclasses of `NvrError` (`ProtocolParseError`, `CameraOfflineError`, `RelayAuthError`, `SlotBusyError`, `StorageUnavailableError`, `ClipLockedError`, `ValidationError`).
   - Never catch `Exception` silently (`pass`). Catch narrow expected exceptions, wrap foreign exceptions with context (`raise StorageUnavailableError(...) from exc`), and let FastAPI global exception handlers translate `NvrError` subclasses cleanly to RFC-consistent JSON error payloads without leaking stack traces.
+
+### 4.3a Structured Logging & Rotation
+All background workers and HTTP services emit a uniform structured log format (`ts_utc`, `level`, `proc`, `cam_id`, `event`, `msg`) written to rotating files under `/app/data/logs/` (`3 × 5 MB` max per process) so the UI Telemetry Log Viewer tails a fast, bounded local source safely under `read_only: true` rootfs.
 
 ### 4.4 Security Hygiene Rules (Enforced on Every Commit)
 1. **Bounded Untrusted Input:** Cap packet buffers (`MAX_FRAME_BYTES`), cap HTTP request JSON sizes, validate MIME/codec strings, and enforce read timeouts on all sockets and subprocesses.
@@ -288,7 +295,7 @@ Code is read far more often than it is written. Every contributor must satisfy t
 
 | Scope | Statement Coverage | Branch Coverage | Policy |
 | :--- | :--- | :--- | :--- |
-| **Domain Models, Parsers, PTS Muxer (`app/domain/`, `kp2p/protocol.py`, `mpegts_muxer.py`)** | **100%** | **100%** | Strict fail in CI; zero pragma skips for logic branches |
+| **Domain Models, Parsers, PTS Muxer (`app/domain/`, `kp2p/protocol.py`, `mpegts_muxer.py`)** | **100%** | **100%** | Strict fail in CI; `# pragma: no cover` allowed **only** on `if __name__ == "__main__":` and `typing.assert_never(...)` defensive guards |
 | **Security, Auth, Vault, USB Guard, Retention Reaper** | **100%** | **100%** | Every refusal, permission check, lock guard, and `remount-ro` path tested |
 | **Application Services & FastAPI Routers** | **>= 95%** | **>= 90%** | All endpoints tested for `200/206`, `400/401/403/404/409/503` |
 | **Overall Backend Test Suite (`pytest`)** | **>= 95%** | **>= 90%** | Enforced via `--cov=app --cov-branch --cov-fail-under=95` |

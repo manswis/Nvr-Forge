@@ -57,7 +57,8 @@
 │  │ • MPEG-TS muxer (PyAV or Python)      │   │ • WHEP/HLS :8889/:8888 (127.0.0.1)   │  │
 │  │ • runOnRecordSegmentComplete listener │   │ • WebRTC ICE :8555 (LAN/Tailscale)   │  │
 │  │ • Retention Reaper + USB Guard        │   │ • pathDefaults: fmp4, deleteAfter=0s │  │
-│  │ • Webhook Notifier + Dead-Man Ping    │   │ • runOnDemand cam_live (Opus/H.264)  │  │
+│  │ • UDS RPC + Monotonic Clip Leases     │   │ • runOnDemand cam_live (Opus/H.264)  │  │
+│  │ • Webhook Notifier + Dead-Man Ping    │   │ • webrtcAdditionalHosts (LAN+Tailsc.)│  │
 │  └──────────────────┬────────────────────┘   └──────────────────┬───────────────────┘  │
 │                     │ KB/s DB + Config                          │ Direct MP4 Writes      │
 │                     ▼                                           ▼                      │
@@ -74,7 +75,12 @@
 
 ### 3.1 Lifecycle, Stale Mounts & Backpressure
 1. **Graceful `SIGTERM` Shutdown (`stop_grace_period: 15s`):** `process_supervisor.py` traps `SIGTERM`, signals `nvr-recorder` to stop KP2P publishers and close RTSP inputs cleanly, waits for MediaMTX to flush/finalize active `fMP4` segments, reaps any orphan `ffmpeg` child processes, and exits.
-2. **Stale USB Mount & `errors=remount-ro` Recovery:**
+2. **IPC, Leases & Partial Segments:**
+   - **Control IPC:** `nvr-recorder` listens on Unix Domain Socket `/run/nvr-forge/recorder.sock` (`0600` in `/run` tmpfs, HTTP/JSON RPC) so `nvr-web` never needs extra host TCP ports.
+   - **Active Clip Leases:** Before streaming a multi-clip ZIP or concat export, `nvr-web` writes `/run/nvr-forge/leases/{recording_id}.{uuid}.lease` with a `time.monotonic()` TTL; `retention_reaper.py` skips active leased files so a crashed download self-expires cleanly without permanently blocking retention.
+   - **Partial Segments:** `recording_indexer.py` deletes `0 B` or `< 1.0s` empty clips immediately and indexes interrupted `>= 1.0s` mid-outage segments with `status = "partial"`.
+   - **Monotonic Timers & NTP Sanity:** All timeouts (`10s` keepalive, `8s` stall, backoff, `15m` HD auto-revert, `Pause 15m` synced with `cameras.paused_until_utc`) use `time.monotonic()`; `retention_reaper.py` requires `now_utc.year >= 2026` before running age-based deletions.
+3. **Stale USB Mount & `errors=remount-ro` Recovery:**
    - Format external USB drive as **`ext4`** (never `exFAT`/`NTFS`) and disable USB enclosure autosuspend via host `udev` (`power/control=on`). Note: UAS bridge quirks on cheap USB-SATA adapters can cause resets; prefer a known-good UASP/SATA enclosure or disable UAS quirk if kernel logs show resets.
    - `usb_guard.py` checks every 15s: (a) `.nvr_usb_mounted` sentinel, (b) `st_dev` differs from `/`, (c) `/proc/mounts` does not show `ro` (`remount-ro`), and (d) tiny write-and-unlink probe.
    - On failure: pauses writers immediately (zero rootfs writes), logs a `usb_offline` event, fires webhook alert via `/app/data` (still alive on internal SSD!), and fails the container healthcheck / exits `nvr-recorder` fast so Docker `restart: unless-stopped` re-binds cleanly once the drive remounts.
@@ -92,7 +98,7 @@
 3. **MediaMTX Listener Lockdown:**
    - Disable unused protocols (`rtmp: no`, `srt: no`, `rtsp` external disabled).
    - Bind `rtspAddress: 127.0.0.1:8554`, `hlsAddress: 127.0.0.1:8888`, `webrtcAddress: 127.0.0.1:8889`, `apiAddress: 127.0.0.1:9997`.
-   - Enforce MediaMTX `authInternalUsers` (unique per-boot generated internal credentials shared with `nvr-recorder` & `nvr-web`) so even under `network_mode: host`, nothing on the LAN can bypass `:7799` auth. Only `:8555` UDP/TCP WebRTC ICE is exposed.
+   - Enforce MediaMTX `authInternalUsers` (unique per-boot generated internal credentials shared with `nvr-recorder` & `nvr-web`) so even under `network_mode: host`, nothing on the LAN can bypass `:7799` auth. Auto-detect primary LAN IPv4 + Tailscale `100.64.0.0/10` IPs into `webrtcAdditionalHosts` (with Settings overrides), and have FastAPI's WHEP proxy rewrite MediaMTX `Location` headers + forward `PATCH`/`DELETE` session paths (`:8555` ICE remains open).
 4. **At-Rest Credentials & Dangerous Operation Guardrails:**
    - Encrypt stored camera device passwords using `AES-256-GCM` with `NVR_MASTER_KEY` from environment / Docker secret (or auto-generated `/app/data/.master.key` with `0600` permissions).
    - Require explicit typed/modal confirmation for `Format TF Card`, `ResetDefault`, `Reboot`, and `V2.System.NetworkMode` changes (with explicit warning on `lte=true` cameras that switching to `Wifi` strands remote 4G access).
@@ -129,9 +135,9 @@ Queried per-node via `CMD_SETUP` (`0x50`/`0x51`) handling `res=-70` gracefully:
 ### 6.2 Core Screens & Features
 1. **Home View — Live Streams (`/`):**
    - Multi-cam responsive grid (`Auto` | `1×1` | `2×2`), WebRTC player (`cam_<id>_live`) with `RTCRtpReceiver.getCapabilities('video')` probe + 1-click **H.264 Compat** toggle.
-   - Per-tile controls: `SD ↔ HD` (clean segment boundary + `15m` auto-revert default), `Pause 15m (App)` slot-yield, `Record / Pause`, `Mute`, `Snapshot` (also caches last-frame thumbnail for offline tiles), `Retry Now`, and `⚙ Hardware Settings`.
+   - Per-tile controls: `SD ↔ HD` (clean segment boundary + `15m` auto-revert default), `Pause 15m (App)` slot-yield (`cameras.paused_until_utc`), `Record / Pause`, `Mute` (default muted for autoplay, single-focus unmute), `Snapshot` (instant `.jpg` download + `/app/data/snapshots/` offline preview cache), `Retry Now`, and `⚙ Hardware Settings`.
 2. **Recordings View (`/recordings`):**
-   - 24h UTC→local timeline with explicit **gap markers** (color-coded by `events`: offline, app-yield, USB offline, paused).
+   - `24h | 6h | 1h` zoomable UTC→local timeline with touch/hover scrub tooltip and explicit **gap markers** (color-coded by `events`: offline, app-yield, USB offline, paused).
    - HTTP `Range` MP4 player (`fmp4` native, or cached H.264 compat MP4 in `/tmp/compat_cache/` so **Range, seek, and duration work in Firefox/Linux Chrome**).
    - **Time-Range Continuous Export** (`[HH:MM .. HH:MM]` → single concatenated `.mp4` via `ffmpeg -f concat -c copy`) alongside multi-select **Streaming ZIP Download** and **Lock/Pin** (writes both SQLite `is_locked=1` and USB `.locked` sidecar).
 3. **Telemetry & Settings (`/telemetry` & Sectioned Settings Sheet):**

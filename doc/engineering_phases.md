@@ -30,14 +30,14 @@ Prove against **real live Camera 1** (`JAS5D86233744713`) and **Camera 2** (`JAS
 #### A. Protocol Engineering Team (`spike/kp2p_spike.py`)
 1. **Relay & Socket Topology Probe:**
    - Implement `ngw_sign()` (`9an-ngw$app&*{ts}`) and query `http://ngw-cli-4.dvr163.com/address/clientV2`.
-   - Test **Socket Option 1 (Shared Media Socket):** Connect `ws://<ipv4>:19999/index.html?key=<amconv>&version=2&timeout=60&TEST=true` (`clientid: <amconv>`), run `0x2d` probe → `0x24`/`0x14`/`0x2b(0x0a)`/`0x11`/`0x13(0x1e)`, and test whether `CMD_SETUP` (`0x50`) JSON queries succeed on the same `amconv` socket without opening a 2nd slot.
-   - Test **Socket Option 2 (Split Control `apconv` + Media `amconv`):** Only if `0x50` fails on `amconv`, verify whether `apconv` control socket consumes an extra slot.
+   - Test **Socket Option 1 (Shared Media Socket):** Connect `ws://<ipv4>:19999/index.html?key=<amconv>&version=2&timeout=60&TEST=true` (`clientid: <amconv>`), run `0x2d` probe → `0x24`/`0x14`/`0x2b(0x0a)`/`0x11`/`0x13(0x1e)`, and test whether `CMD_SETUP` (`0x50`) JSON queries succeed on the same `amconv` socket without opening a 2nd slot (matching what `trueview_login_live_stream.pcapng` showed for `TimeSync`).
+   - Test **Socket Option 2 (Split Control `apconv` + Media `amconv` + Single-Slot Fallback):** Probe whether opening a separate `apconv` control socket returns `result=-40` while `amconv` is actively streaming; if it rejects the second connection, lock single-socket `amconv` multiplexing for `0x50` RPC as the canonical fallback.
 2. **Keepalive & Slot Contention Test:**
    - Send `cmd=0x11` (`96 B` ID) every `10s` (`PING_INTERVAL_SEC = 10`), verify `cmd=0x12` replies, and hold the stream open past `60s` (`timeout=60`).
    - Open the TrueCloud mobile app while the spike is streaming: log exact response code (`-40` vs disconnect vs eviction) to define slot-sharing policy.
    - Test **1 intentionally wrong password**: log exact `AUTH_RSP` result code and verify the script halts retries immediately (zero retry-storm).
-3. **TLS `sslport: 19001` Test:**
-   - Attempt `wss://<ipv4>:19001/index.html?key=<amconv>&version=2&timeout=60&TEST=true`; record whether the relay accepts TLS or rejects/drops. (Resolves ADR-7.)
+3. **TLS `sslport: 19001` Test (SNI Hostname):**
+   - Attempt `wss://<dash-ip>.kp2p.dvr163.com:19001/index.html?key=<amconv>&version=2&timeout=60&TEST=true` (using the `.kp2p.dvr163.com` hostname so TLS SNI and certificate verification apply rather than connecting to a bare IP); record whether the relay accepts TLS or rejects/drops. (Resolves ADR-7.)
 4. **Offline Camera Test (Cam 2 when offline):**
    - Confirm `cmd=0x2d` returns `cmd=0x10 ecode=-1003` + `cmd=0x16 ecode=-381` cleanly and backs off without hanging.
 5. **Events & SD Playback Probe:**
@@ -78,24 +78,27 @@ Build the production, headless, fault-tolerant recording engine (**no web UI req
    - Centralize every constant: `DEFAULT_SEGMENT_SEC = 180`, `DEFAULT_RETENTION_DAYS = 7`, `MAX_LOCKED_QUOTA_PCT = 25`, `MIN_FREE_DISK_GB = 10`, `MAX_FRAME_BYTES = 4 * 1024 * 1024`, `MAX_QUEUE_FRAMES = 90`, `STALL_TIMEOUT_SEC = 8`, `BACKOFF_STEPS_SEC = (8, 15, 30, 60)`, `KEEPALIVE_INTERVAL_SEC = 10`, `PTS_DRIFT_WARN_MS = 5000`, `DATA_DIR = "/app/data"`, `STORAGE_DIR = "/storage"`.
 2. **SQLite WAL Schema on Internal Disk (`/app/data/nvr.db` — `app/db/database.py` & `repositories.py`):**
    - `schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT)`
-   - `cameras (id TEXT PK, name TEXT, device_id TEXT, channel INTEGER DEFAULT 0, username TEXT, password_enc TEXT, relay_mode TEXT, default_stream INTEGER DEFAULT 1, record_audio INTEGER DEFAULT 1, auto_revert_min INTEGER DEFAULT 15, monthly_cap_gb REAL, retention_days_override INTEGER, segment_sec_override INTEGER, timezone TEXT, enabled INTEGER DEFAULT 1, capabilities_json TEXT, last_seen_at TEXT, UNIQUE(device_id, channel))`
-   - `recordings (id TEXT PK, camera_id TEXT, start_utc TEXT, end_utc TEXT, duration_sec REAL, size_bytes INTEGER, stream_type INTEGER, codec TEXT, width INTEGER, height INTEGER, file_path TEXT UNIQUE, is_locked INTEGER DEFAULT 0, status TEXT)`
+   - `cameras (id TEXT PK, name TEXT, device_id TEXT, channel INTEGER DEFAULT 0, username TEXT, password_enc TEXT, relay_mode TEXT, default_stream INTEGER DEFAULT 1, record_audio INTEGER DEFAULT 1, auto_revert_min INTEGER DEFAULT 15, monthly_cap_gb REAL, retention_days_override INTEGER, segment_sec_override INTEGER, timezone TEXT, enabled INTEGER DEFAULT 1, capabilities_json TEXT, last_seen_at TEXT, paused_until_utc TEXT, last_error_code TEXT, last_snapshot_path TEXT, UNIQUE(device_id, channel))`
+   - `recordings (id TEXT PK, camera_id TEXT, start_utc TEXT, end_utc TEXT, duration_sec REAL, size_bytes INTEGER, stream_type INTEGER, codec TEXT, width INTEGER, height INTEGER, has_audio INTEGER DEFAULT 1, file_path TEXT UNIQUE, is_locked INTEGER DEFAULT 0, status TEXT)`
    - `events (id INTEGER PK AUTOINCREMENT, ts_utc TEXT, camera_id TEXT, event_type TEXT, detail TEXT)` — logs `online`, `offline_ecode`, `slot_busy`, `paused_for_app`, `auth_failed`, `usb_offline`, `pts_drift`, `stall_2x_segment`.
    - `audit_log (id INTEGER PK AUTOINCREMENT, ts_utc TEXT, actor TEXT, action TEXT, target TEXT, detail TEXT)`
    - `bandwidth_daily (day_utc TEXT, camera_id TEXT, bytes_rx INTEGER, clips_written INTEGER, PRIMARY KEY(day_utc, camera_id))`
-   - `settings (key TEXT PK, value_json TEXT, updated_at TEXT)`
+   - `settings (key TEXT PK, value_json TEXT, updated_at TEXT)` — secret-bearing keys (`webhook.config`, `healthchecks.url`) store `vault.py` `AES-256-GCM` ciphertext, never plaintext JSON.
    - `users (id TEXT PK, username TEXT UNIQUE, password_hash TEXT, role TEXT, created_at TEXT)`
+   - `api_keys (id TEXT PK, user_id TEXT, name TEXT, key_prefix TEXT, key_hash TEXT, role TEXT, created_at TEXT, last_used_at TEXT, revoked_at TEXT)`
+   - **Pre-Migration Backup Guard:** Before applying pending `schema_migrations`, checkpoint WAL and copy `/app/data/nvr.db` to `/app/data/nvr.db.pre_migration.bak` automatically.
 3. **`app/services/usb_guard.py`:**
    - Startup check: verify `/storage` exists, `stat -f` / `/proc/mounts` confirms POSIX filesystem (`ext4`/`xfs`/`btrfs`/`apfs`, **rejects `exfat`/`ntFS`/`vfat`** for DB and warns/guards storage), `.nvr_usb_mounted` sentinel present, `st_dev != /`.
    - Runtime watchdog (every `15s`): checks sentinel + `/proc/mounts` `ro` flag (`errors=remount-ro`) + temp file write/unlink probe. On failure: pauses all feeders, logs `usb_offline` event, fires webhook, marks healthcheck unhealthy / exits `nvr-recorder` for clean Docker restart recovery.
 4. **`app/services/recording_indexer.py` & `app/services/retention_reaper.py`:**
-   - **Primary Indexing:** Internal endpoint/IPC triggered by MediaMTX `runOnRecordSegmentComplete`, probing duration/codec/resolution via `ffprobe` and inserting into `recordings` (all timestamps in **UTC**).
-   - **Startup & Periodic Reconcile:** Scans `/storage/recordings` every `5 min` to adopt orphan `.mp4`s, flag/clean 0-byte partials, and restore `is_locked = 1` from `.locked` sidecar files if DB was rebuilt.
+   - **Primary Indexing:** Internal endpoint/IPC triggered by MediaMTX `runOnRecordSegmentComplete`, probing duration/codec/resolution/`has_audio` via `ffprobe` and inserting into `recordings` (all timestamps in **UTC**). Delete `0 B` or `< 1.0s` empty artifacts immediately; index interrupted mid-drop segments `>= 1.0s` as `status = "partial"` so trailing footage before an outage is preserved.
+   - **Startup & Periodic Reconcile:** Scans `/storage/recordings` every `5 min` to adopt orphan `.mp4`s, flag/clean `0 B` / `< 1.0s` partials, and restore `is_locked = 1` from `.locked` sidecar files if DB was rebuilt.
    - **Retention Reaper (`60s` loop — sole deletion owner):**
+     - Guards age-based expiry behind an NTP sanity check (`now_utc.year >= 2026`) so an unsynced RTC boot never deletes clips prematurely.
      - Deletes unlocked clips older than `retention_days` (per-camera override or global).
      - Enforces `max_storage_gb` / `min_free_disk_gb` (deletes oldest unlocked clips first).
      - Enforces `MAX_LOCKED_QUOTA_PCT` (`25%` default) — warns/blocks new locks or auto-unpins oldest locked clip per configured policy if locked footage threatens disk health.
-     - Skips any clip currently marked active in download/concat lock registry; removes empty UTC date directories.
+     - Skips any clip currently guarded by a non-expired monotonic TTL lease file in `/run/nvr-forge/leases/{recording_id}.{uuid}.lease`; removes empty UTC date directories.
 
 #### B. Protocol & Ingest Engineering Team (`app/services/kp2p/` & `app/services/mediamtx_manager.py`)
 1. **`app/services/kp2p/protocol.py` (Hardened Parser):**
@@ -105,9 +108,13 @@ Build the production, headless, fault-tolerant recording engine (**no web UI req
    - Full `PAT`/`PMT`/`PCR`/PES packetizer with 33-bit PTS wrap handling (`(pts_ms - base_ms) * 90 & 0x1FFFFFFFF`) and continuity counters (`0..15`).
 3. **`app/services/kp2p/stream_worker.py` & `manager.py`:**
    - Bounded frame queue (`MAX_QUEUE_FRAMES = 90`): drops P-frames to next IDR on USB/pipe backpressure and increments `dropped_frames`.
+   - Applies staggered multi-camera startup jitter (`0.5s – 2.5s` per camera) to avoid simultaneous DNS/relay/FFmpeg spikes on boot.
+   - Uses `time.monotonic()` for all timers (`10s` keepalive, `8s` stall watchdog, backoff, `15m` HD auto-revert, `Pause 15m` countdowns) alongside persisted `cameras.paused_until_utc` so container restarts honor active app-yield pauses.
    - Handles `ecode=-1003` offline (zero FFmpeg spawned, exponential jitter `8→15→30→60s`), `result=-40` / `0 fps` placeholder, `AUTH_RSP != 0` immediate lockout (no retry storm), `SD ↔ HD` clean RTSP recycle on segment split, `15m` HD auto-revert, `Pause 15m (App)`, monthly 4G GB cap circuit breaker, and PTS-vs-wallclock drift check (`> 5s` logs `pts_drift`).
+   - Exposes local Unix Domain Socket RPC (`/run/nvr-forge/recorder.sock`, `0600` in `/run` tmpfs) for control commands from `nvr-web`.
 4. **`app/services/mediamtx_manager.py`:**
    - Generates `/app/data/mediamtx.yml` from template (`pathDefaults`: `recordFormat: fmp4`, `recordDeleteAfter: 0s`, `runOnRecordSegmentComplete`; `rtspAddress: 127.0.0.1:8554`, `hlsAddress: 127.0.0.1:8888`, `webrtcAddress: 127.0.0.1:8889`, `apiAddress: 127.0.0.1:9997`, `rtmp: no`, `srt: no`, `authInternalUsers` with per-boot secret).
+   - Auto-populates `webrtcAdditionalHosts` with detected primary LAN IPv4 + Tailscale CGNAT (`100.64.0.0/10`) interface IPs at startup plus user overrides from `settings`.
    - Configures `cam_<id>` (raw) and `cam_<id>_live` (`runOnDemand` Opus / H.264 compat).
    - Uses Control API `:9997` (`POST/PATCH/DELETE /v3/config/paths/...`) for hot camera updates without interrupting other cameras.
 
@@ -132,6 +139,9 @@ Build the production, headless, fault-tolerant recording engine (**no web UI req
 
 ## Phase 2: Hardened Backend (`nvr-web`), Auth, Export & `IPCam` RPC
 
+### 0. Phase 1.5 Gate — OpenAPI & SSE Contract Freeze (Day 1)
+Before writing Phase 3 UI code, freeze Pydantic v2 response DTOs (`CameraResponse`, `RecordingResponse`, `SystemHealthResponse`, `AuditEntryResponse`) and `/api/events/stream` SSE event schemas (`camera_state`, `recording_closed`, `storage_alert`, `job_progress`) so Backend and Frontend build against an exact, versioned contract.
+
 ### 1. Phase Objective
 Expose the **authenticated FastAPI server (`nvr-web`)** on port `7799` as a separate supervised process from `nvr-recorder`, complete with Argon2id RBAC, `AES-256-GCM` credential storage, authenticated MediaMTX streaming proxy, VOD playback/concat/ZIP export, one-time TrueCloud camera importer, and capability-probed `IPCam 2.1.0` camera settings with audit logging.
 
@@ -150,9 +160,9 @@ Expose the **authenticated FastAPI server (`nvr-web`)** on port `7799` as a sepa
 #### B. API, Streaming & Export Team (`app/routers/` & `app/services/`)
 1. **Routers:**
    - `health.py`: `GET /api/health` (returns USB mount state, MediaMTX status, recorder heartbeat, camera summary).
-   - `auth.py`: Onboarding first-admin setup, login/logout, viewer user management.
-   - `cameras.py`: Camera CRUD, `start`/`stop`/`pause-app` (`15m`), `stream-switch` (`sd`/`hd`, `auto_revert_min`), `retry`, `snapshot` (saves/caches `.jpg`), `capabilities` probe, `IPCam 2.1.0` settings `GET`/`PATCH` (requires `admin`, confirms destructive ops `Format TF` / `Reboot` / `ResetDefault` / `NetworkMode`, logs every write to `audit_log`), and gated `raw-rpc` (`POST /api/cameras/{id}/raw-rpc` disabled unless `enable_raw_rpc=true`).
-   - `streams.py`: Authenticated reverse proxy to `127.0.0.1:8889` (WebRTC WHEP) and `127.0.0.1:8888` (HLS) injecting MediaMTX internal auth headers.
+   - `auth.py`: Onboarding first-admin setup, login/logout, viewer user management, and `api_keys` Bearer token CRUD.
+   - `cameras.py`: Camera CRUD, `start`/`stop`/`pause-app` (`15m`), `stream-switch` (`sd`/`hd`, `auto_revert_min`), `retry`, `snapshot` (writes cached `.jpg` under `/app/data/snapshots/` + serves instant download), `capabilities` probe, `IPCam 2.1.0` settings `GET`/`PATCH` (requires `admin`, confirms destructive ops `Format TF` / `Reboot` / `ResetDefault` / `NetworkMode`, logs every write to `audit_log`), and gated `raw-rpc` (`POST /api/cameras/{id}/raw-rpc` disabled unless `enable_raw_rpc=true`).
+   - `streams.py`: Authenticated reverse proxy to `127.0.0.1:8889` (WebRTC WHEP) and `127.0.0.1:8888` (HLS) injecting MediaMTX internal auth headers. On `POST /stream/{cam_id}_live/whep`, rewrites MediaMTX's `Location: /cam_<id>_live/whep/<session-uuid>` header to `/stream/{cam_id}_live/whep/<session-uuid>` and proxies `PATCH` (trickle ICE) and `DELETE` (teardown) on `/stream/{cam_id}_live/whep/{session_id}`.
    - `recordings.py`:
      - `GET /api/recordings` (filter by `camera_id`, `date` in display TZ mapped to UTC, `start_utc`..`end_utc`, locked only) + timeline blocks & `events` gap markers.
      - `GET /api/recordings/{id}/stream` (HTTP `206` Range MP4 streaming; `?compat=h264` triggers single-flight transcode-and-cache to `/tmp/compat_cache/{id}.mp4` with LRU eviction so **seeking and Range work 100%**).
@@ -232,6 +242,7 @@ Package `NVR-Forge` as a hardened, reproducible, low-footprint production contai
 
 #### B. QA Production Sign-Off
 - Run a **72-hour multi-camera soak** on the target Linux `x86_64` host with real USB drive pull/replug test, `SIGTERM` restart test, `nvr-web` kill test, and 4G data-budget verification.
+- Execute a **Container Upgrade & DB Migration Drill**: upgrade a populated `v1` `/app/data/nvr.db` + `/storage` container to a `v2` schema build, confirming `.pre_migration.bak` creation, seamless migration, and zero lost locks or recordings.
 
 ### 3. Phase 4 Exit Gate (Production Release Ready)
 - [ ] CI pipeline green on all unit, fuzz, integration, and Docker build checks.
