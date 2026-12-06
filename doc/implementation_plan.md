@@ -13,13 +13,13 @@
 
 | ADR | Decision | Rationale & Guardrail | Status |
 | :--- | :--- | :--- | :--- |
-| **ADR-1: Build vs. Integrate Gate** | Build **standalone KP2P → RTSP/MPEG-TS bridge first (Phase 0b)**; defer locking **Path A (Full NVR-Forge)** vs **Path B (Bridge → Frigate/Scrypted)** vs **Path C (Thin UI)** until **72-hour live soak passes** | Only the KP2P bridge is unique to TrueCloud cameras. Proving 72h stream stability (`ffprobe`-clean) before building full UI/charts eliminates sunk-cost risk. | **Pending Phase 0b** |
+| **ADR-1: Build vs. Integrate Gate** | Build **standalone KP2P → MPEG-TS/SRT → MediaMTX bridge first (Phase 0b)**; defer locking **Path A (Full NVR-Forge)** vs **Path B (Bridge → Frigate/Scrypted)** vs **Path C (Thin UI)** until **72-hour live soak passes** | Only the KP2P bridge is unique to TrueCloud cameras. Live streaming, `fMP4` segment cutting, and TrueCloud auto-discovery are now verified; 72h soak remains before full UI lock-in. | **Bridge Verified (Soak Pending)** |
 | **ADR-2: Process Isolation** | Split into **3 supervised processes** inside 1 container (`mediamtx`, `nvr-recorder`, `nvr-web`) via PID-1 `process_supervisor.py` | Restarting, upgrading, or OOMing `nvr-web` (FastAPI/UI) never drops an active 3-minute recording. | **Locked** |
 | **ADR-3: Control-Plane vs. Media Storage** | Store `nvr.db` (SQLite WAL, cameras, credentials, webhooks, events, audit log) on **internal disk (`/app/data`)**; store **recordings (`/storage`) on `ext4` USB 3.0** + `.locked` sidecar markers | SQLite writes at KB/s (negligible SSD wear). Keeping DB + webhooks off the USB drive guarantees outage alerts & UI stay alive when the USB drive dies or disconnects. | **Locked** |
-| **ADR-4: Security & Auth Model** | **Auth ON by default** (local Argon2id login with `admin` / `viewer` roles, or loopback/Tailscale-only bind); **drop TrueCloud Auth for Web UI** (use `openapi-dualstack.dvr163.com` strictly for one-time camera import); lock MediaMTX listeners to `127.0.0.1` + `authInternalUsers` | `No Auth` + `network_mode: host` exposes `Format TF`, `Reboot`, `ResetDefault`, and `NetworkMode=Wifi` (which bricks remote 4G cams) to anyone on LAN, and exposes `:8889`/`:9997` unless loopback-bound + authenticated. | **Locked** |
-| **ADR-5: Media Pipeline & Playback** | Two MediaMTX paths via `pathDefaults`: raw `cam_<id>` (`recordFormat: fmp4`, `recordDeleteAfter: 0s`) + on-demand `cam_<id>_live` (`runOnDemand` Opus/H.264); Python `retention_reaper.py` owns all deletion; cached H.264 compat MP4 in `/tmp` for non-HEVC VOD seeking | `fmp4` is crash-safe; `recordDeleteAfter: 0s` prevents MediaMTX deleting `is_locked` clips; `runOnDemand` uses 0% CPU when idle; cached compat MP4 preserves HTTP `Range` seeking. | **Locked** |
+| **ADR-4: Security & Auth Model** | **Auth ON by default** (local Argon2id login with `admin` / `viewer` roles, or loopback/Tailscale-only bind); **drop TrueCloud Auth for Web UI** (use `openapi-dualstack.dvr163.com` strictly for one-time camera import); lock MediaMTX listeners (`8554`, `8888`, `8889`, `8890`, `9997`) to `127.0.0.1` + `authInternalUsers` | `No Auth` + `network_mode: host` exposes `Format TF`, `Reboot`, `ResetDefault`, and `NetworkMode=Wifi` (which bricks remote 4G cams) to anyone on LAN, and exposes MediaMTX ports unless loopback-bound + authenticated. | **Locked** |
+| **ADR-5: Media Pipeline & Playback** | Pure-Python MPEG-TS → FFmpeg `-c copy -f mpegts` → MediaMTX **loopback SRT (`127.0.0.1:8890`)** (bypasses FFmpeg RTSP ADTS AAC header bug); two MediaMTX paths via `pathDefaults`: raw `cam_<id>` (`recordFormat: fmp4`, `recordDeleteAfter: 0s`) + on-demand `cam_<id>_live` (`runOnDemand` Opus/H.264); Python `retention_reaper.py` owns all deletion; cached H.264 compat MP4 in `/tmp` for non-HEVC VOD seeking | Zero re-encoding on ingest (`ffprobe`-clean `hevc` + `aac` `fMP4` live-verified); `recordDeleteAfter: 0s` prevents MediaMTX deleting `is_locked` clips; `runOnDemand` uses 0% CPU when idle; cached compat MP4 preserves HTTP `Range` seeking. | **Locked & Verified** |
 | **ADR-6: Time & Gap Model** | Store all segments & DB timestamps in **UTC**; render per-camera display timezone in UI; log all disconnects/pauses/stalls in `events` table; alert on PTS-vs-wallclock drift `> 5s` | Remote 4G cameras drift and may sit in a different timezone from the host. Explicit `events` explain every timeline gap. | **Locked** |
-| **ADR-7: Host Time & Camera Leg Threat Model** | Document explicitly that `ws://:19999` media & `AES-128-ECB` (`~!JUAN*&Vision-=`) credentials are vendor-cleartext unless Phase 0b verifies `wss://:19001`; Tailscale protects **NVR ↔ Viewer** only | Honest threat model; test `sslport: 19001` in Phase 0b before assuming transport encryption on the camera leg. | **Locked** |
+| **ADR-7: Host Time & Camera Leg Threat Model** | Live-verified: Stage 1 Dispatcher accepts `wss://<dash-ip>.kp2p.dvr163.com:19001`, while redirected Stage 2 media relays (`:19999`) listen on plain `ws://` only (`AES-128-ECB` under static key `~!JUAN*&Vision-=` + Annex-B H.265/AAC); Tailscale protects **NVR ↔ Viewer** only | Honest, live-verified threat model; Stage 1 TLS works, Stage 2 media leg is vendor-cleartext by relay design. | **Locked & Verified** |
 
 ---
 
@@ -52,9 +52,9 @@
 │                                                                                        │
 │  ┌───────────────────────────────────────┐   ┌──────────────────────────────────────┐  │
 │  │ Process 1: nvr-recorder (Daemon)      │   │ Process 2: MediaMTX (Loopback Core)  │  │
-│  │ • KP2P asyncio workers + 0x11/0x12    │   │ • RTSP :8554 (127.0.0.1 + auth)      │  │
+│  │ • KP2P asyncio workers + 0x11/0x12    │   │ • SRT :8890 / RTSP :8554 (127.0.0.1) │  │
 │  │ • Bounded IDR-drop queue (90 frames)  │──▶│ • Control API :9997 (127.0.0.1)      │  │
-│  │ • MPEG-TS muxer (PyAV or Python)      │   │ • WHEP/HLS :8889/:8888 (127.0.0.1)   │  │
+│  │ • Pure-Python MPEG-TS → SRT (copy)    │   │ • WHEP/HLS :8889/:8888 (127.0.0.1)   │  │
 │  │ • runOnRecordSegmentComplete listener │   │ • WebRTC ICE :8555 (LAN/Tailscale)   │  │
 │  │ • Retention Reaper + USB Guard        │   │ • pathDefaults: fmp4, deleteAfter=0s │  │
 │  │ • UDS RPC + Monotonic Clip Leases     │   │ • runOnDemand cam_live (Opus/H.264)  │  │
@@ -90,14 +90,14 @@
 
 ## 4. Security Hardening & Threat Model
 
-1. **Camera-Leg Threat Model (Explicit):**
-   - `ngw-cli-4.dvr163.com` (`/address/clientV2`), `ws://:19999` (`AES-128-ECB` under static key `~!JUAN*&Vision-=`), and Annex-B H.265/AAC frames are cleartext/obfuscated by vendor design unless Phase 0b confirms `sslport: 19001` (`wss://`) works. Tailscale secures **NVR ↔ Viewer** only.
+1. **Camera-Leg Threat Model (Explicit & Live-Verified):**
+   - `ngw-cli-4.dvr163.com` (`/address/clientV2`) is plain HTTP; Stage 1 Dispatcher accepts `wss://<dash-ip>.kp2p.dvr163.com:19001`, while redirected Stage 2 media relays (`:19999`) accept plain `ws://` only (`AES-128-ECB` under static key `~!JUAN*&Vision-=` + Annex-B H.265/AAC). Tailscale secures **NVR ↔ Viewer** only.
 2. **Web UI Authentication (`Argon2id`, Enabled by Default):**
    - On first launch, either bind `:7799` to `127.0.0.1` / Tailscale IP **or** enforce onboarding admin password creation (`Argon2id` hash) with `admin` (full control) and `viewer` (live + playback only) roles.
    - **No TrueCloud Web UI Login:** TrueCloud (`openapi-dualstack.dvr163.com`) is used **strictly for optional one-time camera discovery/import** (`list_v3`); the NVR never stores your TrueCloud account password or routes UI logins through vendor servers.
 3. **MediaMTX Listener Lockdown:**
-   - Disable unused protocols (`rtmp: no`, `srt: no`, `rtsp` external disabled).
-   - Bind `rtspAddress: 127.0.0.1:8554`, `hlsAddress: 127.0.0.1:8888`, `webrtcAddress: 127.0.0.1:8889`, `apiAddress: 127.0.0.1:9997`.
+   - Disable unused protocols (`rtmp: no`, external RTSP/SRT disabled); enable **loopback-only SRT** (`srt: yes`, `srtAddress: 127.0.0.1:8890`) for zero-transcode MPEG-TS ingest.
+   - Bind `rtspAddress: 127.0.0.1:8554`, `hlsAddress: 127.0.0.1:8888`, `webrtcAddress: 127.0.0.1:8889`, `srtAddress: 127.0.0.1:8890`, `apiAddress: 127.0.0.1:9997`.
    - Enforce MediaMTX `authInternalUsers` (unique per-boot generated internal credentials shared with `nvr-recorder` & `nvr-web`) so even under `network_mode: host`, nothing on the LAN can bypass `:7799` auth. Auto-detect primary LAN IPv4 + Tailscale `100.64.0.0/10` IPs into `webrtcAdditionalHosts` (with Settings overrides), and have FastAPI's WHEP proxy rewrite MediaMTX `Location` headers + forward `PATCH`/`DELETE` session paths (`:8555` ICE remains open).
 4. **At-Rest Credentials & Dangerous Operation Guardrails:**
    - Encrypt stored camera device passwords using `AES-256-GCM` with `NVR_MASTER_KEY` from environment / Docker secret (or auto-generated `/app/data/.master.key` with `0600` permissions).
@@ -150,19 +150,17 @@ Queried per-node via `CMD_SETUP` (`0x50`/`0x51`) handling `res=-70` gracefully:
 ### Phase 0a: Offline Protocol & APK Extraction — **COMPLETE**
 - Verified `clientV2` `sign=` MD5 (`9an-ngw$app&*{ts}`), `P2PK 0x0a` `AES-128-ECB`, `P2PK 0x1e` `(0, 0|1, 2|1)`, `cmd=0x2d`/`0x10 ecode=-1003` offline signal, `MARF + 64` / `MARF + 16` PTS, and `openapi-dualstack.dvr163.com` `login_v2`/`list_v3` in [pcap_protocol_analysis.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/pcap_protocol_analysis.md).
 
-### Phase 0b: Live Walking-Skeleton Spike & Decision Gate — **NEXT**
-Run a standalone Python spike script against Camera 1 for **10 minutes**, then **72 hours**, outputting `ffprobe`-verified `fMP4` segments before building UI/database layers:
-1. **Live Relay Acceptance:** Confirm non-app client passes `clientV2` + `ws://` handshake and holds a stream past `timeout=60` using `cmd=0x11`/`0x12` keepalive.
-2. **Socket Topology & Slot Semantics:** Verify whether `0x50` settings RPC shares `amconv` or uses `apconv` without consuming a 2nd slot, and measure what happens when TrueCloud mobile app opens (`-40` vs eviction).
-3. **Bad-Password & TLS `19001` Tests:** Verify error code on wrong password (enforce no-retry-storm lockout) and test whether `sslport: 19001` speaks `wss://` KP2P.
-4. **Muxer & MediaMTX Benchmarks:** Compare **PyAV** vs pure-Python MPEG-TS muxer (33-bit PTS wrap, PCR) and test MediaMTX direct MPEG-TS UDP ingest vs FFmpeg RTSP pipe, `runOnRecordSegmentComplete` hook, `pathDefaults` + `runOnDemand`, and **H.265 WebRTC browser test matrix** (Safari, Chrome macOS/Windows/Linux, Firefox).
-5. **Events / Playback Probe:** Test if any `IPCam` alarm push or SD `remote_playback` commands exist.
-6. **Gate Decision:** Confirm Path **A** (`NVR-Forge` full stack), **B** (`Bridge → Frigate`), or **C** (thin UI).
+### Phase 0b: Live Walking-Skeleton Spike & Foundation — **LIVE-VERIFIED (72h Soak Pending)**
+Live-verified on Debian `lab` against real Camera 1 (`6233744713`) and Camera 2 (`6116915405`):
+1. **Two-Stage Relay & Keepalive (`app/services/kp2p/ws_client.py`):** Verified Stage 1 Dispatcher (`apconv`, `:19000` `ws://` & `:19001` `wss://`) `0x2d` → `0x10` redirect → Stage 2 Media Relay (`amconv`, `:19999` `ws://` only, direct `0x24`), SD (`800×448`) & HD (`2304×1296`) H.265/AAC streams, shared `amconv` `0x50` `CapabilitySet`/`DeviceInfo` RPC, wrong-password fast fail (`result=-20`), offline fast fail (`ecode=-1003`), and continuous `75s` streaming past `timeout=60` via `0x11`/`0x12` keepalives.
+2. **Zero-Transcode MediaMTX Bridge (`app/services/mediamtx_manager.py`, `spike/rtsp_bridge_spike.py`):** Solved FFmpeg's RTSP ADTS AAC header error by publishing pure-Python MPEG-TS via FFmpeg `-c copy -f mpegts` over loopback SRT (`127.0.0.1:8890`), producing `ffprobe`-clean `fMP4` segments (`hevc` + `aac`).
+3. **TrueCloud Auto-Discovery (`app/services/truecloud_auth.py`, `spike/truecloud_discover.py`):** Live-verified `GET /message/nonce?method=get` → `POST /user/user` (`login_v2`) → `GET /device/device?method=list_v3&share=1` + exact `DeviceListManager` / `DeviceTool.calcDevicePassword` derivation, auto-discovering both cameras (`6233744713` SHA-256 `137a657e` matched pcap password verbatim).
+4. **Control-Plane Foundation (`app/services/vault.py`, `app/db/*`, `app/services/http_client.py`):** `AES-256-GCM` credential vault + SQLite WAL database with pre-migration backup and segregated repositories verified at **99.96% branch coverage** (`109` tests, `ruff`, `mypy --strict`).
+5. **Remaining Gate:** Complete 72-hour unattended soak + browser HEVC WebRTC matrix alongside Phase 1 runtime modules.
 
-### Phase 1: Core Recorder Daemon (`nvr-recorder`), MediaMTX & Storage Safety
-- Implement `process_supervisor.py` (PID-1 `SIGTERM` graceful flush + orphan FFmpeg reap), `mediamtx_manager.py` (locked-down `127.0.0.1` + `authInternalUsers`, `fmp4`, `recordDeleteAfter: 0s`, `runOnDemand` live path, `runOnRecordSegmentComplete`), `usb_guard.py` (`ext4` check, `ro` detection, sentinel, fast-fail recovery).
-- Implement internal-disk SQLite WAL (`/app/data/nvr.db` with `schema_migrations`, `(device_id, channel)`, `recordings`, `events`, `audit_log`, `bandwidth_daily`), bounded IDR-drop backpressure queue, `recording_indexer.py` (hook + reconcile), `retention_reaper.py` (with `.locked` sidecars & lock quota cap), and `webhook_notifier.py` (`2× segment` stall alert + dead-man ping).
-- **Tests:** Mock KP2P WebSocket relay simulator, pcap-derived fixtures, parser fuzzing (`MAX_FRAME_BYTES`, malformed headers), 33-bit PTS wrap test (`26.5h`), and chaos tests (USB disconnect, `remount-ro`, MediaMTX kill, network drop).
+### Phase 1: Core Recorder Daemon (`nvr-recorder`), MediaMTX & Storage Safety — **IN PROGRESS**
+- **Done:** `config.py`, `domain/*`, `kp2p/{protocol,crypto,ngw_locator,mpegts_muxer,ws_client,ws_transport}.py`, `mediamtx_manager.py`, `truecloud_auth.py`, `vault.py`, `http_client.py`, `db/{database,camera_repo,recording_repo,event_repo,settings_repo}.py`.
+- **Remaining:** `usb_guard.py`, `recording_indexer.py`, `retention_reaper.py`, `kp2p/stream_worker.py`, `process_supervisor.py`, `webhook_notifier.py`, plus chaos & 72h soak tests.
 
 ### Phase 2: Hardened FastAPI Backend (`nvr-web`), Auth & Export Endpoints
 - Implement Argon2id auth (`admin` / `viewer`), `NVR_MASTER_KEY` AES-256-GCM credential vault, MediaMTX authenticated proxy, HTTP `Range` VOD + cached `/tmp/compat_cache/` H.264 transcoder, `ffmpeg -f concat -c copy` time-range MP4 export, streaming ZIP, one-time TrueCloud `list_v3` importer, and `IPCam 2.1.0` settings API with dangerous-op confirmation & `audit_log`.

@@ -47,35 +47,47 @@ Before cloud relay resolution, the client broadcasts on `255.255.255.255`:
 
 ### Stage 2: TrueCloud Account Login & Device List (`openapi-dualstack.dvr163.com:443`)
 
-Extracted from `base.apk` (`VRCamOpenApi`, `EseeUserApi`, `EseeDeviceApi`, `NonceInterceptor`, `EncryptionUtil`, `DeviceTool`, `JAODMConfigInfo.json`):
+Extracted from `base.apk` (`VRCamOpenApi`, `EseeUserApi`, `EseeDeviceApi`, `EseeDeviceController`, `NonceInterceptor`, `EncryptionUtil`, `DeviceTool`, `DeviceListManager`, `OverseaLoginFragment`, `libencrypt.so`, `JAODMConfigInfo.json`) and **live-verified** against `openapi-dualstack.dvr163.com`:
 
 1. **Constants for `com.generalcomp.truecloud`:**
    - `host`: `https://openapi-dualstack.dvr163.com:443`
    - `app_bundle` / `real_bundle`: `"om9Adm4SojoVcz4Pdj0Ncz0T"`
    - `verifyMixStr`: `"Japass^2>.j"` (`SERVER_SIGN_KEYS[4] ^ 0x03` in `libencrypt.so`)
 2. **Step 1 — Fetch Nonce (`GET /message/nonce?method=get`):**
+   - **Important:** The path is `/message/nonce?method=get` (NOT `/nonce`, which returns HTTP `404`).
    - Returns JSON `{ "nonce": "<str>", "request_id": "<str>" }`.
-3. **Step 2 — Compute `verify` (`NonceInterceptor` + `confuse_perform`):**
-   - Concatenate `nonce.upper() + confusion_esee_id.upper() + request_id.upper() + "Japass^2>.j"` (for login, `confusion_esee_id` is the `user` string or `""`) and take lowercase 32-char hex `md5`.
+3. **Step 2 — Compute `verify` (`NonceInterceptor` + `libencrypt.so` ARM64-verified):**
+   - Disassembly of `confuse_init`, `confuse_append`, `append_confuse_key`, `confuse_final`, and `HEX_TABLE@0x1538` (`"0123456789abcdef"`) in `libencrypt.so` proved that `EncryptionUtil.encodeWithKey(-1, NONCE, USER, REQUEST_ID, KEY)` suppresses the built-in key insertion (index `-1`) and concatenates the 4 arguments **in exact order with salt LAST**:
+     ```python
+     verify = hashlib.md5(
+         f"{nonce.upper()}{confusion_id.upper()}{request_id.upper()}Japass^2>.j".encode("utf-8")
+     ).hexdigest()  # lowercase 32-char hex
+     ```
+   - Putting the salt second causes `HTTP 500 {"error":3006,"error_description":"Invalid verify"}`.
    - Attach `request_id` and `verify` to form/query params.
 4. **Step 3 — User Login (`POST /user/user`):**
    - **Query:** `app_bundle=om9Adm4SojoVcz4Pdj0Ncz0T`
    - **Form:**
      - `method`: `"login_v2"`
-     - `user`: `<email_or_phone>`
-     - `password`: lowercase hex `md5(plaintext_password)`
+     - `user`: Email address **or** international phone number formatted as `<country_code><number>` with leading `+` and no spaces (e.g. `"+919986027635"`, verified in `OverseaLoginFragment` / `OverseaLoginNextActivity`)
+     - `password`: lowercase 32-char hex `md5(plaintext_password)` (`MD5Utils.encode`)
      - `real_bundle`: `"om9Adm4SojoVcz4Pdj0Ncz0T"`
      - `phone_imei`: `<device_uuid>`
      - `phone_type`: `"NVRForge"`
      - `request_id`, `verify`
    - **Response (`LoginUserInfo`):** `access_token`, `refresh_token`, `esee_user`, `nickname`, `email`, `mobile`, `expires_in`.
 5. **Step 4 — Fetch Bound Cameras (`GET /device/device`):**
-   - **Query:** `access_token=<token>&no_status=&method=list_v3&share=&app_bundle=om9Adm4SojoVcz4Pdj0Ncz0T`
+   - **Query:** `access_token=<token>&no_status=&method=list_v3&share=1&app_bundle=om9Adm4SojoVcz4Pdj0Ncz0T`
+   - **Important:** `share` MUST be an integer (`1` to include shared devices or `0` for owned only); passing empty `share=` returns `HTTP 500 {"error":3001,"error_description":"Invalid parameters"}`.
    - **Response (`DeviceListInfo`):** `{ "count": N, "list": [ ... ] }`, where each `DeviceInfo` contains:
-     `eseeid`, `nickname`, `device_user`, `device_password`, `monopoly`, `channel_count`, `devicetype`, `status`.
-   - **Device Password Decryption (`TaskRequestDeviceList` + `DeviceTool.calcDevicePassword`):**
-     - If `monopoly == "1"`, `device_password` is Base64 `AES-128-CBC` (PKCS5/7 padding) with `key = b"JA*%abDef!EeHJa("` and `iv = b"0392039203920300"` (or `md5(eseeid + "JAE&.^F12")` fallback).
-     - Otherwise `device_password` is returned ready for KP2P device auth.
+     `eseeid`, `serial_id`, `nickname`, `device_user`, `device_password`, `monopoly`, `channel_count`, `devicetype`, `status`.
+   - **Device Password Derivation (`DeviceListManager.createDeviceWrapper` + `DeviceTool.calcDevicePassword` — Live-Verified):**
+     - If `monopoly != "1"`, `device_password` is used verbatim.
+     - If `monopoly == "1"` **and** `len(device_password) == 6` **and** `serial_id` does not start with `JAN` / `JAD` / `JAT`, derive the 32-char lowercase hex MD5 password via `DeviceTool.calcDevicePassword(eseeid, seed)`:
+       - Normalize `eseeid`: if matching `^[1-9]\d{8,9}$` or `^zs[1-9]\d{8,9}$`, left-pad 9-digit numeric IDs with `"0"`; otherwise take `eseeid[:10]`.
+       - Compute `md5(prefix + seed + "JAE&.^F12").hexdigest()`. *(If `calcDevicePassword` is invoked directly with an encrypted non-6-char seed, `EncryptionUtil.decrypt` unwraps Base64 AES-128-CBC with `key = b"JA*%abDef!EeHJa("` and `iv = b"0392039203920300"` first.)*
+     - Otherwise (e.g., 10-character camera passwords generated at pairing time by `DeviceTool.getRandomPassword` — 9 hex chars + 1 ASCII symbol from `ASCII_SPECIAL_SYMBOL`), `device_password` is **already stored ready for KP2P `P2PK 0x0a` device auth and used verbatim** (do NOT Base64/AES-decode it).
+   - **Live Verification Result:** Discovered both real cameras automatically (`6233744713` "50ft Road" & `6116915405` "30ft Road"), with Cam 1's recovered 10-char password SHA-256 prefix (`137a657e`) matching the pcap-extracted KP2P credential verbatim.
 
 ---
 
@@ -259,7 +271,15 @@ Inside `0xABBCCDDE` `cmd=0x13` binary WebSocket messages (multi-chunk frames exc
 3. **Elementary Bitstreams at `MARF + 64`:**
    - **H.265 (`H265`):** Raw Annex-B NAL units (`00 00 00 01 40...` VPS, `42...` SPS, `44...` PPS, `26...` IDR, `02...` TRAIL_R).
    - **Audio (`AAC1`):** Raw 7-byte ADTS frames (`ff f9 6c 40...` → MPEG-2 AAC-LC, `8000 Hz`, Mono).
-   - **MPEG-TS Muxing:** Map `(pts_ms - base_pts_ms) * 90` directly to `90 kHz` MPEG-TS `PTS`/`PCR` for zero-drift A/V sync into FFmpeg (`-f mpegts -i pipe:0 -c copy -f rtsp ...`).
+   - **MPEG-TS Muxing & MediaMTX Loopback SRT Ingest (Live-Verified Zero Re-Encoding):**
+     - Map `(pts_ms - base_pts_ms) * 90` directly to `90 kHz` MPEG-TS `PTS`/`PCR` (33-bit wrapped) for zero-drift A/V sync.
+     - **Why Loopback SRT Instead of RTSP (`-f rtsp`):** FFmpeg's RTSP/RTP AAC muxer (`rtpenc_aac.c`) rejects MPEG-TS ADTS AAC input with `AAC with no global headers is currently not supported` even with `-bsf:a aac_adtstoasc`, because `rtsp_write_header` checks `extradata_size > 0` before the bitstream filter runs.
+     - **Verified Solution:** Publish verbatim MPEG-TS over loopback-only **SRT** (`srt: yes`, `srtAddress: 127.0.0.1:8890` + `authInternalUsers`):
+       ```text
+       ffmpeg -fflags +genpts -f mpegts -i pipe:0 -c copy -f mpegts \
+         "srt://127.0.0.1:8890?streamid=publish:cam_<id>:<user>:<pass>&pkt_size=1316"
+       ```
+       MediaMTX ingests the H.265 + ADTS AAC MPEG-TS stream with **zero transcoding** and cuts `ffprobe`-clean `fMP4` (`.mp4`) recording segments (`hevc` + `aac`).
 
 ---
 
@@ -275,3 +295,4 @@ Inside `0xABBCCDDE` `cmd=0x13` binary WebSocket messages (multi-chunk frames exc
 | **Outer KP2P** | `0xABBCCDDE` (`32 B`, `version` BE `1`) | WebSocket `0x02` | `0x2d`/`0x10` probe, `0x24`/`0x14`/`0x11` handshake, `0x2b` RPC, `0x13` media |
 | **Inner P2PK** | `0x4B503250` (`"P2PK"`, `24 B`) | Inside `0x2b` / `0x13` | `0x0a` AES-128-ECB auth, `0x1e` `(ch, stream, action)`, `0x50` `IPCam 2.1.0` JSON |
 | **Media Frame** | `"NARF"` + `"MARF"` (`64 B` header) | Inside `0x13` | `MARF + 16` = `pts_ms` (`uint64`); `MARF + 64` = Annex-B `H265` / ADTS `AAC1` |
+| **Local Media Ingest** | MPEG-TS (`-c copy -f mpegts`) | `srt://127.0.0.1:8890` | Loopback-only authenticated SRT into MediaMTX → `fMP4` segments (avoids FFmpeg RTSP ADTS AAC header bug) |

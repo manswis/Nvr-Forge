@@ -15,6 +15,7 @@ from app.domain.errors import CloudAuthError, ValidationError
 from app.services.http_client import HttpTransportError
 from app.services.truecloud_auth import (
     TrueCloudImporter,
+    calc_device_password,
     compute_nonce_verify,
     decrypt_truecloud_device_password,
 )
@@ -89,52 +90,100 @@ def test_compute_nonce_verify_and_validation() -> None:
 
 
 @pytest.mark.unit
-def test_decrypt_truecloud_device_password_all_variants_and_failures() -> None:
-    """Covers empty, non-monopoly, primary key, MD5 digest fallback, hex16 fallback, and bad inputs."""
+def test_calc_device_password_all_eseeid_and_seed_paths() -> None:
+    """Covers standard/special/prefixed IDs, AES-CBC seed unwrap, and negative failure paths."""
+    salt = AppConstants.TRUECLOUD_CONNECT_CONFUSED_SALT
+
+    # 10-digit standard EseeID + 6-char seed
+    assert calc_device_password("6233744713", "ab1234") == hashlib.md5(
+        f"6233744713ab1234{salt}".encode()
+    ).hexdigest()
+
+    # 9-digit standard EseeID gets left-padded with "0"
+    assert calc_device_password("123456789", "ab1234") == hashlib.md5(
+        f"0123456789ab1234{salt}".encode()
+    ).hexdigest()
+
+    # Special zs-prefixed EseeID kept intact (not truncated to 10 chars)
+    assert calc_device_password("zs6233744713", "ab1234") == hashlib.md5(
+        f"zs6233744713ab1234{salt}".encode()
+    ).hexdigest()
+
+    # Non-numeric prefixed EseeID uses first 10 chars matching DeviceTool.calcDevicePassword
+    assert calc_device_password("JAS5D86233744713", "ab1234") == hashlib.md5(
+        f"JAS5D86233ab1234{salt}".encode()
+    ).hexdigest()
+
+    # Non-6-char AES-128-CBC encrypted seed gets decrypted before MD5
+    enc_seed = _encrypt_monopoly_pw("ab1234", AppConstants.TRUECLOUD_DEV_PW_AES_KEY)
+    assert calc_device_password("6233744713", enc_seed) == hashlib.md5(
+        f"6233744713ab1234{salt}".encode()
+    ).hexdigest()
+
+    # Negative validation: short esee_id or empty seed
+    with pytest.raises(ValidationError):
+        calc_device_password("12345678", "ab1234")
+    with pytest.raises(ValidationError):
+        calc_device_password("6233744713", "")
+
+    # Negative AES unwrap: invalid Base64, non-block length, wrong key, control chars, empty decoded
+    with pytest.raises(CloudAuthError, match="Invalid Base64"):
+        calc_device_password("6233744713", "not!valid!b64")
+    with pytest.raises(CloudAuthError, match="block multiple"):
+        calc_device_password("6233744713", base64.b64encode(b"short").decode())
+    with pytest.raises(CloudAuthError, match="Unable to decrypt"):
+        calc_device_password(
+            "6233744713", _encrypt_monopoly_pw("ab1234", b"0123456789ABCDEF")
+        )
+    with pytest.raises(CloudAuthError, match="invalid characters"):
+        calc_device_password(
+            "6233744713",
+            _encrypt_monopoly_pw("bad\x01pw", AppConstants.TRUECLOUD_DEV_PW_AES_KEY),
+        )
+    with pytest.raises(CloudAuthError, match="invalid characters"):
+        calc_device_password(
+            "6233744713",
+            _encrypt_monopoly_pw("", AppConstants.TRUECLOUD_DEV_PW_AES_KEY),
+        )
+
+
+@pytest.mark.unit
+def test_decrypt_truecloud_device_password_all_variants() -> None:
+    """Mirrors DeviceListManager monopoly rules: 6-char seed derivation vs verbatim passwords."""
+    salt = AppConstants.TRUECLOUD_CONNECT_CONFUSED_SALT
+
     assert decrypt_truecloud_device_password("", "JAS5D86233744713", "1") == ""
     assert decrypt_truecloud_device_password("plainPW", "JAS5D86233744713", "0") == "plainPW"
-    assert decrypt_truecloud_device_password("plainPW", "JAS5D86233744713", False) == "plainPW"
+    assert decrypt_truecloud_device_password("123456", "JAS5D86233744713", False) == "123456"
 
-    # Primary JA*%abDef!EeHJa( key
-    enc_primary = _encrypt_monopoly_pw("62)fa31b85", AppConstants.TRUECLOUD_DEV_PW_AES_KEY)
-    assert decrypt_truecloud_device_password(enc_primary, "JAS5D86233744713", "1") == "62)fa31b85"
-
-    # Raw 16-byte MD5 fallback key
-    esee = "JAS5D86116915405"
-    fb_digest = hashlib.md5(f"{esee}{AppConstants.TRUECLOUD_DEV_PW_FALLBACK_SALT}".encode()).digest()
-    enc_fb1 = _encrypt_monopoly_pw("fbPass123", fb_digest)
-    assert decrypt_truecloud_device_password(enc_fb1, esee, 1) == "fbPass123"
-
-    # ASCII hex[:16] fallback key
-    fb_hex16 = (
-        hashlib.md5(f"{esee}{AppConstants.TRUECLOUD_DEV_PW_FALLBACK_SALT}".encode())
-        .hexdigest()[:16]
-        .encode("ascii")
+    # Monopoly 10-char DeviceTool.getRandomPassword value returned verbatim (no Base64 error)
+    assert (
+        decrypt_truecloud_device_password(
+            "62)fa31b85", "6233744713", "1", serial_id="JAS5D86233744713"
+        )
+        == "62)fa31b85"
     )
-    enc_fb2 = _encrypt_monopoly_pw("hexKeyPw", fb_hex16)
-    assert decrypt_truecloud_device_password(enc_fb2, esee, True) == "hexKeyPw"
 
-    # Control chars inside plaintext rejected cleanly -> falls through to CloudAuthError
-    enc_ctrl = _encrypt_monopoly_pw("bad\x01pw", AppConstants.TRUECLOUD_DEV_PW_AES_KEY)
-    with pytest.raises(CloudAuthError):
-        decrypt_truecloud_device_password(enc_ctrl, esee, "1")
+    # Monopoly 6-char seed with empty or non-exempt serial derives MD5 password
+    expected_md5 = hashlib.md5(f"6233744713654321{salt}".encode()).hexdigest()
+    assert decrypt_truecloud_device_password("654321", "6233744713", "1") == expected_md5
+    assert (
+        decrypt_truecloud_device_password("654321", "6233744713", True, serial_id="JAS5D86233744713")
+        == expected_md5
+    )
 
-    # Wrong key -> CloudAuthError
-    enc_wrong = _encrypt_monopoly_pw("secret", b"0123456789ABCDEF")
-    with pytest.raises(CloudAuthError):
-        decrypt_truecloud_device_password(enc_wrong, esee, "1")
-
-    # Bad Base64 & unaligned block length
-    with pytest.raises(CloudAuthError, match="Invalid Base64"):
-        decrypt_truecloud_device_password("not!valid!b64", esee, "1")
-    with pytest.raises(CloudAuthError, match="block multiple"):
-        decrypt_truecloud_device_password(base64.b64encode(b"short").decode(), esee, "1")
+    # Exempt serial prefixes (JAN / JAD / JAT) keep 6-char password verbatim
+    for exempt_serial in ("JAN12345", "JAD99999", "JAT00001"):
+        assert (
+            decrypt_truecloud_device_password("654321", "6233744713", "1", serial_id=exempt_serial)
+            == "654321"
+        )
 
 
 @pytest.mark.unit
 async def test_truecloud_importer_discover_cameras_success_and_nested_data() -> None:
-    """Proves full login_v2 -> list_v3 discovery decrypting both monopoly & plain cameras."""
-    cam1_enc = _encrypt_monopoly_pw("62)fa31b85", AppConstants.TRUECLOUD_DEV_PW_AES_KEY)
+    """Proves full login_v2 -> list_v3 discovery for verbatim, 6-char seed, and plain cameras."""
+    salt = AppConstants.TRUECLOUD_CONNECT_CONFUSED_SALT
     routes: dict[str, tuple[int, str] | Exception] = {
         "/message/nonce": (200, json.dumps({"nonce": "n987", "request_id": "req111"})),
         "/user/user": (
@@ -156,13 +205,14 @@ async def test_truecloud_importer_discover_cameras_success_and_nested_data() -> 
             200,
             json.dumps(
                 {
-                    "count": 2,
+                    "count": 3,
                     "list": [
                         {
-                            "eseeid": "JAS5D86233744713",
+                            "eseeid": "6233744713",
+                            "serial_id": "JAS5D86233744713",
                             "nickname": "Farm Gate",
                             "device_user": "admin",
-                            "device_password": cam1_enc,
+                            "device_password": "62)fa31b85",
                             "monopoly": "1",
                             "channel_count": "1",
                             "devicetype": "4G-IPC",
@@ -170,9 +220,20 @@ async def test_truecloud_importer_discover_cameras_success_and_nested_data() -> 
                         },
                         {
                             "eseeid": "6116915405",
+                            "serial_id": "JAS5D86116915405",
+                            "nickname": "Seed Cam",
+                            "device_user": "admin",
+                            "device_password": "654321",
+                            "monopoly": "1",
+                            "channel_count": 1,
+                            "devicetype": None,
+                            "status": 0,
+                        },
+                        {
+                            "eseeid": "6116915406",
                             "nickname": "",
                             "device_user": "",
-                            "device_password": "open_pw",
+                            "device_password": None,
                             "monopoly": False,
                             "channel_count": True,
                             "devicetype": "4G-IPC",
@@ -187,21 +248,28 @@ async def test_truecloud_importer_discover_cameras_success_and_nested_data() -> 
     importer = TrueCloudImporter(http_client=http)
     cameras = await importer.discover_cameras("user@example.com", "MyAppPass!", phone_imei="imei-1")
 
-    assert len(cameras) == 2
+    assert len(cameras) == 3
     assert cameras[0].numeric_id == "6233744713"
     assert cameras[0].device_password == "62)fa31b85"
     assert cameras[0].monopoly is True
     assert cameras[0].status == 1
 
     assert cameras[1].numeric_id == "6116915405"
-    assert cameras[1].nickname == "6116915405"
-    assert cameras[1].device_user == "admin"
-    assert cameras[1].device_password == "open_pw"
-    assert cameras[1].status == 0
+    expected_seed_pw = hashlib.md5(f"6116915405654321{salt}".encode()).hexdigest()
+    assert cameras[1].device_password == expected_seed_pw
+    assert cameras[1].device_type == ""
 
-    # Verify MD5 password hashing in POST payload (never plaintext password)
+    assert cameras[2].numeric_id == "6116915406"
+    assert cameras[2].nickname == "6116915406"
+    assert cameras[2].device_user == "admin"
+    assert cameras[2].device_password == ""
+    assert cameras[2].status == 0
+
+    # Verify MD5 password hashing in POST payload (never plaintext password) and integer share flag
     post_call = next(c for c in http.calls if c[0] == "POST")
     assert post_call[2]["password"] == hashlib.md5(b"MyAppPass!").hexdigest()
+    list_call = next(c for c in http.calls if "/device/device" in c[1])
+    assert f"share={AppConstants.TRUECLOUD_LIST_INCLUDE_SHARED}" in list_call[1]
 
 
 @pytest.mark.unit

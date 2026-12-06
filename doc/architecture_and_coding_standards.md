@@ -13,7 +13,7 @@
 ### 1.1 Non-Negotiable System Invariants
 1. **Ingest Never Shares Fate with UI:** A crash, restart, slow file export, or memory spike in the web server (`nvr-web`) must produce **zero dropped frames** and **zero relay disconnects** in the recorder daemon (`nvr-recorder`).
 2. **Control Plane vs. Media Plane Storage Isolation:** Control-plane state (`/app/data/nvr.db`, encrypted credentials, configuration, runtime logs) resides on reliable internal storage (`0600` permissions), while heavy rolling `fMP4` recordings and `.locked` sidecars reside on external `ext4` USB 3.0 (`/storage`). When the USB drive unplugs or remounts read-only (`errors=remount-ro`), alerting and health diagnostics remain operational.
-3. **Zero Unauthenticated Network Exposure:** Even when deployed with `network_mode: host`, internal `mediamtx` listeners (`8554`, `8888`, `8889`, `9997`) bind strictly to `127.0.0.1` with per-boot credentials. External browser access flows exclusively through authenticated `nvr-web` (`:7799`).
+3. **Zero Unauthenticated Network Exposure:** Even when deployed with `network_mode: host`, internal `mediamtx` listeners (`8554`, `8888`, `8889`, `8890`, `9997`) bind strictly to `127.0.0.1` with per-boot credentials. External browser access flows exclusively through authenticated `nvr-web` (`:7799`).
 4. **Canonical UTC Inside, Localized Outside:** All filenames, segment timestamps, database records, and event logs are stored in **UTC ISO-8601**. Timezone conversion happens solely at the presentation edge.
 5. **Graceful Degradation Over Silent Hanging:** Untrusted wire bytes, dead cameras (`ecode=-1003`), busy relay slots (`-40`), slow USB disks, and non-HEVC browsers are explicit first-class states—never unhandled exceptions.
 
@@ -23,7 +23,7 @@
 PID 1: process_supervisor.py (traps SIGTERM -> drains publishers -> flushes MediaMTX -> reaps ffmpeg)
   │
   ├── Process 1: mediamtx (Loopback Media Core)
-  │     ├── RTSP :8554 (127.0.0.1 + internal auth)
+  │     ├── SRT Ingest :8890 / RTSP :8554 (127.0.0.1 + internal auth)
   │     ├── WHEP :8889 / HLS :8888 (127.0.0.1 + internal auth)
   │     ├── Control API :9997 (127.0.0.1 + internal auth)
   │     └── WebRTC ICE :8555 (UDP/TCP host/Tailscale)
@@ -31,7 +31,7 @@ PID 1: process_supervisor.py (traps SIGTERM -> drains publishers -> flushes Medi
   ├── Process 2: nvr-recorder (Headless Ingest & Storage Daemon)
   │     ├── KP2P asyncio workers + keepalive (0x11/0x12)
   │     ├── Bounded IDR-drop frame queue (MAX_QUEUE_FRAMES = 90)
-  │     ├── MPEG-TS muxer (PyAV or pure-Python PES/PCR) -> MediaMTX
+  │     ├── Pure-Python MPEG-TS muxer → FFmpeg (-c copy SRT) → MediaMTX
   │     ├── usb_guard (15s watchdog) + retention_reaper (60s loop)
   │     └── recording_indexer (runOnRecordSegmentComplete) + webhook_notifier
   │

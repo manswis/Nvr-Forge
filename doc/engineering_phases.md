@@ -12,8 +12,8 @@
 | Phase | Name | Primary Teams | Hard Exit Gate |
 | :--- | :--- | :--- | :--- |
 | **Phase 0a** | Offline Protocol & APK Extraction | Protocol | **DONE** — Wire offsets, `clientV2` `sign=`, `0x0a` AES, `0x1e`, offline `-1003`, & `list_v3` verified. |
-| **Phase 0b** | Live Walking-Skeleton Spike & ADR-1 Gate | Protocol, Media, QA | 10-min + 72-hr live soak from Cam 1 producing `ffprobe`-clean 3-min `fMP4` segments + Path A/B/C lock. |
-| **Phase 1** | Core Recorder Daemon, MediaMTX & Storage Safety | Protocol, Media, Storage, QA | `nvr-recorder` + `mediamtx` + PID-1 supervisor running headless; mock relay + chaos/fuzz/PTS-wrap tests green. |
+| **Phase 0b** | Live Walking-Skeleton Spike & Foundation | Protocol, Media, QA | **LIVE-VERIFIED** (KP2P SD/HD + keepalive + Stage 1 TLS + SRT→`fMP4` + TrueCloud `list_v3` + Vault/DB @ 99.96% cov); 72h soak pending. |
+| **Phase 1** | Core Recorder Daemon, MediaMTX & Storage Safety | Protocol, Media, Storage, QA | **IN PROGRESS** — `usb_guard`, `recording_indexer`, `retention_reaper`, `stream_worker`, `process_supervisor`, `webhook_notifier` + chaos tests next. |
 | **Phase 2** | Hardened Backend (`nvr-web`), Auth & Export API | Backend, Security, QA | FastAPI RBAC (`Argon2id`), `NVR_MASTER_KEY` vault, MediaMTX auth proxy, VOD/concat/ZIP, `IPCam` RPC + audit green. |
 | **Phase 3** | MKV-Forge-Matched UI (`nvr-web`) | Frontend/UI-UX, QA | Responsive SPA (`1440px` & `390px`, Dark/Light, 6 accents, 85–125% scale) wired end-to-end with live WebRTC/HLS & settings. |
 | **Phase 4** | Container Hardening, CI & Production Soak | DevOps, Security, QA | Non-root `read_only` container, pinned checksums, log rotation, GitHub Actions CI, 72h multi-cam production sign-off. |
@@ -60,9 +60,11 @@ Prove against **real live Camera 1** (`JAS5D86233744713`) and **Camera 2** (`JAS
 - **72-Hour Soak Check:** Run unattended for 72 hours logging RSS memory, FD count, dropped frames, reconnect counts, and segment timestamps.
 
 ### 3. Phase 0b Exit Gate & ADR-1 Decision
-- [ ] `72h` soak completes with zero memory leak, zero deadlocks, and valid 3-min `fMP4` segments on disk.
-- [ ] All 7 protocol/media unknowns recorded in **Appendix B** (and verified in spike logs).
-- [ ] **Go/No-Go ADR-1 Sign-off:** Confirm **Path A (Full NVR-Forge)** vs **Path B (Bridge → Frigate)** vs **Path C (Thin UI)**. *(Assuming Path A per user vision, proceed to Phase 1.)*
+- [x] Live two-stage KP2P relay (SD `800×448` + HD `2304×1296` + `0x11`/`0x12` 75s keepalive + Stage 1 `wss://:19001` + shared `amconv` `0x50` `CapabilitySet` + `-1003` offline + `-20` auth fail) verified.
+- [x] Zero-transcode MPEG-TS → FFmpeg `-c copy -f mpegts` → MediaMTX loopback SRT (`127.0.0.1:8890`) → `ffprobe`-clean `fMP4` segments verified.
+- [x] TrueCloud `login_v2` → `list_v3` auto-discovery verified live against both cameras (`6233744713` password SHA-256 `137a657e` matched pcap).
+- [x] All verified protocol/media details recorded in **Appendix B** and [pcap_protocol_analysis.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/pcap_protocol_analysis.md).
+- [ ] `72h` unattended soak + browser HEVC WebRTC matrix completed.
 
 ---
 
@@ -112,8 +114,8 @@ Build the production, headless, fault-tolerant recording engine (**no web UI req
    - Uses `time.monotonic()` for all timers (`10s` keepalive, `8s` stall watchdog, backoff, `15m` HD auto-revert, `Pause 15m` countdowns) alongside persisted `cameras.paused_until_utc` so container restarts honor active app-yield pauses.
    - Handles `ecode=-1003` offline (zero FFmpeg spawned, exponential jitter `8→15→30→60s`), `result=-40` / `0 fps` placeholder, `AUTH_RSP != 0` immediate lockout (no retry storm), `SD ↔ HD` clean RTSP recycle on segment split, `15m` HD auto-revert, `Pause 15m (App)`, monthly 4G GB cap circuit breaker, and PTS-vs-wallclock drift check (`> 5s` logs `pts_drift`).
    - Exposes local Unix Domain Socket RPC (`/run/nvr-forge/recorder.sock`, `0600` in `/run` tmpfs) for control commands from `nvr-web`.
-4. **`app/services/mediamtx_manager.py`:**
-   - Generates `/app/data/mediamtx.yml` from template (`pathDefaults`: `recordFormat: fmp4`, `recordDeleteAfter: 0s`, `runOnRecordSegmentComplete`; `rtspAddress: 127.0.0.1:8554`, `hlsAddress: 127.0.0.1:8888`, `webrtcAddress: 127.0.0.1:8889`, `apiAddress: 127.0.0.1:9997`, `rtmp: no`, `srt: no`, `authInternalUsers` with per-boot secret).
+4. **`app/services/mediamtx_manager.py` (Done — 100% Coverage):**
+   - Generates `/app/data/mediamtx.yml` from template (`pathDefaults`: `recordFormat: fmp4`, `recordDeleteAfter: 0s`, `runOnRecordSegmentComplete`; `rtspAddress: 127.0.0.1:8554`, `hlsAddress: 127.0.0.1:8888`, `webrtcAddress: 127.0.0.1:8889`, `srt: yes` + `srtAddress: 127.0.0.1:8890` for zero-transcode MPEG-TS ingest, `apiAddress: 127.0.0.1:9997`, `rtmp: no`, `authInternalUsers` with per-boot secret).
    - Auto-populates `webrtcAdditionalHosts` with detected primary LAN IPv4 + Tailscale CGNAT (`100.64.0.0/10`) interface IPs at startup plus user overrides from `settings`.
    - Configures `cam_<id>` (raw) and `cam_<id>_live` (`runOnDemand` Opus / H.264 compat).
    - Uses Control API `:9997` (`POST/PATCH/DELETE /v3/config/paths/...`) for hot camera updates without interrupting other cameras.
@@ -153,8 +155,8 @@ Expose the **authenticated FastAPI server (`nvr-web`)** on port `7799` as a sepa
    - Argon2id (`argon2-cffi`) password hashing; HTTP-only `SameSite=Lax` signed session cookies + Bearer API key support.
    - Roles: **`admin`** (full settings, add/delete cams, camera RPC writes, export, delete clips) and **`viewer`** (live view, playback, download only).
    - Default `auth_mode = "local"` enforced on non-loopback binds (`NVR_ALLOW_NO_AUTH=false` default; if user explicitly enables no-auth, warns loudly unless bound to `127.0.0.1` / Tailscale interface).
-3. **`app/services/truecloud_auth.py` (One-Time Importer Only):**
-   - Implements verified `openapi-dualstack.dvr163.com` flow: `GET /nonce?method=get` → `POST /user/user` (`login_v2`, `verifyMixStr="Japass^2>.j"`) → `GET /device/device?method=list_v3` → `DeviceTool.calcDevicePassword` (`AES-128-CBC`).
+3. **`app/services/truecloud_auth.py` (Done & Live-Verified — One-Time Importer Only):**
+   - Implements verified `openapi-dualstack.dvr163.com` flow: `GET /message/nonce?method=get` → `POST /user/user` (`login_v2`, `verify = md5(NONCE + USER + REQ + "Japass^2>.j")`) → `GET /device/device?method=list_v3&share=1` → `DeviceListManager` / `DeviceTool.calcDevicePassword` (6-char monopoly seed MD5 vs verbatim 10-char `getRandomPassword` values).
    - Used strictly inside `POST /api/cameras/import-truecloud`; **never persists the user's TrueCloud account password** or token after import.
 
 #### B. API, Streaming & Export Team (`app/routers/` & `app/services/`)
@@ -258,9 +260,9 @@ Package `NVR-Forge` as a hardened, reproducible, low-footprint production contai
 | **ADR-2** | **Process Isolation:** Split `mediamtx`, `nvr-recorder`, and `nvr-web` inside 1 container under PID-1 `process_supervisor.py` | Restarting/OOMing the FastAPI web UI never interrupts active 3-minute recordings. |
 | **ADR-3** | **Control-Plane vs. Media Storage:** SQLite WAL (`/app/data/nvr.db`) on internal disk; `fMP4` recordings + `.locked` sidecars on `ext4` USB 3.0 (`/storage`) | SQLite writes at KB/s; keeping DB off USB ensures webhooks, UI, and alerts survive USB failure. |
 | **ADR-4** | **Security & Auth:** Default Argon2id local auth ON (`admin`/`viewer`) or loopback/Tailscale-only bind; MediaMTX `127.0.0.1` + `authInternalUsers`; TrueCloud used **strictly** for one-time camera import | Prevents LAN exposure of `Format TF`, `Reboot`, `Reset`, `NetworkMode=Wifi`, and unauthenticated `:8889`/`:9997` ports. |
-| **ADR-5** | **Media Pipeline:** Two MediaMTX paths (`cam_<id>` raw `fmp4` + `cam_<id>_live` `runOnDemand`), `recordDeleteAfter: 0s`, Python `retention_reaper.py` sole deletion owner, cached `/tmp/compat_cache/` H.264 VOD | Crash-safe `fMP4`, preserves `is_locked` clips, 0% idle CPU, and seekable HTTP `Range` VOD in non-HEVC browsers. |
+| **ADR-5** | **Media Pipeline:** Pure-Python MPEG-TS → FFmpeg `-c copy -f mpegts` → MediaMTX **loopback SRT (`127.0.0.1:8890`)**; two MediaMTX paths (`cam_<id>` raw `fmp4` + `cam_<id>_live` `runOnDemand`), `recordDeleteAfter: 0s`, Python `retention_reaper.py` sole deletion owner, cached `/tmp/compat_cache/` H.264 VOD | Avoids FFmpeg RTSP ADTS AAC header bug with zero transcoding; crash-safe `fMP4`; preserves `is_locked` clips; 0% idle CPU; seekable HTTP `Range` VOD in non-HEVC browsers. |
 | **ADR-6** | **Time & Gaps:** UTC storage & filenames, per-camera UI display timezone, `events` gap log, `>5s` PTS-vs-wallclock drift alerts | Prevents timezone/DST bugs and explains every recording gap. |
-| **ADR-7** | **Camera-Leg Threat Model:** `ws://:19999` + static `AES-128-ECB` + plaintext Annex-B video are vendor-imposed unless Phase 0b proves `wss://:19001` works; Tailscale protects **NVR ↔ Viewer** only | Honest, explicit security boundary. |
+| **ADR-7** | **Camera-Leg Threat Model:** Live-verified Stage 1 Dispatcher accepts `wss://:19001`, while redirected Stage 2 media relays (`:19999`) use plain `ws://` only + static `AES-128-ECB` + plaintext Annex-B video; Tailscale protects **NVR ↔ Viewer** only | Honest, live-verified security boundary. |
 
 ### 4G LTE Data & Storage Reference (24/7 Continuous, 2 Cameras)
 - **Sub-Stream (`stream=1`, `800×448`, `~200 kbps` — Default):** `~5.4 MB / 3-min clip`, `480` clips/day/cam (**`960` files/day** total), `~36 GB / 7 days`, **`~78 GB/month` per cam (`~156 GB/month` for 2 cams)**.
@@ -279,25 +281,33 @@ Package `NVR-Forge` as a hardened, reproducible, low-footprint production contai
   4. `sign = md5(sign1[offset : offset + length] + f"9an-ngw$app&*{ts}").hexdigest()`
 - **Response:** Returns `ipv4`, `tcpport` (`19000`), `sslport` (`19001`), `sid`, `apconv`, `amconv` (always read `amconv` from JSON), `forcetcp` (`1`). *Note: still returns `200 OK` when the camera is offline.*
 
-### 2. WebSocket Framing (`ws://<ipv4>:19999/index.html?key=<amconv>&version=2&timeout=60&TEST=true`, `clientid: <amconv>`)
-- **Outer Header (`0xABBCCDDE`, 32 B LE):** `[0..4]=abbccdde`, `[4..8]=cmd`, `[8..12]=version(1)`, `[12..16]=seq`, `[16..20]=sid`, `[20..24]=0`, `[24..28]=ecode (int32)`, `[28..32]=payload_len`.
-- **Relay Probe (`cmd=0x2d`):** `0x10 ecode=0` (online) vs. **`0x10 ecode=-1003` + `0x16 ecode=-381`** (offline — close cleanly, do not spawn FFmpeg).
-- **Handshake:** `0x24`/`0x25` bind `sid` → `0x14`/`0x15` version (`"25.2"`) → `0x2b` (`P2PK 0x0a`/`0x0b`) → `0x11`/`0x12` 96-byte ID registration (also repeated every `~10s` as keepalive) → `0x13` (`P2PK 0x1e`/`0x1f`) live stream.
+### 2. Two-Stage WebSocket Framing (Live-Verified)
+- **Outer Header (`0xABBCCDDE`, 32 B):** `[0..4]=abbccdde`, `[4..8]=cmd` (LE), **`[8..12]=version` (`1` Big-Endian: `00 00 00 01`)**, `[12..16]=seq` (LE), `[16..20]=sid` (LE), `[20..24]=0`, `[24..28]=ecode` (`int32` LE), `[28..32]=payload_len` (LE).
+- **Stage 1 Dispatcher (`apconv` on `:19000` `ws://` or `<dash-ip>.kp2p.dvr163.com:19001` `wss://`):**
+  - Send `80 B` `cmd=0x2d` (`ecode=-1`, `payload_len=40` + `8 B` trailer `01 00 00 00 01 00 00 00`).
+  - Online: `96 B` `cmd=0x10` (`ecode=0`) returns reversed-order `media_ipv4` at `payload[40:44]` and `media_port` (`19999` LE) at `payload[60:64]`. Close Stage 1 immediately.
+  - Offline: `cmd=0x10 ecode=-1003` — close cleanly, do not open Stage 2 or spawn FFmpeg.
+- **Stage 2 Media Relay (`amconv` on redirected `<media_ipv4>:19999` `ws://` only — NO `0x2d`, NO second `apconv` socket):**
+  - `0x24`/`0x25` bind `sid` → `0x14`/`0x15` version (`"25.2"`) → `0x2b` (`P2PK 0x0a`/`0x0b`; wrong password returns `result=-20`) → `0x11`/`0x12` 96-byte ID registration (repeated every `10s` as keepalive past `timeout=60`) → `0x13` (`P2PK 0x1e`/`0x1f`) live stream.
 - **Inner `P2PK` Header (24 B LE):** `[0..4]=0x4b503250 ("P2PK")`, `[4..8]=1`, `[8..12]=req_id`, `[12..16]=cmd`, `[16..20]=result (int32)`, `[20..24]=payload_len`.
   - **`0x0a` Auth (64 B):** `AES-128-ECB(user_32B_zero_padded) + AES-128-ECB(password_32B_zero_padded)` with fixed key **`~!JUAN*&Vision-=`** (NoPadding).
-  - **`0x1e` Live Req (12 B):** 3 `uint32`s `(channel=0, stream=0 [Main HD] | 1 [Sub SD], action=2 [OPEN] | 1 [CLOSE])`. `result=-40` or `0 fps` `704×480` H.264 = busy slot.
-  - **`0x50`/`0x51` `IPCam 2.1.0` JSON RPC:** `uint32 json_len` + UTF-8 JSON (`CapabilitySet`, `DeviceInfo`, `ModeSetting`, `SystemOperation`, `TfcardManager`, `Osd`, `AlarmSetting.MotionDetection`, `V2.System`, `V2.Stat`, `Lte`/`LteModuleDetail`). Unsupported nodes return `result=-70`; `Method="set"` returns `{"option":"success"}`.
+  - **`0x1e` Live Req (12 B):** 3 `uint32`s `(channel=0, stream=0 [Main HD 2304×1296] | 1 [Sub SD 800×448], action=2 [OPEN] | 1 [CLOSE])`. `result=-40` or `0 fps` `704×480` H.264 = busy slot.
+  - **`0x50`/`0x51` `IPCam 2.1.0` JSON RPC (shared `amconv` socket):** `uint32 json_len` + UTF-8 JSON. **`"CapabilitySet"` is a top-level key** alongside `"IPCam": {"DeviceInfo": {}}` (strip `"Authorization"` from `0x51` responses before storing/logging). Unsupported nodes return `result=-70`; `Method="set"` returns `{"option":"success"}`.
 
-### 3. `MARF` Media Frame Anatomy (`cmd=0x13`)
+### 3. `MARF` Media Frame Anatomy & Loopback SRT Ingest (`cmd=0x13`)
 - Skip 36-byte `"NARF"` wrapper if present to reach `"MARF"` (`64 B` header; multi-chunk WebSocket messages assemble up to `frame_len`):
   - `MARF + 12` (`uint32`): `frame_len` (cap at `MAX_FRAME_BYTES = 4 MiB`)
   - **`MARF + 16` (`uint64`):** Unix epoch milliseconds `pts_ms` (`(pts_ms - base_ms) * 90` → `90 kHz` PTS)
   - `MARF + 24` (`uint32`): `frame_type` (`0=AAC1`, `1=IDR`, `2=P-frame`)
   - `MARF + 32` (`8 B`): codec (`H265`, `H264`, `AAC1`), `+40` fps/rate, `+44` w/bits, `+48` h/channels
   - **`MARF + 64`:** Elementary bitstream start (**Annex-B `00 00 00 01...` for H.265 or 7-byte ADTS `ff f9...` for `AAC1`**, *never* `+68`).
+- **MediaMTX Ingest:** Pipe pure-Python MPEG-TS into `ffmpeg -fflags +genpts -f mpegts -i pipe:0 -c copy -f mpegts "srt://127.0.0.1:8890?streamid=publish:cam_<id>:<user>:<pass>&pkt_size=1316"`. Do **not** use `-f rtsp` (FFmpeg's `rtpenc_aac.c` rejects MPEG-TS ADTS AAC without global headers).
 
-### 4. TrueCloud One-Time Camera Importer (`https://openapi-dualstack.dvr163.com:443`)
+### 4. TrueCloud One-Time Camera Importer (`https://openapi-dualstack.dvr163.com:443` — Live-Verified)
 - `app_bundle = real_bundle = "om9Adm4SojoVcz4Pdj0Ncz0T"`, `verifyMixStr = "Japass^2>.j"`.
-- `GET /nonce?method=get` → `{ nonce, request_id }` → `verify = md5(nonce.upper() + "Japass^2>.j" + user.upper() + request_id.upper())`.
-- `POST /user/user` (`method=login_v2`, `user`, `password=md5(pw)`, `app_bundle`, `real_bundle`, `request_id`, `verify`) → `access_token`.
-- `GET /device/device?access_token=<token>&no_status=&method=list_v3&share=&app_bundle=om9Adm4SojoVcz4Pdj0Ncz0T` → `DeviceInfo` list (`eseeid`, `nickname`, `device_user`, `device_password`, `monopoly`). If `monopoly == "1"`, decrypt `device_password` via Base64 `AES-128-CBC` (`key="JA*%abDef!EeHJa("`, `iv="0392039203920300"`, PKCS5/7). *(Note: `tokens.dvr163.com` is Aliyun log STS only.)*
+- `GET /message/nonce?method=get` → `{ nonce, request_id }` *(NOT `/nonce`)* → `verify = md5(nonce.upper() + user.upper() + request_id.upper() + "Japass^2>.j").hexdigest()` *(lowercase hex, salt **last**, verified in `libencrypt.so` ARM64 disassembly)*.
+- `POST /user/user?app_bundle=om9Adm4SojoVcz4Pdj0Ncz0T` (`method=login_v2`, `user` = email or `+<country_code><phone>` e.g. `+919986027635`, `password=md5(pw).hexdigest()`, `real_bundle`, `phone_imei`, `phone_type`, `request_id`, `verify`) → `access_token`.
+- `GET /device/device?access_token=<token>&no_status=&method=list_v3&share=1&app_bundle=om9Adm4SojoVcz4Pdj0Ncz0T` *(integer `share=1` required)* → `DeviceInfo` list (`eseeid`, `serial_id`, `nickname`, `device_user`, `device_password`, `monopoly`).
+- **Password derivation (`DeviceListManager` + `DeviceTool.calcDevicePassword`):**
+  - If `monopoly == "1"` **and** `len(device_password) == 6` **and** `serial_id` does not start with `JAN`/`JAD`/`JAT`: compute `md5(normalized_eseeid + device_password + "JAE&.^F12").hexdigest()` (left-pad 9-digit numeric IDs with `"0"`, keep 10-digit / `zs`-prefixed IDs, slice non-standard IDs to `[:10]`).
+  - Otherwise (including 10-char `DeviceTool.getRandomPassword` passwords with `monopoly == "1"`): use `device_password` verbatim. *(Note: `tokens.dvr163.com` is Aliyun log STS only.)*

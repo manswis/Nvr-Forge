@@ -10,6 +10,7 @@ import base64
 import binascii
 import hashlib
 import json
+import re
 import uuid
 from http import HTTPStatus
 from urllib.parse import urlencode
@@ -25,6 +26,8 @@ from app.services.http_client import HttpTransportError, UrllibFormHttpClient
 from app.services.kp2p.protocol import normalize_device_id
 
 _ASCII_PRINTABLE_MIN_ORD = 32
+_COMMON_ESEEID_RE = re.compile(r"^[1-9]\d{8,9}$")
+_SPECIAL_ESEEID_RE = re.compile(r"^zs[1-9]\d{8,9}$")
 
 
 def compute_nonce_verify(
@@ -45,58 +48,89 @@ def compute_nonce_verify(
     return hashlib.md5(material.encode("utf-8")).hexdigest()
 
 
-def _candidate_device_keys(esee_id: str) -> tuple[bytes, ...]:
-    """Return ordered 16-byte AES-128-CBC keys extracted from DeviceTool.calcDevicePassword."""
-    md5_digest = hashlib.md5(
-        f"{esee_id}{AppConstants.TRUECLOUD_DEV_PW_FALLBACK_SALT}".encode()
-    ).digest()
-    md5_hex_16 = hashlib.md5(
-        f"{esee_id}{AppConstants.TRUECLOUD_DEV_PW_FALLBACK_SALT}".encode()
-    ).hexdigest()[: AppConstants.TRUECLOUD_AES_BLOCK_BYTES].encode("ascii")
-    return (AppConstants.TRUECLOUD_DEV_PW_AES_KEY, md5_digest, md5_hex_16)
+def _is_standard_esee_id(esee_id: str) -> bool:
+    """Mirror ``DeviceTool.isEseeId`` matching 9-10 digit numeric or ``zs``-prefixed IDs."""
+    return bool(_COMMON_ESEEID_RE.match(esee_id) or _SPECIAL_ESEEID_RE.match(esee_id))
 
 
-def _try_aes_cbc_unpad(ciphertext: bytes, key: bytes, iv: bytes) -> str | None:
-    """Attempt AES-128-CBC decryption + PKCS7 unpadding returning valid UTF-8 or None."""
-    decryptor = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
+def _decrypt_encrypted_seed(encoded_seed: str) -> str:
+    """Decrypt Base64 AES-128-CBC seed matching ``EncryptionUtil.decrypt``."""
+    try:
+        ciphertext = base64.b64decode(encoded_seed, validate=True)
+    except binascii.Error as exc:
+        raise CloudAuthError("Invalid Base64 encrypted device seed") from exc
+
+    if not ciphertext or len(ciphertext) % AppConstants.TRUECLOUD_AES_BLOCK_BYTES != 0:
+        raise CloudAuthError("Encrypted device seed length is not a valid AES block multiple")
+
+    decryptor = Cipher(
+        algorithms.AES(AppConstants.TRUECLOUD_DEV_PW_AES_KEY),
+        modes.CBC(AppConstants.TRUECLOUD_DEV_PW_AES_IV),
+    ).decryptor()
     padded = decryptor.update(ciphertext) + decryptor.finalize()
     unpadder = padding.PKCS7(AppConstants.TRUECLOUD_AES_BLOCK_BITS).unpadder()
     try:
         plain_bytes = unpadder.update(padded) + unpadder.finalize()
         decoded = plain_bytes.decode("utf-8")
-    except (ValueError, UnicodeDecodeError):
-        return None
-    if any(ord(ch) < _ASCII_PRINTABLE_MIN_ORD for ch in decoded):
-        return None
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise CloudAuthError("Unable to decrypt TrueCloud encrypted device seed") from exc
+    if not decoded or any(ord(ch) < _ASCII_PRINTABLE_MIN_ORD for ch in decoded):
+        raise CloudAuthError("Decrypted TrueCloud device seed contains invalid characters")
     return decoded
+
+
+def calc_device_password(esee_id: str, raw_seed: str) -> str:
+    """Derive 32-char MD5 KP2P password mirroring ``DeviceTool.calcDevicePassword``."""
+    if len(esee_id) < AppConstants.TRUECLOUD_ESEEID_MIN_LEN or not raw_seed:
+        raise ValidationError("esee_id (>=9 chars) and raw_seed must be non-empty")
+
+    seed = (
+        raw_seed
+        if len(raw_seed) == AppConstants.TRUECLOUD_MONOPOLY_SEED_LEN
+        else _decrypt_encrypted_seed(raw_seed)
+    )
+    if _is_standard_esee_id(esee_id):
+        prefix = (
+            f"0{esee_id}"
+            if len(esee_id) == AppConstants.TRUECLOUD_ESEEID_MIN_LEN
+            else esee_id
+        )
+    else:
+        prefix = esee_id[: AppConstants.TRUECLOUD_ESEEID_PAD_LEN]
+
+    material = f"{prefix}{seed}{AppConstants.TRUECLOUD_CONNECT_CONFUSED_SALT}"
+    return hashlib.md5(material.encode("utf-8")).hexdigest()
 
 
 def decrypt_truecloud_device_password(
     raw_password: str,
     esee_id: str,
     monopoly: object,
+    serial_id: str = "",
 ) -> str:
-    """Decrypt ``device_password`` returned by TrueCloud ``list_v3`` into KP2P credential."""
+    """Derive KP2P device credential from ``list_v3`` mirroring ``DeviceListManager``.
+
+    Per ``DeviceListManager.createDeviceWrapper``:
+    - Non-monopoly devices use ``device_password`` directly.
+    - Monopoly (``"1"``) devices only run ``DeviceTool.calcDevicePassword(eseeid, pw)``
+      when ``len(device_password) == 6`` and ``serial_id`` does not start with an exempt
+      prefix (``JAN`` / ``JAD`` / ``JAT``).
+    - Longer monopoly passwords (e.g. 10-char ``DeviceTool.getRandomPassword`` values)
+      are already stored ready for KP2P device auth and returned verbatim.
+    """
     if not raw_password:
         return ""
     is_monopoly = (monopoly is True) or (str(monopoly).strip().lower() in ("1", "true"))
     if not is_monopoly:
         return raw_password
 
-    try:
-        ciphertext = base64.b64decode(raw_password, validate=True)
-    except binascii.Error as exc:
-        raise CloudAuthError("Invalid Base64 encrypted device password") from exc
-
-    if not ciphertext or len(ciphertext) % AppConstants.TRUECLOUD_AES_BLOCK_BYTES != 0:
-        raise CloudAuthError("Encrypted device password length is not a valid AES block multiple")
-
-    for candidate_key in _candidate_device_keys(esee_id):
-        result = _try_aes_cbc_unpad(ciphertext, candidate_key, AppConstants.TRUECLOUD_DEV_PW_AES_IV)
-        if result is not None:
-            return result
-
-    raise CloudAuthError("Unable to decrypt TrueCloud monopoly device password")
+    clean_serial = serial_id.strip()
+    is_exempt_serial = bool(clean_serial) and clean_serial.startswith(
+        AppConstants.TRUECLOUD_MONOPOLY_EXEMPT_PREFIXES
+    )
+    if not is_exempt_serial and len(raw_password) == AppConstants.TRUECLOUD_MONOPOLY_SEED_LEN:
+        return calc_device_password(esee_id, raw_password)
+    return raw_password
 
 
 def _extract_payload_dict(status: int, body: str, operation: str) -> dict[str, object]:
@@ -161,7 +195,7 @@ class TrueCloudImporter:
         self._base_url = base_url.rstrip("/")
 
     async def fetch_nonce(self) -> tuple[str, str]:
-        """Request fresh server nonce and request_id from ``GET /nonce?method=get``."""
+        """Request fresh server nonce and request_id from ``GET /message/nonce?method=get``."""
         url = f"{self._base_url}{AppConstants.TRUECLOUD_NONCE_PATH}?method=get"
         try:
             status, body = await self._http.get_json(
@@ -240,7 +274,7 @@ class TrueCloudImporter:
                 "access_token": clean_token,
                 "no_status": "",
                 "method": "list_v3",
-                "share": "",
+                "share": AppConstants.TRUECLOUD_LIST_INCLUDE_SHARED,
                 "app_bundle": AppConstants.TRUECLOUD_APP_BUNDLE,
             }
         )
@@ -275,8 +309,14 @@ class TrueCloudImporter:
             raise CloudAuthError(f"Invalid eseeid in list_v3 response: {esee_id!r}") from exc
 
         monopoly_raw = entry.get("monopoly", "0")
-        raw_pw = str(entry.get("device_password", ""))
-        decrypted_pw = decrypt_truecloud_device_password(raw_pw, esee_id, monopoly_raw)
+        serial_id = str(entry.get("serial_id") or "")
+        raw_pw = str(entry.get("device_password") or "")
+        decrypted_pw = decrypt_truecloud_device_password(
+            raw_pw,
+            esee_id,
+            monopoly_raw,
+            serial_id=serial_id,
+        )
         is_monopoly = (monopoly_raw is True) or (str(monopoly_raw).strip().lower() in ("1", "true"))
 
         return DiscoveredCamera(
@@ -286,7 +326,7 @@ class TrueCloudImporter:
             device_user=str(entry.get("device_user") or "admin"),
             device_password=decrypted_pw,
             channel_count=max(1, _parse_int_field(entry, "channel_count", 1)),
-            device_type=str(entry.get("devicetype", "")),
+            device_type=str(entry.get("devicetype") or ""),
             status=_parse_int_field(entry, "status", 0),
             monopoly=is_monopoly,
         )

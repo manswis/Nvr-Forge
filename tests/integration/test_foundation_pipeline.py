@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import base64
 import json
 from pathlib import Path
 
 import pytest
-from cryptography.hazmat.primitives import padding
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from app.config import AppConstants, SpikeTargetConfig
 from app.db.camera_repo import SqliteCameraRepository
@@ -51,8 +48,8 @@ class _LoopbackRelayFactory(WebSocketsTransportFactory):
 class _StubTrueCloudHttp:
     """Simulates TrueCloud OpenAPI for integration discovery tests."""
 
-    def __init__(self, enc_pw_b64: str) -> None:
-        self._enc = enc_pw_b64
+    def __init__(self, device_pw: str) -> None:
+        self._device_pw = device_pw
 
     async def get_json(
         self, url: str, headers: dict[str, str], timeout_sec: float
@@ -64,10 +61,11 @@ class _StubTrueCloudHttp:
                 {
                     "list": [
                         {
-                            "eseeid": "JAS5D86233744713",
+                            "eseeid": "6233744713",
+                            "serial_id": "JAS5D86233744713",
                             "nickname": "Cam 1",
                             "device_user": "admin",
-                            "device_password": self._enc,
+                            "device_password": self._device_pw,
                             "monopoly": "1",
                             "channel_count": 1,
                             "status": 1,
@@ -98,18 +96,9 @@ async def test_integration_truecloud_discovery_vault_sqlite_stream_and_mediamtx(
     tmp_path: Path,
 ) -> None:
     """Proves TrueCloud -> Vault -> SQLite WAL -> Mock KP2P stream -> MediaMTX & Recording index."""
-    # 1. Encrypt device password the way TrueCloud list_v3 returns it for monopoly="1"
+    # 1. Discover camera credentials via TrueCloudImporter matching DeviceListManager rules
     raw_pw = "62)fa31b85"
-    padder = padding.PKCS7(128).padder()
-    padded = padder.update(raw_pw.encode("utf-8")) + padder.finalize()
-    enc = Cipher(
-        algorithms.AES(AppConstants.TRUECLOUD_DEV_PW_AES_KEY),
-        modes.CBC(AppConstants.TRUECLOUD_DEV_PW_AES_IV),
-    ).encryptor()
-    enc_b64 = base64.b64encode(enc.update(padded) + enc.finalize()).decode("ascii")
-
-    # 2. Discover & decrypt camera credentials via TrueCloudImporter
-    importer = TrueCloudImporter(http_client=_StubTrueCloudHttp(enc_b64))
+    importer = TrueCloudImporter(http_client=_StubTrueCloudHttp(raw_pw))
     discovered = await importer.discover_cameras("user@example.com", "portal-pw")
     assert len(discovered) == 1
     cam_disc = discovered[0]
