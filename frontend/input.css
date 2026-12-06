@@ -343,32 +343,176 @@ nav a {
     border: 1px solid var(--color-border-subtle);
   }
 
-  .ui-input,
-  .ui-select {
+  .ui-input {
     width: 100%;
-    min-height: 2.75rem;
-    padding: 0.5rem 0.75rem;
+    min-height: 2.5rem;
+    padding: 0.4375rem 0.75rem;
     border-radius: var(--radius-control);
     background-color: rgb(var(--rgb-inset));
     border: 1px solid var(--color-border-default);
     color: rgb(var(--rgb-text-primary));
-    font-size: 0.875rem;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
     outline: none;
-    transition: border-color 150ms ease, box-shadow 150ms ease;
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
   }
-  .ui-input:focus,
+  .ui-input:hover:not(:disabled) {
+    border-color: var(--color-border-strong);
+  }
+  .ui-input:focus {
+    border-color: rgb(var(--rgb-accent));
+    box-shadow: 0 0 0 2px rgb(var(--rgb-accent) / 0.22);
+  }
+  .ui-input:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  /* Custom Cupertino Dropdown (aligned chevron, dark/light option contrast, hover/focus polish) */
+  .ui-select {
+    appearance: none;
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    width: 100%;
+    min-height: 2.5rem;
+    padding: 0.4375rem 2.25rem 0.4375rem 0.75rem;
+    border-radius: var(--radius-control);
+    background-color: rgb(var(--rgb-elevated));
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23A1A1AA' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.6875rem center;
+    background-size: 0.9375rem 0.9375rem;
+    border: 1px solid var(--color-border-default);
+    color: rgb(var(--rgb-text-primary));
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.25rem;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    outline: none;
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  }
+  :root[data-theme="light"] .ui-select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2352525B' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  }
+  .ui-select:hover:not(:disabled) {
+    border-color: var(--color-border-strong);
+    background-color: rgb(var(--rgb-inset));
+  }
   .ui-select:focus {
     border-color: rgb(var(--rgb-accent));
     box-shadow: 0 0 0 2px rgb(var(--rgb-accent) / 0.22);
   }
+  .ui-select:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  .ui-select option {
+    background-color: rgb(var(--rgb-surface));
+    color: rgb(var(--rgb-text-primary));
+  }
 
-  .ui-sheet {
+  /* Compact right-aligned form control inside .ui-row */
+  .ui-row-control {
+    width: 100%;
+  }
+  @media (min-width: 640px) {
+    .ui-row-control {
+      width: 14rem;
+      flex-shrink: 0;
+    }
+  }
+
+  /* Cupertino iOS Pill Toggle Switch */
+  .ui-switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    width: 2.625rem;
+    height: 1.5rem;
+    padding: 0.125rem;
+    border-radius: 9999px;
+    background-color: rgb(var(--rgb-inset));
+    border: 1px solid var(--color-border-default);
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: background-color 150ms ease, border-color 150ms ease;
+  }
+  .ui-switch[data-checked="true"] {
+    background-color: rgb(var(--rgb-accent));
+    border-color: rgb(var(--rgb-accent));
+  }
+  .ui-switch:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .ui-switch-thumb {
+    width: 1.125rem;
+    height: 1.125rem;
+    border-radius: 9999px;
+    background-color: #ffffff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32);
+    transform: translateX(0);
+    transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .ui-switch[data-checked="true"] .ui-switch-thumb {
+    transform: translateX(1.125rem);
+  }
+
+  /* Frosted Cupertino Modal Backdrop & Calibrated Panel Sizes */
+  .ui-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background-color: rgba(0, 0, 0, 0.64);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0;
+  }
+  :root[data-theme="light"] .ui-modal-backdrop {
+    background-color: rgba(15, 23, 42, 0.36);
+  }
+  @media (min-width: 768px) {
+    .ui-modal-backdrop {
+      align-items: center;
+      padding: 1.5rem;
+    }
+  }
+
+  .ui-sheet,
+  .ui-modal-panel {
+    width: 100%;
     background-color: rgb(var(--rgb-surface));
     border: 1px solid var(--color-border-default);
     box-shadow: var(--shadow-sheet);
     display: flex;
     flex-direction: column;
-    max-height: 90dvh;
+    max-height: 92dvh;
+    border-radius: 1.125rem 1.125rem 0 0;
+    overflow: hidden;
+  }
+  @media (min-width: 768px) {
+    .ui-sheet,
+    .ui-modal-panel {
+      border-radius: 1rem;
+      max-height: 86dvh;
+    }
+    .ui-modal-sm {
+      max-width: 32rem;
+    }
+    .ui-modal-md {
+      max-width: 44rem;
+    }
+    .ui-modal-lg {
+      max-width: 56rem;
+    }
+    .ui-modal-xl {
+      max-width: 64rem;
+      height: min(86dvh, 46rem);
+    }
   }
 
   .ui-nav-item {
@@ -470,8 +614,9 @@ nav a {
     cursor: pointer;
   }
 
-  /* View 5: MKV-Forge split settings sheet */
+  /* View 5: MKV-Forge split settings dialog (opaque frosted panel + 260px rail) */
   .ui-split-settings {
+    width: 100%;
     background-color: rgb(var(--rgb-surface));
     border: 1px solid var(--color-border-default);
     box-shadow: var(--shadow-sheet);
@@ -479,6 +624,30 @@ nav a {
     flex-direction: column;
     height: 92dvh;
     max-height: 92dvh;
+    border-radius: 1.125rem 1.125rem 0 0;
+    overflow: hidden;
+  }
+  @media (min-width: 768px) {
+    .ui-split-settings {
+      max-width: 64rem;
+      height: min(86dvh, 47rem);
+      max-height: 86dvh;
+      border-radius: 1rem;
+    }
+  }
+
+  .ui-settings-rail {
+    background-color: rgb(var(--rgb-inset));
+    border-right: 1px solid var(--color-border-subtle);
+  }
+
+  .ui-group-label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: rgb(var(--rgb-text-muted));
+    padding: 0 0.25rem;
   }
 }
 

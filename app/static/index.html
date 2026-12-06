@@ -31,18 +31,18 @@
       } catch (_e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/css/app.css">
-  <script defer src="/static/js/constants.js"></script>
-  <script defer src="/static/js/theme.js"></script>
-  <script defer src="/static/js/api_client.js"></script>
-  <script defer src="/static/js/layout_store.js"></script>
-  <script defer src="/static/js/player.js"></script>
-  <script defer src="/static/js/auth.js"></script>
-  <script defer src="/static/js/recordings_ctrl.js"></script>
-  <script defer src="/static/js/charts.js"></script>
-  <script defer src="/static/js/settings_ctrl.js"></script>
-  <script defer src="/static/js/app.js"></script>
-  <script defer src="/static/js/vendor/alpine.min.js"></script>
+  <link rel="stylesheet" href="/static/css/app.css?v=3b3">
+  <script defer src="/static/js/constants.js?v=3b3"></script>
+  <script defer src="/static/js/theme.js?v=3b3"></script>
+  <script defer src="/static/js/api_client.js?v=3b3"></script>
+  <script defer src="/static/js/layout_store.js?v=3b3"></script>
+  <script defer src="/static/js/player.js?v=3b3"></script>
+  <script defer src="/static/js/auth.js?v=3b3"></script>
+  <script defer src="/static/js/recordings_ctrl.js?v=3b3"></script>
+  <script defer src="/static/js/charts.js?v=3b3"></script>
+  <script defer src="/static/js/settings_ctrl.js?v=3b3"></script>
+  <script defer src="/static/js/app.js?v=3b3"></script>
+  <script defer src="/static/js/vendor/alpine.min.js?v=3b3"></script>
 </head>
 <body class="min-h-[100dvh] bg-canvas text-text-primary">
   <div id="nvr-root" x-data="nvrApp()" class="min-h-[100dvh]">
@@ -718,7 +718,7 @@
             <div class="ui-panel p-3 flex flex-wrap items-center justify-between gap-3">
               <div class="flex flex-wrap items-center gap-2 min-w-0 flex-1">
                 <select
-                  class="ui-select w-auto min-w-[10rem]"
+                  class="ui-select w-full sm:w-48"
                   aria-label="Filter by camera"
                   x-model="recFilterCameraId"
                   @change="loadRecordings()"
@@ -1021,21 +1021,7 @@
                   <span class="text-xs text-text-secondary tabular-nums" x-text="formatBytes(telemetryStorageDonut.totalBytes)"></span>
                 </div>
                 <div class="flex flex-col sm:flex-row items-center gap-4">
-                  <svg class="w-28 h-28 shrink-0 -rotate-90" viewBox="0 0 112 112" aria-label="Storage breakdown donut chart">
-                    <circle cx="56" cy="56" :r="C.TELEMETRY.DONUT_RADIUS" fill="none" stroke="currentColor" stroke-width="12" class="text-inset"></circle>
-                    <template x-for="sl in telemetryStorageDonut.slices" :key="sl.cameraId">
-                      <circle
-                        cx="56"
-                        cy="56"
-                        :r="C.TELEMETRY.DONUT_RADIUS"
-                        fill="none"
-                        :stroke="sl.color"
-                        stroke-width="12"
-                        :stroke-dasharray="sl.dashArray"
-                        :stroke-dashoffset="sl.dashOffset"
-                      ></circle>
-                    </template>
-                  </svg>
+                  <div class="w-28 h-28 shrink-0" x-html="telemetryStorageDonutSvg"></div>
                   <div class="flex-1 min-w-0 w-full space-y-2">
                     <template x-if="telemetryStorageDonut.slices.length === 0">
                       <p class="text-xs text-text-muted">No indexed clips in the last 14 days yet.</p>
@@ -1196,8 +1182,8 @@
   <!-- ADD CAMERA BOTTOM SHEET (.ui-sheet)                                    -->
   <!-- ====================================================================== -->
   <template x-if="addCameraModalOpen">
-    <div class="fixed inset-0 z-50 bg-black/55 flex items-end md:items-center justify-center p-0 md:p-4" @click.self="addCameraModalOpen = false">
-      <form @submit.prevent="submitAddCamera()" class="ui-sheet w-full md:max-w-lg rounded-t-2xl md:rounded-xl overflow-hidden">
+    <div class="ui-modal-backdrop" @click.self="addCameraModalOpen = false">
+      <form @submit.prevent="submitAddCamera()" class="ui-modal-panel ui-modal-sm">
         <div class="md:hidden py-2 flex justify-center"><span class="w-9 h-1 rounded-full bg-text-muted/40"></span></div>
         <div class="px-5 py-3.5 border-b border-subtle flex items-center justify-between">
           <h2 class="text-sm font-semibold">Add Camera</h2>
@@ -1287,8 +1273,8 @@
   <!-- INLINE VOD PLAYER SHEET (.ui-sheet, AUTO-ADVANCE ON BY DEFAULT)        -->
   <!-- ====================================================================== -->
   <template x-if="vodOpen && vodClip">
-    <div class="fixed inset-0 z-50 bg-black/70 flex items-end md:items-center justify-center p-0 md:p-4" @click.self="closeVodPlayer()">
-      <div class="ui-sheet w-full md:max-w-4xl rounded-t-2xl md:rounded-xl overflow-hidden">
+    <div class="ui-modal-backdrop" @click.self="closeVodPlayer()">
+      <div class="ui-modal-panel ui-modal-lg">
         <div class="md:hidden py-2 flex justify-center"><span class="w-9 h-1 rounded-full bg-text-muted/40"></span></div>
         <div class="px-5 py-3 border-b border-subtle flex items-center justify-between gap-2">
           <div class="min-w-0">
@@ -1347,8 +1333,8 @@
   <!-- TIME-RANGE CONTINUOUS MP4 EXPORT SHEET (.ui-sheet)                     -->
   <!-- ====================================================================== -->
   <template x-if="rangeModalOpen">
-    <div class="fixed inset-0 z-50 bg-black/55 flex items-end md:items-center justify-center p-0 md:p-4" @click.self="rangeModalOpen = false">
-      <form @submit.prevent="submitRangeExport()" class="ui-sheet w-full md:max-w-md rounded-t-2xl md:rounded-xl overflow-hidden">
+    <div class="ui-modal-backdrop" @click.self="rangeModalOpen = false">
+      <form @submit.prevent="submitRangeExport()" class="ui-modal-panel ui-modal-sm">
         <div class="md:hidden py-2 flex justify-center"><span class="w-9 h-1 rounded-full bg-text-muted/40"></span></div>
         <div class="px-5 py-3.5 border-b border-subtle flex items-center justify-between">
           <div>
@@ -1391,33 +1377,39 @@
   </template>
 
   <!-- ====================================================================== -->
-  <!-- VIEW 4: UNIFIED PER-CAMERA SHEET ([NVR & Stream | Camera Hardware])    -->
+  <!-- VIEW 4: UNIFIED PER-CAMERA SETTINGS MODAL (CUPERTINO CENTERED DIALOG)  -->
   <!-- ====================================================================== -->
   <template x-if="cameraSheetOpen && activeCameraSheetRecord">
-    <div class="fixed inset-0 z-50 bg-black/55 flex items-end md:items-center justify-center p-0 md:p-4" @click.self="cameraSheetOpen = false">
-      <div class="ui-sheet w-full md:max-w-2xl rounded-t-2xl md:rounded-xl overflow-hidden">
-        <div class="md:hidden py-2 flex justify-center"><span class="w-9 h-1 rounded-full bg-text-muted/40"></span></div>
+    <div class="ui-modal-backdrop" @click.self="cameraSheetOpen = false">
+      <div class="ui-modal-panel ui-modal-md" role="dialog" aria-modal="true" aria-label="Camera Settings">
+        <div class="md:hidden py-2 flex justify-center shrink-0"><span class="w-9 h-1 rounded-full bg-text-muted/40"></span></div>
 
-        <!-- Sheet Header + Top Quick Actions -->
-        <div class="px-5 py-3.5 border-b border-subtle space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <div class="min-w-0">
-              <h2 class="text-sm font-semibold truncate" x-text="activeCameraSheetRecord.name"></h2>
-              <p class="text-xs text-text-secondary font-mono ui-selectable truncate" x-text="activeCameraSheetRecord.device_id + ' · ' + activeCameraSheetRecord.driver"></p>
+        <!-- Sticky Modal Header -->
+        <div class="px-5 md:px-6 py-4 border-b border-subtle bg-surface shrink-0 space-y-3">
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="w-9 h-9 rounded-lg bg-inset border border-subtle flex items-center justify-center shrink-0 text-text-secondary">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/></svg>
+              </span>
+              <div class="min-w-0">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span
+                    class="w-2 h-2 rounded-full shrink-0"
+                    :class="isCameraPaused(activeCameraSheetRecord) ? 'bg-status-warn' : (isCameraOnline(activeCameraSheetRecord) ? 'bg-status-ok' : 'bg-text-muted')"
+                  ></span>
+                  <h2 class="text-sm font-semibold tracking-tight truncate" x-text="activeCameraSheetRecord.name"></h2>
+                  <span class="ui-tag shrink-0" x-text="activeCameraSheetRecord.network_scope === 'wan_4g' ? '4G' : 'LAN'"></span>
+                </div>
+                <p class="text-xs text-text-muted font-mono ui-selectable truncate" x-text="activeCameraSheetRecord.device_id + ' · ' + activeCameraSheetRecord.driver"></p>
+              </div>
             </div>
             <button type="button" class="ui-btn-ghost shrink-0" aria-label="Close camera settings" @click="cameraSheetOpen = false">
               <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
             </button>
           </div>
 
+          <!-- Segmented Switcher + Quick Actions -->
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <template x-if="isAdmin && activeCameraSheetRecord.network_scope === 'wan_4g'">
-                <button type="button" class="ui-btn-secondary" @click="pauseForApp(activeCameraSheetRecord)">Pause 15m (App)</button>
-              </template>
-              <button type="button" class="ui-btn-secondary" @click="downloadSnapshot(activeCameraSheetRecord)">Snapshot</button>
-              <button type="button" class="ui-btn-secondary" @click="connectCameraStream(activeCameraSheetRecord.id)">Retry Now</button>
-            </div>
             <div class="ui-segmented">
               <template x-for="tb in C.CAMERA_SHEET_TABS" :key="tb.id">
                 <button
@@ -1429,88 +1421,160 @@
                 ></button>
               </template>
             </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <template x-if="isAdmin && activeCameraSheetRecord.network_scope === 'wan_4g'">
+                <button type="button" class="ui-btn-secondary" @click="pauseForApp(activeCameraSheetRecord)">Pause 15m</button>
+              </template>
+              <button type="button" class="ui-btn-secondary" @click="downloadSnapshot(activeCameraSheetRecord)">Snapshot</button>
+              <button type="button" class="ui-btn-ghost" title="Retry live stream" aria-label="Retry live stream" @click="connectCameraStream(activeCameraSheetRecord.id)">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+              </button>
+            </div>
           </div>
         </div>
 
-        <!-- Scrollable Sheet Body -->
-        <div class="p-5 overflow-y-auto space-y-4">
+        <!-- Scrollable Modal Body -->
+        <div class="flex-1 min-h-0 overflow-y-auto p-5 md:p-6 space-y-5 bg-canvas/40">
 
           <!-- TAB 1: NVR & STREAM -->
-          <div x-show="cameraSheetTab === 'nvr'" class="space-y-4">
+          <div x-show="cameraSheetTab === 'nvr'" class="space-y-5">
             <template x-if="cameraNvrForm.error">
-              <div class="rounded-lg px-3 py-2 text-xs ui-status-error" x-text="cameraNvrForm.error"></div>
+              <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-error" x-text="cameraNvrForm.error"></div>
             </template>
 
-            <div class="ui-list-group">
-              <div class="ui-row">
-                <span class="text-xs font-medium">Show Widget on Live Home</span>
-                <button
-                  type="button"
-                  class="ui-btn-secondary"
-                  @click="toggleWidgetVisibility(activeCameraSheetRecord)"
-                  x-text="isWidgetVisible(activeCameraSheetRecord.id) ? 'Shown' : 'Hidden'"
-                ></button>
-              </div>
-              <div class="ui-row">
-                <span class="text-xs font-medium">Camera Recording Enabled</span>
-                <input type="checkbox" class="w-4 h-4" x-model="cameraNvrForm.enabled" :disabled="!isAdmin">
-              </div>
-              <div class="ui-row">
-                <span class="text-xs font-medium">Record Audio Track</span>
-                <input type="checkbox" class="w-4 h-4" x-model="cameraNvrForm.record_audio" :disabled="!isAdmin">
+            <div class="space-y-2">
+              <div class="ui-group-label">Stream &amp; Visibility</div>
+              <div class="ui-list-group">
+                <div class="ui-row">
+                  <div class="min-w-0">
+                    <div class="text-xs font-medium">Show Widget on Live Home</div>
+                    <div class="text-xs text-text-secondary">Hide tile without pausing 24/7 USB recording</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    class="ui-switch"
+                    :aria-checked="isWidgetVisible(activeCameraSheetRecord.id)"
+                    :data-checked="isWidgetVisible(activeCameraSheetRecord.id)"
+                    @click="toggleWidgetVisibility(activeCameraSheetRecord)"
+                  ><span class="ui-switch-thumb"></span></button>
+                </div>
+
+                <div class="ui-row">
+                  <div class="min-w-0">
+                    <div class="text-xs font-medium">Camera Recording Enabled</div>
+                    <div class="text-xs text-text-secondary">Keep background recorder pipeline running</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    class="ui-switch"
+                    :disabled="!isAdmin"
+                    :aria-checked="cameraNvrForm.enabled"
+                    :data-checked="cameraNvrForm.enabled"
+                    @click="cameraNvrForm.enabled = !cameraNvrForm.enabled"
+                  ><span class="ui-switch-thumb"></span></button>
+                </div>
+
+                <div class="ui-row">
+                  <div class="min-w-0">
+                    <div class="text-xs font-medium">Record Audio Track</div>
+                    <div class="text-xs text-text-secondary">Mux camera AAC audio into fMP4 clips</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    class="ui-switch"
+                    :disabled="!isAdmin"
+                    :aria-checked="cameraNvrForm.record_audio"
+                    :data-checked="cameraNvrForm.record_audio"
+                    @click="cameraNvrForm.record_audio = !cameraNvrForm.record_audio"
+                  ><span class="ui-switch-thumb"></span></button>
+                </div>
+
+                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                  <label class="text-xs font-medium shrink-0">Display Name</label>
+                  <input type="text" class="ui-input ui-row-control" x-model="cameraNvrForm.name" :disabled="!isAdmin">
+                </div>
+
+                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                  <label class="text-xs font-medium shrink-0">Default Stream Profile</label>
+                  <select class="ui-select ui-row-control" x-model.number="cameraNvrForm.default_stream" :disabled="!isAdmin">
+                    <option :value="1">Sub SD (Low 4G Data)</option>
+                    <option :value="0">Main HD (High Quality)</option>
+                  </select>
+                </div>
               </div>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div class="space-y-1">
-                <label class="block text-xs font-medium text-text-secondary">Display Name</label>
-                <input type="text" class="ui-input" x-model="cameraNvrForm.name" :disabled="!isAdmin">
-              </div>
-              <div class="space-y-1">
-                <label class="block text-xs font-medium text-text-secondary">Default Stream Profile</label>
-                <select class="ui-select" x-model.number="cameraNvrForm.default_stream" :disabled="!isAdmin">
-                  <option :value="1">Sub SD (Low 4G Data)</option>
-                  <option :value="0">Main HD (High Quality)</option>
-                </select>
-              </div>
-              <div class="space-y-1">
-                <label class="block text-xs font-medium text-text-secondary">HD Auto-Revert (Minutes)</label>
-                <input type="number" min="0" max="1440" class="ui-input tabular-nums" x-model.number="cameraNvrForm.auto_revert_min" :disabled="!isAdmin">
-              </div>
-              <div class="space-y-1">
-                <label class="block text-xs font-medium text-text-secondary">Monthly 4G Cap (GB, optional)</label>
-                <input type="number" step="0.1" min="1" class="ui-input tabular-nums" placeholder="Unlimited" x-model="cameraNvrForm.monthly_cap_gb" :disabled="!isAdmin">
-              </div>
-              <div class="space-y-1">
-                <label class="block text-xs font-medium text-text-secondary">Retention Override (Days)</label>
-                <input type="number" min="1" max="365" class="ui-input tabular-nums" placeholder="Use global default" x-model="cameraNvrForm.retention_days_override" :disabled="!isAdmin">
-              </div>
-              <div class="space-y-1">
-                <label class="block text-xs font-medium text-text-secondary">Segment Override (Seconds)</label>
-                <input type="number" min="30" max="3600" class="ui-input tabular-nums" placeholder="Use global default" x-model="cameraNvrForm.segment_sec_override" :disabled="!isAdmin">
-              </div>
-              <div class="space-y-1 sm:col-span-2">
-                <label class="block text-xs font-medium text-text-secondary">Camera Display Timezone</label>
-                <input type="text" class="ui-input ui-selectable" x-model="cameraNvrForm.timezone" :disabled="!isAdmin">
+            <div class="space-y-2">
+              <div class="ui-group-label">Quotas &amp; Retention Overrides</div>
+              <div class="ui-list-group">
+                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                  <div class="min-w-0">
+                    <label class="text-xs font-medium">HD Auto-Revert (Minutes)</label>
+                    <div class="text-xs text-text-secondary">Automatically drop 4G cameras back to SD</div>
+                  </div>
+                  <input type="number" min="0" max="1440" class="ui-input ui-row-control tabular-nums" x-model.number="cameraNvrForm.auto_revert_min" :disabled="!isAdmin">
+                </div>
+
+                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                  <div class="min-w-0">
+                    <label class="text-xs font-medium">Monthly 4G Cap (GB)</label>
+                    <div class="text-xs text-text-secondary">Leave empty for unlimited</div>
+                  </div>
+                  <input type="number" step="0.1" min="1" class="ui-input ui-row-control tabular-nums" placeholder="Unlimited" x-model="cameraNvrForm.monthly_cap_gb" :disabled="!isAdmin">
+                </div>
+
+                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                  <label class="text-xs font-medium">Retention Override (Days)</label>
+                  <input type="number" min="1" max="365" class="ui-input ui-row-control tabular-nums" placeholder="Global default" x-model="cameraNvrForm.retention_days_override" :disabled="!isAdmin">
+                </div>
+
+                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                  <label class="text-xs font-medium">Segment Override (Seconds)</label>
+                  <input type="number" min="30" max="3600" class="ui-input ui-row-control tabular-nums" placeholder="Global default" x-model="cameraNvrForm.segment_sec_override" :disabled="!isAdmin">
+                </div>
+
+                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                  <label class="text-xs font-medium">Camera Display Timezone</label>
+                  <input type="text" class="ui-input ui-row-control ui-selectable" x-model="cameraNvrForm.timezone" :disabled="!isAdmin">
+                </div>
               </div>
             </div>
-
-            <template x-if="isAdmin">
-              <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-subtle">
-                <button type="button" class="ui-btn-danger" @click="requestCameraDestructiveAction('delete')">Delete Camera...</button>
-                <button type="button" class="ui-btn-primary" :disabled="cameraNvrForm.busy" @click="saveCameraNvrSettings()" x-text="cameraNvrForm.busy ? 'Saving...' : 'Save NVR Settings'"></button>
-              </div>
-            </template>
           </div>
 
-          <!-- TAB 2: CAMERA HARDWARE (CAPABILITYSET-DRIVEN IPCAM 2.1.0) -->
+          <!-- TAB 2: CAMERA HARDWARE (DB-CACHED CAPABILITYSET + REFRESH BUTTON) -->
           <div x-show="cameraSheetTab === 'hardware'" class="space-y-4">
-            <template x-if="cameraHwLoading">
-              <div class="ui-panel p-4 text-xs text-text-secondary">Probing camera CapabilitySet &amp; IPCam 2.1.0 hardware settings...</div>
+
+            <!-- Cache Status & Explicit Refresh Bar -->
+            <template x-if="activeCameraSheetRecord.driver !== 'rtsp'">
+              <div class="ui-panel px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span
+                    class="ui-tag shrink-0"
+                    :class="cameraHwCached ? 'ui-status-ok' : 'ui-status-muted'"
+                    x-text="cameraHwLoading ? 'Probing...' : (cameraHwCached ? 'Cached in DB' : 'Live Probed')"
+                  ></span>
+                  <span
+                    class="text-xs text-text-secondary tabular-nums truncate"
+                    x-text="cameraHwProbedAt ? ('Last synced: ' + cameraHwProbedAt) : 'Saved locally after first probe to avoid 4G wakeups'"
+                  ></span>
+                </div>
+                <button
+                  type="button"
+                  class="ui-btn-secondary shrink-0"
+                  :disabled="cameraHwLoading"
+                  @click="loadCameraHardware(activeCameraSheetRecord, true)"
+                >
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                  <span x-text="cameraHwLoading ? 'Refreshing...' : 'Refresh from Camera'"></span>
+                </button>
+              </div>
             </template>
 
             <template x-if="cameraHwError">
-              <div class="rounded-lg px-3 py-2 text-xs ui-status-error" x-text="cameraHwError"></div>
+              <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-error" x-text="cameraHwError"></div>
             </template>
 
             <template x-if="!cameraHwLoading && activeCameraSheetRecord.driver === 'rtsp'">
@@ -1520,95 +1584,114 @@
             </template>
 
             <template x-if="!cameraHwLoading && activeCameraSheetRecord.driver !== 'rtsp'">
-              <div class="space-y-4">
-                <!-- Device Info Summary -->
-                <div class="ui-list-group">
-                  <div class="ui-row">
-                    <span class="text-xs text-text-secondary">Model / Firmware</span>
-                    <span class="text-xs font-medium ui-selectable truncate" x-text="(cameraHwForm.model || cameraHwCaps.model) + (cameraHwForm.firmware ? ' · ' + cameraHwForm.firmware : '')"></span>
-                  </div>
-                  <template x-if="cameraHwCaps.sdCard">
-                    <div class="ui-row flex-wrap">
-                      <div class="min-w-0">
-                        <div class="text-xs font-medium">TF / MicroSD Card</div>
-                        <div class="text-xs text-text-secondary tabular-nums" x-text="cameraHwForm.tfStatus + ' · ' + cameraHwForm.tfFreeMb + ' / ' + cameraHwForm.tfTotalMb + ' MB free'"></div>
-                      </div>
-                      <template x-if="isAdmin">
-                        <button type="button" class="ui-btn-danger" @click="requestCameraDestructiveAction('format_tf')">Format TF Card...</button>
-                      </template>
-                    </div>
-                  </template>
-                </div>
-
-                <!-- Night Vision, Audio, Motion & Network Controls -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <template x-if="cameraHwCaps.nightVision">
-                    <div class="space-y-1">
-                      <label class="block text-xs font-medium text-text-secondary">Night Vision (IRCutFilterMode)</label>
-                      <select class="ui-select capitalize" x-model="cameraHwForm.irCutMode" :disabled="!isAdmin">
-                        <template x-for="im in C.IPCAM.IR_MODES" :key="im">
-                          <option :value="im" x-text="im"></option>
-                        </template>
-                      </select>
-                    </div>
-                  </template>
-
-                  <div class="space-y-1">
-                    <label class="block text-xs font-medium text-text-secondary">Power Frequency</label>
-                    <select class="ui-select tabular-nums" x-model.number="cameraHwForm.powerFreq" :disabled="!isAdmin">
-                      <template x-for="hz in C.IPCAM.POWER_FREQS" :key="hz">
-                        <option :value="hz" x-text="hz + ' Hz'"></option>
-                      </template>
-                    </select>
-                  </div>
-
-                  <div class="space-y-1">
-                    <label class="block text-xs font-medium text-text-secondary">OSD Title Overlay</label>
-                    <input type="text" class="ui-input" x-model="cameraHwForm.osdTitle" :disabled="!isAdmin">
-                  </div>
-
-                  <template x-if="cameraHwCaps.lte || activeCameraSheetRecord.network_scope === 'wan_4g'">
-                    <div class="space-y-1">
-                      <label class="block text-xs font-medium text-text-secondary">NetworkMode (4G / Wi-Fi)</label>
-                      <select class="ui-select" x-model="cameraHwForm.networkMode" :disabled="!isAdmin">
-                        <template x-for="nm in C.IPCAM.NETWORK_MODES" :key="nm">
-                          <option :value="nm" x-text="nm"></option>
-                        </template>
-                      </select>
-                    </div>
-                  </template>
-
-                  <template x-if="cameraHwCaps.audio">
-                    <div class="space-y-1">
-                      <label class="block text-xs font-medium text-text-secondary tabular-nums" x-text="'Mic Input Volume (' + cameraHwForm.micVolume + '%)'"></label>
-                      <input type="range" min="0" max="100" class="w-full" x-model.number="cameraHwForm.micVolume" :disabled="!isAdmin">
-                    </div>
-                  </template>
-
-                  <template x-if="cameraHwCaps.audio">
-                    <div class="space-y-1">
-                      <label class="block text-xs font-medium text-text-secondary tabular-nums" x-text="'Speaker Volume (' + cameraHwForm.speakerVolume + '%)'"></label>
-                      <input type="range" min="0" max="100" class="w-full" x-model.number="cameraHwForm.speakerVolume" :disabled="!isAdmin">
-                    </div>
-                  </template>
-                </div>
-
-                <div class="ui-list-group">
-                  <div class="ui-row">
-                    <span class="text-xs font-medium">Status / Spotlight LED Enabled</span>
-                    <input type="checkbox" class="w-4 h-4" x-model="cameraHwForm.ledEnabled" :disabled="!isAdmin">
-                  </div>
-                  <template x-if="cameraHwCaps.motion">
+              <div class="space-y-5">
+                <div class="space-y-2">
+                  <div class="ui-group-label">Device &amp; Storage</div>
+                  <div class="ui-list-group">
                     <div class="ui-row">
-                      <span class="text-xs font-medium">Motion Detection</span>
-                      <input type="checkbox" class="w-4 h-4" x-model="cameraHwForm.motionEnabled" :disabled="!isAdmin">
+                      <span class="text-xs text-text-secondary">Model / Firmware</span>
+                      <span class="text-xs font-medium ui-selectable truncate" x-text="(cameraHwForm.model || cameraHwCaps.model) + (cameraHwForm.firmware ? ' · ' + cameraHwForm.firmware : '')"></span>
                     </div>
-                  </template>
+                    <template x-if="cameraHwCaps.sdCard">
+                      <div class="ui-row flex-wrap">
+                        <div class="min-w-0">
+                          <div class="text-xs font-medium">TF / MicroSD Card</div>
+                          <div class="text-xs text-text-secondary tabular-nums" x-text="cameraHwForm.tfStatus + ' · ' + cameraHwForm.tfFreeMb + ' / ' + cameraHwForm.tfTotalMb + ' MB free'"></div>
+                        </div>
+                        <template x-if="isAdmin">
+                          <button type="button" class="ui-btn-danger" @click="requestCameraDestructiveAction('format_tf')">Format TF Card...</button>
+                        </template>
+                      </div>
+                    </template>
+                  </div>
+                </div>
+
+                <div class="space-y-2">
+                  <div class="ui-group-label">Imaging, Audio &amp; Network</div>
+                  <div class="ui-list-group">
+                    <template x-if="cameraHwCaps.nightVision">
+                      <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                        <label class="text-xs font-medium">Night Vision (IRCutFilterMode)</label>
+                        <select class="ui-select ui-row-control capitalize" x-model="cameraHwForm.irCutMode" :disabled="!isAdmin">
+                          <template x-for="im in C.IPCAM.IR_MODES" :key="im">
+                            <option :value="im" x-text="im"></option>
+                          </template>
+                        </select>
+                      </div>
+                    </template>
+
+                    <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                      <label class="text-xs font-medium">Power Frequency</label>
+                      <select class="ui-select ui-row-control tabular-nums" x-model.number="cameraHwForm.powerFreq" :disabled="!isAdmin">
+                        <template x-for="hz in C.IPCAM.POWER_FREQS" :key="hz">
+                          <option :value="hz" x-text="hz + ' Hz'"></option>
+                        </template>
+                      </select>
+                    </div>
+
+                    <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                      <label class="text-xs font-medium">OSD Title Overlay</label>
+                      <input type="text" class="ui-input ui-row-control" x-model="cameraHwForm.osdTitle" :disabled="!isAdmin">
+                    </div>
+
+                    <template x-if="cameraHwCaps.lte || activeCameraSheetRecord.network_scope === 'wan_4g'">
+                      <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                        <label class="text-xs font-medium">NetworkMode (4G / Wi-Fi)</label>
+                        <select class="ui-select ui-row-control" x-model="cameraHwForm.networkMode" :disabled="!isAdmin">
+                          <template x-for="nm in C.IPCAM.NETWORK_MODES" :key="nm">
+                            <option :value="nm" x-text="nm"></option>
+                          </template>
+                        </select>
+                      </div>
+                    </template>
+
+                    <template x-if="cameraHwCaps.audio">
+                      <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                        <label class="text-xs font-medium tabular-nums" x-text="'Mic Input Volume (' + cameraHwForm.micVolume + '%)'"></label>
+                        <input type="range" min="0" max="100" class="ui-row-control" x-model.number="cameraHwForm.micVolume" :disabled="!isAdmin">
+                      </div>
+                    </template>
+
+                    <template x-if="cameraHwCaps.audio">
+                      <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                        <label class="text-xs font-medium tabular-nums" x-text="'Speaker Volume (' + cameraHwForm.speakerVolume + '%)'"></label>
+                        <input type="range" min="0" max="100" class="ui-row-control" x-model.number="cameraHwForm.speakerVolume" :disabled="!isAdmin">
+                      </div>
+                    </template>
+
+                    <div class="ui-row">
+                      <span class="text-xs font-medium">Status / Spotlight LED Enabled</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        class="ui-switch"
+                        :disabled="!isAdmin"
+                        :aria-checked="cameraHwForm.ledEnabled"
+                        :data-checked="cameraHwForm.ledEnabled"
+                        @click="cameraHwForm.ledEnabled = !cameraHwForm.ledEnabled"
+                      ><span class="ui-switch-thumb"></span></button>
+                    </div>
+
+                    <template x-if="cameraHwCaps.motion">
+                      <div class="ui-row">
+                        <span class="text-xs font-medium">Motion Detection</span>
+                        <button
+                          type="button"
+                          role="switch"
+                          class="ui-switch"
+                          :disabled="!isAdmin"
+                          :aria-checked="cameraHwForm.motionEnabled"
+                          :data-checked="cameraHwForm.motionEnabled"
+                          @click="cameraHwForm.motionEnabled = !cameraHwForm.motionEnabled"
+                        ><span class="ui-switch-thumb"></span></button>
+                      </div>
+                    </template>
+                  </div>
                 </div>
 
                 <!-- Warning banner before switching LTE camera to Wi-Fi -->
                 <template x-if="cameraHwDiff.requiresLteWarning">
-                  <div class="rounded-lg p-3 space-y-2 ui-status-warn">
+                  <div class="rounded-lg p-3.5 space-y-2 ui-status-warn">
                     <div class="text-xs font-semibold">Warning: Switching an LTE 4G camera to Wi-Fi may disconnect it remotely until physically reconfigured.</div>
                     <label class="flex items-center gap-2 text-xs min-h-[2.75rem]">
                       <input type="checkbox" class="w-4 h-4" x-model="cameraLteWarnAck">
@@ -1617,14 +1700,22 @@
                   </div>
                 </template>
 
-                <!-- Danger Zone & Save -->
+                <!-- Hardware Danger Zone -->
                 <template x-if="isAdmin">
-                  <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-subtle">
-                    <div class="flex items-center gap-2 flex-wrap">
-                      <button type="button" class="ui-btn-secondary" @click="requestCameraDestructiveAction('reboot')">Reboot Camera...</button>
-                      <button type="button" class="ui-btn-danger" @click="requestCameraDestructiveAction('factory_reset')">Factory Reset...</button>
+                  <div class="space-y-2">
+                    <div class="ui-group-label">Hardware Maintenance</div>
+                    <div class="ui-list-group">
+                      <div class="ui-row flex-wrap">
+                        <div>
+                          <div class="text-xs font-medium">Reboot or Reset Camera</div>
+                          <div class="text-xs text-text-secondary">Remote power-cycle or factory reset (logged to audit trail)</div>
+                        </div>
+                        <div class="flex items-center gap-2">
+                          <button type="button" class="ui-btn-secondary" @click="requestCameraDestructiveAction('reboot')">Reboot...</button>
+                          <button type="button" class="ui-btn-danger" @click="requestCameraDestructiveAction('factory_reset')">Factory Reset...</button>
+                        </div>
+                      </div>
                     </div>
-                    <button type="button" class="ui-btn-primary" :disabled="cameraHwBusy" @click="applyCameraHardwareSettings()" x-text="cameraHwBusy ? 'Applying...' : 'Apply Hardware Changes'"></button>
                   </div>
                 </template>
 
@@ -1637,7 +1728,7 @@
                       @click="cameraRawRpcOpen = !cameraRawRpcOpen"
                     >
                       <span>Advanced Raw JSON Inspector (IPCam 2.1.0)</span>
-                      <span x-text="cameraRawRpcOpen ? 'Hide' : 'Expand'"></span>
+                      <span class="text-text-secondary" x-text="cameraRawRpcOpen ? 'Hide' : 'Expand'"></span>
                     </button>
                     <div x-show="cameraRawRpcOpen" class="p-4 border-t border-subtle space-y-3">
                       <textarea rows="5" class="ui-input font-mono text-xs ui-selectable" x-model="cameraRawRpcJson"></textarea>
@@ -1673,72 +1764,104 @@
             </div>
           </template>
         </div>
+
+        <!-- Sticky Modal Footer -->
+        <div class="px-5 md:px-6 py-3.5 border-t border-subtle bg-surface pb-safe-modal shrink-0 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <template x-if="isAdmin && cameraSheetTab === 'nvr'">
+              <button type="button" class="ui-btn-danger" @click="requestCameraDestructiveAction('delete')">Delete Camera...</button>
+            </template>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" class="ui-btn-secondary" @click="cameraSheetOpen = false">Close</button>
+            <template x-if="isAdmin && cameraSheetTab === 'nvr'">
+              <button type="button" class="ui-btn-primary" :disabled="cameraNvrForm.busy" @click="saveCameraNvrSettings()" x-text="cameraNvrForm.busy ? 'Saving...' : 'Save NVR Settings'"></button>
+            </template>
+            <template x-if="isAdmin && cameraSheetTab === 'hardware' && activeCameraSheetRecord.driver !== 'rtsp'">
+              <button type="button" class="ui-btn-primary" :disabled="cameraHwBusy || cameraHwLoading" @click="applyCameraHardwareSettings()" x-text="cameraHwBusy ? 'Applying...' : 'Apply Hardware Changes'"></button>
+            </template>
+          </div>
+        </div>
       </div>
     </div>
   </template>
 
   <!-- ====================================================================== -->
-  <!-- VIEW 5: FULL-SCREEN SPLIT SETTINGS POPUP (DESKTOP RAIL + MOBILE GROUPS)-->
+  <!-- VIEW 5: MKV-FORGE SPLIT SETTINGS DIALOG (FROSTED BACKDROP + 260px RAIL)-->
   <!-- ====================================================================== -->
   <template x-if="settingsModalOpen">
-    <div class="fixed inset-0 z-50 bg-black/60 flex items-end md:items-center justify-center p-0 md:p-4" @click.self="settingsModalOpen = false">
-      <div class="ui-split-settings w-full md:max-w-5xl rounded-t-2xl md:rounded-xl overflow-hidden">
+    <div class="ui-modal-backdrop" @click.self="settingsModalOpen = false">
+      <div class="ui-split-settings" role="dialog" aria-modal="true" aria-label="Settings">
+        <div class="md:hidden py-2 flex justify-center shrink-0"><span class="w-9 h-1 rounded-full bg-text-muted/40"></span></div>
 
-        <!-- Settings Top Header + Instant Filter Search -->
-        <div class="px-5 py-3.5 border-b border-subtle flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div class="min-w-0">
-            <h2 class="text-sm font-semibold">Settings</h2>
-            <p class="text-xs text-text-secondary truncate">Appearance, accounts, cameras, retention policies, USB storage &amp; alerts</p>
+        <!-- MKV-Forge Top Header + Instant Filter Search -->
+        <div class="px-5 md:px-6 py-4 border-b border-subtle bg-surface flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div class="flex items-center gap-3 min-w-0">
+            <span class="w-9 h-9 rounded-lg bg-inset border border-subtle flex items-center justify-center shrink-0 text-text-secondary">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </span>
+            <div class="min-w-0">
+              <h2 class="text-sm font-semibold tracking-tight">Settings</h2>
+              <p class="text-xs text-text-secondary truncate">Appearance, accounts, cameras, retention policies, USB storage &amp; alerts</p>
+            </div>
           </div>
           <div class="flex items-center gap-2 w-full sm:w-auto">
-            <input
-              type="search"
-              class="ui-input sm:w-64"
-              placeholder="Filter settings..."
-              aria-label="Filter settings"
-              x-model="settingsSearch"
-              @input="onSettingsSearchInput()"
-            >
+            <div class="relative flex-1 sm:flex-none">
+              <svg class="w-4 h-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input
+                type="search"
+                class="ui-input sm:w-64 pl-9"
+                placeholder="Filter settings..."
+                aria-label="Filter settings"
+                x-model="settingsSearch"
+                @input="onSettingsSearchInput()"
+              >
+            </div>
             <button type="button" class="ui-btn-ghost shrink-0" aria-label="Close settings" @click="settingsModalOpen = false">
               <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
             </button>
           </div>
         </div>
 
-        <!-- Split Body: Desktop Left Category Rail + Scrollable Content Pane -->
+        <!-- Split Body: Desktop MKV-Forge Left Rail + Scrollable Content Pane -->
         <div class="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
 
-          <!-- Desktop Left Category Rail (w-72) -->
-          <aside class="hidden md:flex md:w-72 md:shrink-0 md:flex-col border-r border-subtle bg-inset/50 p-3 overflow-y-auto space-y-1.5">
-            <template x-for="sec in filteredSettingsSections" :key="sec.id">
-              <button
-                type="button"
-                class="ui-nav-item w-full text-left"
-                :data-active="settingsSection === sec.id"
-                @click="settingsSection = sec.id"
-              >
-                <span class="min-w-0">
-                  <span class="block text-xs font-semibold truncate" x-text="sec.title"></span>
-                  <span class="block text-xs text-text-muted truncate" x-text="sec.group"></span>
-                </span>
-              </button>
+          <!-- Desktop Left Category Rail -->
+          <aside class="hidden md:flex md:w-64 md:shrink-0 md:flex-col ui-settings-rail p-3.5 overflow-y-auto space-y-4">
+            <template x-for="grp in groupedSettingsSections" :key="grp.group">
+              <div class="space-y-1.5">
+                <div class="ui-group-label" x-text="grp.group"></div>
+                <div class="space-y-0.5">
+                  <template x-for="sec in grp.items" :key="sec.id">
+                    <button
+                      type="button"
+                      class="ui-nav-item w-full text-left"
+                      :data-active="settingsSection === sec.id"
+                      @click="settingsSection = sec.id"
+                    >
+                      <span class="text-xs font-medium truncate" x-text="sec.title"></span>
+                      <svg class="w-3.5 h-3.5 shrink-0 opacity-60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                    </button>
+                  </template>
+                </div>
+              </div>
             </template>
             <template x-if="filteredSettingsSections.length === 0">
               <div class="p-3 text-xs text-text-muted">No matching settings sections.</div>
             </template>
           </aside>
 
-          <!-- Right Active Pane (Desktop shows active tab; Mobile renders flat iOS inset groups) -->
-          <div class="flex-1 min-w-0 overflow-y-auto p-4 md:p-6 space-y-6 pb-safe-modal">
+          <!-- Right Active Pane (Desktop active tab; Mobile flat iOS inset groups) -->
+          <div class="flex-1 min-w-0 overflow-y-auto p-5 md:p-7 space-y-6 pb-safe-modal bg-canvas/35">
 
             <!-- SECTION 1: APPEARANCE & PLAYER -->
             <section
               x-show="filteredSettingsSections.some(s => s.id === 'appearance')"
               :class="settingsSection === 'appearance' ? 'block' : 'block md:hidden'"
-              class="max-w-3xl space-y-3"
+              class="max-w-3xl space-y-4"
             >
               <div>
-                <h3 class="text-sm font-semibold">Appearance &amp; Player</h3>
+                <h3 class="text-base font-semibold tracking-tight">Appearance &amp; Player</h3>
                 <p class="text-xs text-text-secondary">Theme mode, 6 WCAG-AA accents, font scale, timezone &amp; live player</p>
               </div>
               <div class="ui-list-group">
@@ -1785,18 +1908,28 @@
                     aria-label="Font size scale percentage"
                   >
                 </div>
-                <div class="ui-row flex-wrap">
+                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
                   <span class="text-xs font-medium">Global Display Timezone</span>
                   <div class="flex items-center gap-2">
-                    <input type="text" class="ui-input w-48 ui-selectable" x-model="settingsForm.timezone" :disabled="!isAdmin">
+                    <input type="text" class="ui-input sm:w-48 ui-selectable" x-model="settingsForm.timezone" :disabled="!isAdmin">
                     <template x-if="isAdmin">
-                      <button type="button" class="ui-btn-secondary" :disabled="settingsBusy" @click="saveGlobalSettings({ timezone: settingsForm.timezone })">Save</button>
+                      <button type="button" class="ui-btn-secondary shrink-0" :disabled="settingsBusy" @click="saveGlobalSettings({ timezone: settingsForm.timezone })">Save</button>
                     </template>
                   </div>
                 </div>
                 <div class="ui-row">
-                  <span class="text-xs font-medium">Prefer H.264 Compat Player</span>
-                  <button type="button" class="ui-btn-secondary" @click="togglePreferH264Compat()" x-text="preferH264Compat ? 'Enabled' : 'Auto (HEVC)'"></button>
+                  <div class="min-w-0">
+                    <div class="text-xs font-medium">Prefer H.264 Compat Player</div>
+                    <div class="text-xs text-text-secondary">Use on-demand H.264 fallback for non-HEVC browsers</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    class="ui-switch"
+                    :aria-checked="preferH264Compat"
+                    :data-checked="preferH264Compat"
+                    @click="togglePreferH264Compat()"
+                  ><span class="ui-switch-thumb"></span></button>
                 </div>
                 <div class="ui-row">
                   <span class="text-xs font-medium">Live Home Widgets</span>
@@ -1809,10 +1942,10 @@
             <section
               x-show="filteredSettingsSections.some(s => s.id === 'account')"
               :class="settingsSection === 'account' ? 'block' : 'block md:hidden'"
-              class="max-w-3xl space-y-3"
+              class="max-w-3xl space-y-4"
             >
               <div>
-                <h3 class="text-sm font-semibold">Account &amp; Security</h3>
+                <h3 class="text-base font-semibold tracking-tight">Account &amp; Security</h3>
                 <p class="text-xs text-text-secondary">Active session role, local Viewer/Admin accounts, and Bearer API keys</p>
               </div>
               <div class="ui-list-group">
@@ -1828,7 +1961,7 @@
                   <div class="text-xs font-semibold">Local Users</div>
                   <div class="divide-y divide-subtle border border-subtle rounded-lg overflow-hidden">
                     <template x-for="u in usersList" :key="u.id">
-                      <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                      <div class="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
                         <span class="font-medium truncate" x-text="u.username"></span>
                         <div class="flex items-center gap-2 shrink-0">
                           <span class="ui-tag capitalize" x-text="u.role"></span>
@@ -1857,16 +1990,16 @@
                 <div class="text-xs font-semibold">Bearer API Keys</div>
                 <template x-if="newKeyForm.createdPlaintext">
                   <div class="rounded-lg p-3 ui-status-ok text-xs space-y-1">
-                    <div class="font-semibold">New API Key (copied once — never shown again):</div>
+                    <div class="font-semibold">New API Key (copy now — shown once):</div>
                     <div class="font-mono break-all ui-selectable" x-text="newKeyForm.createdPlaintext"></div>
                   </div>
                 </template>
                 <div class="divide-y divide-subtle border border-subtle rounded-lg overflow-hidden">
                   <template x-if="apiKeysList.length === 0">
-                    <div class="px-3 py-2 text-xs text-text-muted">No API keys created yet.</div>
+                    <div class="px-3.5 py-2.5 text-xs text-text-muted">No API keys created yet.</div>
                   </template>
                   <template x-for="k in apiKeysList" :key="k.id">
-                    <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                    <div class="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
                       <div class="min-w-0">
                         <div class="font-medium truncate" x-text="k.name"></div>
                         <div class="text-text-muted font-mono" x-text="k.key_prefix + '... · ' + k.role"></div>
@@ -1890,11 +2023,11 @@
             <section
               x-show="filteredSettingsSections.some(s => s.id === 'cameras')"
               :class="settingsSection === 'cameras' ? 'block' : 'block md:hidden'"
-              class="max-w-3xl space-y-3"
+              class="max-w-3xl space-y-4"
             >
               <div class="flex items-center justify-between gap-2">
                 <div>
-                  <h3 class="text-sm font-semibold">Cameras &amp; Providers</h3>
+                  <h3 class="text-base font-semibold tracking-tight">Cameras &amp; Providers</h3>
                   <p class="text-xs text-text-secondary">Configure individual cameras, Live Home visibility &amp; TrueCloud sync</p>
                 </div>
                 <template x-if="isAdmin">
@@ -1925,7 +2058,7 @@
                   <div class="text-xs font-semibold">Linked Provider Accounts</div>
                   <div class="divide-y divide-subtle border border-subtle rounded-lg overflow-hidden">
                     <template x-for="acc in providerAccounts" :key="acc.id">
-                      <div class="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div class="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                         <div class="min-w-0">
                           <div class="font-medium truncate" x-text="acc.display_name + ' (' + acc.account_label + ')'"></div>
                           <div class="text-text-muted tabular-nums" x-text="'Last sync: ' + (acc.last_sync_at || 'never')"></div>
@@ -1947,56 +2080,60 @@
             <section
               x-show="filteredSettingsSections.some(s => s.id === 'recording')"
               :class="settingsSection === 'recording' ? 'block' : 'block md:hidden'"
-              class="max-w-3xl space-y-3"
+              class="max-w-3xl space-y-4"
             >
               <div>
-                <h3 class="text-sm font-semibold">Recording &amp; Retention</h3>
+                <h3 class="text-base font-semibold tracking-tight">Recording &amp; Retention</h3>
                 <p class="text-xs text-text-secondary">Crash-safe fMP4 segment length, rolling retention window &amp; locked-clip quota</p>
               </div>
-              <div class="ui-panel p-4 space-y-4">
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div class="space-y-1">
-                    <label class="block text-xs font-medium text-text-secondary">Segment Duration (30-3600s)</label>
-                    <input type="number" min="30" max="3600" class="ui-input tabular-nums" x-model.number="settingsForm.segment_sec" :disabled="!isAdmin">
+              <div class="ui-list-group">
+                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                  <div class="min-w-0">
+                    <label class="text-xs font-medium">Segment Duration (Seconds)</label>
+                    <div class="text-xs text-text-secondary">Valid range: 30s to 3600s (default 180s)</div>
                   </div>
-                  <div class="space-y-1">
-                    <label class="block text-xs font-medium text-text-secondary">Rolling Retention (1-365 days)</label>
-                    <input type="number" min="1" max="365" class="ui-input tabular-nums" x-model.number="settingsForm.retention_days" :disabled="!isAdmin">
-                  </div>
-                  <div class="space-y-1">
-                    <label class="block text-xs font-medium text-text-secondary">Max Storage Cap (GB)</label>
-                    <input type="number" min="1" step="1" class="ui-input tabular-nums" x-model.number="settingsForm.max_storage_gb" :disabled="!isAdmin">
-                  </div>
-                  <div class="space-y-1">
-                    <label class="block text-xs font-medium text-text-secondary">Min Free Disk Floor (GB)</label>
-                    <input type="number" min="1" step="0.5" class="ui-input tabular-nums" x-model.number="settingsForm.min_free_disk_gb" :disabled="!isAdmin">
-                  </div>
-                  <div class="space-y-1 sm:col-span-2">
-                    <label class="block text-xs font-medium text-text-secondary">Locked Clip Quota Policy</label>
-                    <select class="ui-select" x-model="settingsForm.lock_quota_policy" :disabled="!isAdmin">
-                      <template x-for="lp in C.LOCK_QUOTA_POLICIES" :key="lp.id">
-                        <option :value="lp.id" x-text="lp.label"></option>
-                      </template>
-                    </select>
-                  </div>
+                  <input type="number" min="30" max="3600" class="ui-input ui-row-control tabular-nums" x-model.number="settingsForm.segment_sec" :disabled="!isAdmin">
                 </div>
-                <template x-if="isAdmin">
-                  <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-subtle">
-                    <button type="button" class="ui-btn-secondary" :disabled="reconcileBusy" @click="runStorageReconcile()" x-text="reconcileBusy ? 'Reconciling...' : 'Run Reconcile Now'"></button>
-                    <button type="button" class="ui-btn-primary" :disabled="settingsBusy" @click="saveGlobalSettings()">Save Recording Policy</button>
+                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                  <div class="min-w-0">
+                    <label class="text-xs font-medium">Rolling Retention (Days)</label>
+                    <div class="text-xs text-text-secondary">Valid range: 1 to 365 days</div>
                   </div>
-                </template>
+                  <input type="number" min="1" max="365" class="ui-input ui-row-control tabular-nums" x-model.number="settingsForm.retention_days" :disabled="!isAdmin">
+                </div>
+                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                  <label class="text-xs font-medium">Max Storage Cap (GB)</label>
+                  <input type="number" min="1" step="1" class="ui-input ui-row-control tabular-nums" x-model.number="settingsForm.max_storage_gb" :disabled="!isAdmin">
+                </div>
+                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                  <label class="text-xs font-medium">Min Free Disk Floor (GB)</label>
+                  <input type="number" min="1" step="0.5" class="ui-input ui-row-control tabular-nums" x-model.number="settingsForm.min_free_disk_gb" :disabled="!isAdmin">
+                </div>
+                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                  <label class="text-xs font-medium">Locked Clip Quota Policy</label>
+                  <select class="ui-select ui-row-control" x-model="settingsForm.lock_quota_policy" :disabled="!isAdmin">
+                    <template x-for="lp in C.LOCK_QUOTA_POLICIES" :key="lp.id">
+                      <option :value="lp.id" x-text="lp.label"></option>
+                    </template>
+                  </select>
+                </div>
               </div>
+              <template x-if="isAdmin">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <button type="button" class="ui-btn-secondary" :disabled="reconcileBusy" @click="runStorageReconcile()" x-text="reconcileBusy ? 'Reconciling...' : 'Run Reconcile Now'"></button>
+                  <button type="button" class="ui-btn-primary" :disabled="settingsBusy" @click="saveGlobalSettings()">Save Recording Policy</button>
+                </div>
+              </template>
             </section>
 
             <!-- SECTION 5: USB STORAGE & ALERTS -->
             <section
               x-show="filteredSettingsSections.some(s => s.id === 'storage_alerts')"
               :class="settingsSection === 'storage_alerts' ? 'block' : 'block md:hidden'"
-              class="max-w-3xl space-y-3"
+              class="max-w-3xl space-y-4"
             >
               <div>
-                <h3 class="text-sm font-semibold">USB Storage &amp; Alerts</h3>
+                <h3 class="text-base font-semibold tracking-tight">USB Storage &amp; Alerts</h3>
                 <p class="text-xs text-text-secondary">USB mount safety guard, encrypted webhook alerts &amp; advanced IPCam RPC gate</p>
               </div>
 
@@ -2006,11 +2143,19 @@
                   <span class="ui-tag tabular-nums" :class="health.storage_healthy ? 'ui-status-ok' : 'ui-status-warn'" x-text="health.storage_healthy ? ((health.storage_fs_type || 'mounted') + ' · ' + storageFreeLabel) : health.storage_reason"></span>
                 </div>
                 <div class="ui-row">
-                  <div>
+                  <div class="min-w-0">
                     <div class="text-xs font-medium">Enable Advanced Raw IPCam RPC</div>
-                    <div class="text-xs text-text-secondary">Shows the collapsed raw JSON inspector inside Camera Hardware settings</div>
+                    <div class="text-xs text-text-secondary">Unlocks the collapsed raw JSON inspector in Camera Hardware settings</div>
                   </div>
-                  <input type="checkbox" class="w-4 h-4" x-model="settingsForm.enable_raw_rpc" :disabled="!isAdmin" @change="saveGlobalSettings({ enable_raw_rpc: settingsForm.enable_raw_rpc })">
+                  <button
+                    type="button"
+                    role="switch"
+                    class="ui-switch"
+                    :disabled="!isAdmin"
+                    :aria-checked="settingsForm.enable_raw_rpc"
+                    :data-checked="settingsForm.enable_raw_rpc"
+                    @click="settingsForm.enable_raw_rpc = !settingsForm.enable_raw_rpc; saveGlobalSettings({ enable_raw_rpc: settingsForm.enable_raw_rpc })"
+                  ><span class="ui-switch-thumb"></span></button>
                 </div>
               </div>
 
@@ -2043,10 +2188,10 @@
             <section
               x-show="filteredSettingsSections.some(s => s.id === 'diagnostics')"
               :class="settingsSection === 'diagnostics' ? 'block' : 'block md:hidden'"
-              class="max-w-3xl space-y-3"
+              class="max-w-3xl space-y-4"
             >
               <div>
-                <h3 class="text-sm font-semibold">Diagnostics &amp; About</h3>
+                <h3 class="text-base font-semibold tracking-tight">Diagnostics &amp; About</h3>
                 <p class="text-xs text-text-secondary">Sanitized configuration backup, runtime version &amp; license</p>
               </div>
               <div class="ui-list-group">

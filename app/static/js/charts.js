@@ -167,8 +167,29 @@
     return { total24h, stallCount24h };
   }
 
+  /**
+   * Render pure inline SVG markup for the storage donut chart (avoids invalid HTML5
+   * <template> elements inside <svg> namespaces, which break Alpine.js tree walks).
+   * @param {{slices: Array<{color: string, dashArray: string, dashOffset: number}>}} donut
+   * @returns {string}
+   */
+  function renderStorageDonutSvg(donut) {
+    const r = TEL.DONUT_RADIUS;
+    const slices = donut && Array.isArray(donut.slices) ? donut.slices : [];
+    const arcs = slices
+      .map((sl) => {
+        const color = /^#[0-9A-Fa-f]{6}$/.test(String(sl.color || "")) ? sl.color : "#3B82F6";
+        const dashArray = String(sl.dashArray || "").replace(/[^0-9.\s]/g, "");
+        const dashOffset = Number.isFinite(Number(sl.dashOffset)) ? Number(sl.dashOffset) : 0;
+        return `<circle cx="56" cy="56" r="${r}" fill="none" stroke="${color}" stroke-width="12" stroke-dasharray="${dashArray}" stroke-dashoffset="${dashOffset}"></circle>`;
+      })
+      .join("");
+    return `<svg class="w-28 h-28 -rotate-90" viewBox="0 0 112 112" aria-label="Storage breakdown donut chart"><circle cx="56" cy="56" r="${r}" fill="none" stroke="var(--color-border-subtle)" stroke-width="12"></circle>${arcs}</svg>`;
+  }
+
   root.NVR_CHARTS = Object.freeze({
     buildStorageDonut,
+    renderStorageDonutSvg,
     buildDailyBandwidthBars,
     estimateMonthly4gBudget,
     summarizeRecentGapEvents,

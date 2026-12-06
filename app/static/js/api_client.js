@@ -143,11 +143,18 @@
         method: "POST",
         body: JSON.stringify({ stream }),
       }),
-    probeCameraCapabilities: (cameraId) =>
-      requestJson(`/api/cameras/${encodeURIComponent(cameraId)}/capabilities`),
-    getCameraHardwareSettings: (cameraId, sections) =>
+    probeCameraCapabilities: (cameraId, refresh = false) =>
       requestJson(
-        `/api/cameras/${encodeURIComponent(cameraId)}/settings${buildQuery({ sections })}`
+        `/api/cameras/${encodeURIComponent(cameraId)}/capabilities${buildQuery({
+          refresh: refresh ? "true" : null,
+        })}`
+      ),
+    getCameraHardwareSettings: (cameraId, sections, refresh = false) =>
+      requestJson(
+        `/api/cameras/${encodeURIComponent(cameraId)}/settings${buildQuery({
+          sections,
+          refresh: refresh ? "true" : null,
+        })}`
       ),
     patchCameraHardwareSettings: (cameraId, ipcam, confirmDestructive = false) =>
       requestJson(`/api/cameras/${encodeURIComponent(cameraId)}/settings`, {

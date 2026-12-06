@@ -119,9 +119,9 @@ async def test_netsdk_client_capabilities_settings_destructive_guard_and_raw_rpc
     stored = cam_repo.get_by_id("1")
     assert stored is not None and stored.capabilities_json is not None
 
-    # Firmware -70 tolerated cleanly without throwing
+    # Firmware -70 tolerated cleanly without throwing (force_refresh bypasses DB cache)
     transport.reply = {"_p2pk_result": AppConstants.P2PK_RESULT_UNSUPPORTED_NODE}
-    assert (await client.probe_capabilities("1"))["supported"] is False
+    assert (await client.probe_capabilities("1", force_refresh=True))["supported"] is False
     assert (await client.get_settings("1", {"PTZ": {}}))["result_code"] == -70
     with pytest.raises(ValidationError):
         await client.get_settings("1", {})

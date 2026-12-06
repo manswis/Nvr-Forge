@@ -11,6 +11,17 @@ import pytest
 
 from app.bootstrap import build_web_app, build_web_container, load_runtime_settings
 from app.config import AppConstants
+from app.db.camera_repo import SqliteCameraRepository
+from app.db.database import SqliteDatabase
+from app.db.event_repo import SqliteEventRepository
+from app.domain.enums import UserRole
+from app.domain.models import AuthPrincipal, CameraRecord
+from app.services.kp2p.netsdk_client import (
+    NetSdkClient,
+    _merge_ipcam_settings,
+    _parse_cached_bundle,
+)
+from app.services.vault import AesGcmVault, load_or_create_master_key
 from app.web.app_factory import create_web_app
 from app.web.container import WebAppContainer
 
@@ -53,6 +64,9 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
     input_css = _FRONTEND_CSS.read_text(encoding="utf-8")
 
     # 1. Zero Unicode emojis, zero text-[10px], zero 100vh across ALL UI files
+    #    and zero <template> nested inside <svg> (HTML5 forbids <template> inside SVG)
+    for svg_block in re.findall(r"<svg\b[\s\S]*?</svg>", index_html, flags=re.IGNORECASE):
+        assert "<template" not in svg_block.lower(), "HTML5 forbids <template> inside <svg>"
     ui_files = [_STATIC_DIR / "index.html", _FRONTEND_CSS] + sorted(
         p for p in (_STATIC_DIR / "js").glob("*.js")
     )
@@ -62,8 +76,19 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         assert "text-[10px]" not in text, f"Sub-11px class in {path.name}"
         assert "100vh" not in text, f"Use 100dvh instead of 100vh in {path.name}"
 
-    # 2. Required Batch 3B CSS primitives
-    for css_token in (".ui-kpi-grid", ".ui-kpi-tile", ".ui-timeline-track", ".ui-split-settings"):
+    # 2. Required Batch 3B CSS primitives (modals, custom dropdowns, iOS switches, split rail)
+    for css_token in (
+        ".ui-kpi-grid",
+        ".ui-kpi-tile",
+        ".ui-timeline-track",
+        ".ui-split-settings",
+        ".ui-modal-backdrop",
+        ".ui-modal-panel",
+        ".ui-modal-md",
+        ".ui-switch",
+        ".ui-settings-rail",
+        "appearance: none",
+    ):
         assert css_token in input_css, f"Missing Batch 3B CSS class: {css_token}"
 
     # 3. Deferred modular scripts loaded in deterministic dependency order before alpine.min.js
@@ -103,6 +128,11 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "Send Test Webhook",
         "Export Configuration JSON",
         "k.key_prefix",
+        "Refresh from Camera",
+        "Cached in DB",
+        "ui-modal-backdrop",
+        "ui-modal-panel ui-modal-md",
+        "ui-switch",
     ):
         assert marker in index_html, f"Missing required Batch 3B UI marker: {marker}"
 
@@ -234,3 +264,104 @@ async def test_batch3b_static_assets_and_reconcile_endpoint_all_branches(
     ) as c:
         assert (await c.get("/recordings")).status_code == 200
         assert (await c.get("/telemetry")).status_code == 200
+
+
+@pytest.mark.unit
+async def test_netsdk_hardware_capabilities_and_settings_db_cache_all_branches(
+    tmp_path: Path,
+) -> None:
+    """Covers SQLite caching, refresh=True re-probe, patch merge, and corrupt-cache recovery."""
+    # Helper edge cases: None, corrupt JSON, valid non-dict JSON, merge without existing IPCam
+    assert _parse_cached_bundle(None) == {}
+    assert _parse_cached_bundle("{not-json") == {}
+    assert _parse_cached_bundle("[1, 2, 3]") == {}
+    merged_fresh = _merge_ipcam_settings({}, {"VideoManager": {"IRCutFilterMode": "ir"}})
+    assert merged_fresh == {"IPCam": {"VideoManager": {"IRCutFilterMode": "ir"}}}
+    merged_replace = _merge_ipcam_settings(
+        {"IPCam": {"VideoManager": {"IRCutFilterMode": "auto"}, "RawVal": 1}},
+        {"VideoManager": {"PowerLineFrequencyMode": 60}, "RawVal": 2},
+    )
+    assert merged_replace["IPCam"] == {
+        "VideoManager": {"IRCutFilterMode": "auto", "PowerLineFrequencyMode": 60},
+        "RawVal": 2,
+    }
+
+    db = SqliteDatabase(tmp_path / "nvr.db")
+    db.initialize()
+    cam_repo = SqliteCameraRepository(db)
+    ev_repo = SqliteEventRepository(db)
+    vault = AesGcmVault(load_or_create_master_key(tmp_path))
+    cam_repo.upsert(CameraRecord("c1", "Gate", "6233744713", 0, "admin", vault.encrypt("pw")))
+    admin = AuthPrincipal("u1", "admin", UserRole.ADMIN, "cookie")
+
+    class _CountingTransport:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.reply: dict[str, object] = {
+                "CapabilitySet": {"sdCard": True, "audio": True},
+                "IPCam": {
+                    "DeviceInfo": {"Model": "J800"},
+                    "VideoManager": {"IRCutFilterMode": "auto"},
+                },
+            }
+
+        async def send_setup_rpc(
+            self,
+            camera: CameraRecord,
+            password: str,
+            request_body: dict[str, object],
+        ) -> dict[str, object]:
+            self.calls += 1
+            return dict(self.reply)
+
+    transport = _CountingTransport()
+    client = NetSdkClient(cam_repo, ev_repo, vault, transport=transport)
+
+    # 1. Patch before any cache exists -> skips cache merge cleanly
+    p0 = await client.patch_settings(admin, "c1", {"VideoManager": {"IRCutFilterMode": "auto"}})
+    assert p0["supported"] is True
+    assert transport.calls == 1
+
+    # 2. First probe_capabilities hits camera & persists to SQLite
+    cap1 = await client.probe_capabilities("c1")
+    assert cap1["cached"] is False and cap1["supported"] is True
+    assert transport.calls == 2
+
+    # 3. Second probe_capabilities returns cached DB result with ZERO camera calls
+    cap2 = await client.probe_capabilities("c1")
+    assert cap2["cached"] is True and cap2["data"] == transport.reply
+    assert transport.calls == 2
+
+    # 4. First get_settings hits camera & caches _cached_settings in SQLite
+    st1 = await client.get_settings("c1", {"VideoManager": {}})
+    assert st1["cached"] is False and st1["supported"] is True
+    assert transport.calls == 3
+
+    # 5. Second get_settings returns cached DB snapshot with ZERO camera calls
+    st2 = await client.get_settings("c1", {"VideoManager": {}})
+    assert st2["cached"] is True and st2["data"] == transport.reply
+    assert transport.calls == 3
+
+    # 6. force_refresh=True re-probes live while preserving _cached_settings & capabilities
+    cap3 = await client.probe_capabilities("c1", force_refresh=True)
+    assert cap3["cached"] is False and transport.calls == 4
+    st3 = await client.get_settings("c1", {"VideoManager": {}}, force_refresh=True)
+    assert st3["cached"] is False and transport.calls == 5
+
+    # 7. patch_settings merges written keys directly into SQLite cache
+    p1 = await client.patch_settings(admin, "c1", {"VideoManager": {"IRCutFilterMode": "ir"}})
+    assert p1["supported"] is True and transport.calls == 6
+    st4 = await client.get_settings("c1", {"VideoManager": {}})
+    assert st4["cached"] is True and transport.calls == 6
+    st4_data = st4["data"]
+    assert isinstance(st4_data, dict)
+    assert st4_data["IPCam"]["VideoManager"]["IRCutFilterMode"] == "ir"
+
+    # 8. Unsupported -70 replies do not corrupt DB cache on get_settings or patch_settings
+    transport.reply = {"_p2pk_result": AppConstants.P2PK_RESULT_UNSUPPORTED_NODE}
+    st_unsup = await client.get_settings("c1", {"VideoManager": {}}, force_refresh=True)
+    assert st_unsup["supported"] is False
+    p_unsup = await client.patch_settings(
+        admin, "c1", {"VideoManager": {"IRCutFilterMode": "smart"}}
+    )
+    assert p_unsup["supported"] is False

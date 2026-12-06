@@ -37,6 +37,45 @@ from app.services.retention_reaper import SystemClock
 
 _DESTRUCTIVE_LOWER = frozenset(k.lower() for k in AppConstants.NETSDK_DESTRUCTIVE_KEYS)
 _KP2P_DRIVERS = frozenset({CameraDriver.KP2P_CLOUD.value, CameraDriver.KP2P_LAN.value})
+_CACHE_SETTINGS_KEY = "_cached_settings"
+_CACHE_PROBED_AT_KEY = "_probed_at_utc"
+_CACHE_INTERNAL_KEYS = frozenset({_CACHE_SETTINGS_KEY, _CACHE_PROBED_AT_KEY})
+
+
+def _parse_cached_bundle(raw_json: str | None) -> dict[str, object]:
+    """Decode persisted ``cameras.capabilities_json`` safely into a mutable dict."""
+    if not raw_json:
+        return {}
+    try:
+        parsed = json.loads(raw_json)
+    except ValueError:
+        return {}
+    return dict(parsed) if isinstance(parsed, dict) else {}
+
+
+def _strip_internal_cache_keys(bundle: dict[str, object]) -> dict[str, object]:
+    """Return public capability payload omitting internal cache metadata keys."""
+    return {k: v for k, v in bundle.items() if k not in _CACHE_INTERNAL_KEYS}
+
+
+def _merge_ipcam_settings(
+    existing: dict[str, object],
+    ipcam_patch: dict[str, object],
+) -> dict[str, object]:
+    """Merge written IPCam sections into cached settings snapshot so DB stays fresh."""
+    merged = dict(existing)
+    current_ipcam = merged.get("IPCam")
+    ipcam_node: dict[str, object] = dict(current_ipcam) if isinstance(current_ipcam, dict) else {}
+    for section, value in ipcam_patch.items():
+        prev_section = ipcam_node.get(section)
+        if isinstance(prev_section, dict) and isinstance(value, dict):
+            updated_section = dict(prev_section)
+            updated_section.update(value)
+            ipcam_node[section] = updated_section
+        else:
+            ipcam_node[section] = value
+    merged["IPCam"] = ipcam_node
+    return merged
 
 
 def _utc_iso(epoch_sec: int) -> str:
@@ -178,9 +217,24 @@ class NetSdkClient:
             }
         return {"supported": True, "result_code": AppConstants.P2PK_RESULT_OK, "data": reply}
 
-    async def probe_capabilities(self, camera_id: str) -> dict[str, object]:
-        """Query camera ``CapabilitySet`` & ``DeviceInfo`` and cache JSON on camera row."""
+    async def probe_capabilities(
+        self,
+        camera_id: str,
+        force_refresh: bool = False,
+    ) -> dict[str, object]:
+        """Return DB-cached ``CapabilitySet`` or probe live when uncached / refreshed."""
         cam, password = self._require_kp2p_camera(camera_id)
+        bundle = _parse_cached_bundle(cam.capabilities_json)
+        cached_caps = _strip_internal_cache_keys(bundle)
+        if not force_refresh and cached_caps:
+            return {
+                "supported": True,
+                "result_code": AppConstants.P2PK_RESULT_OK,
+                "cached": True,
+                "probed_at_utc": bundle.get(_CACHE_PROBED_AT_KEY),
+                "data": cached_caps,
+            }
+
         req = _build_ipcam_envelope(
             "get",
             cam.username,
@@ -189,12 +243,21 @@ class NetSdkClient:
         )
         raw = await self._transport.send_setup_rpc(cam, password, req)
         normalized = self._normalize_rpc_reply(raw)
+        normalized["cached"] = False
         if normalized["supported"]:
+            probed_at = _utc_iso(self._clock.now_epoch_sec())
+            normalized["probed_at_utc"] = probed_at
+            updated_bundle = dict(raw)
+            if isinstance(bundle.get(_CACHE_SETTINGS_KEY), dict):
+                updated_bundle[_CACHE_SETTINGS_KEY] = bundle[_CACHE_SETTINGS_KEY]
+            updated_bundle[_CACHE_PROBED_AT_KEY] = probed_at
             self._camera_repo.update_runtime_state(
                 cam.id,
                 paused_until_utc=cam.paused_until_utc,
                 last_error_code=cam.last_error_code,
-                capabilities_json=json.dumps(raw, separators=(",", ":"), sort_keys=True),
+                capabilities_json=json.dumps(
+                    updated_bundle, separators=(",", ":"), sort_keys=True
+                ),
             )
         return normalized
 
@@ -202,14 +265,39 @@ class NetSdkClient:
         self,
         camera_id: str,
         ipcam_query: dict[str, object],
+        force_refresh: bool = False,
     ) -> dict[str, object]:
-        """Query one or more ``IPCam`` settings sections tolerating ``result=-70``."""
+        """Return DB-cached ``IPCam`` hardware settings or query live when uncached / refreshed."""
         if not ipcam_query:
             raise ValidationError("ipcam_query must specify at least one IPCam section")
         cam, password = self._require_kp2p_camera(camera_id)
+        bundle = _parse_cached_bundle(cam.capabilities_json)
+        cached_settings = bundle.get(_CACHE_SETTINGS_KEY)
+        if not force_refresh and isinstance(cached_settings, dict) and cached_settings:
+            return {
+                "supported": True,
+                "result_code": AppConstants.P2PK_RESULT_OK,
+                "cached": True,
+                "probed_at_utc": bundle.get(_CACHE_PROBED_AT_KEY),
+                "data": cached_settings,
+            }
+
         req = _build_ipcam_envelope("get", cam.username, password, {"IPCam": ipcam_query})
         raw = await self._transport.send_setup_rpc(cam, password, req)
-        return self._normalize_rpc_reply(raw)
+        normalized = self._normalize_rpc_reply(raw)
+        normalized["cached"] = False
+        if normalized["supported"]:
+            probed_at = _utc_iso(self._clock.now_epoch_sec())
+            normalized["probed_at_utc"] = probed_at
+            bundle[_CACHE_SETTINGS_KEY] = raw
+            bundle[_CACHE_PROBED_AT_KEY] = probed_at
+            self._camera_repo.update_runtime_state(
+                cam.id,
+                paused_until_utc=cam.paused_until_utc,
+                last_error_code=cam.last_error_code,
+                capabilities_json=json.dumps(bundle, separators=(",", ":"), sort_keys=True),
+            )
+        return normalized
 
     async def patch_settings(
         self,
@@ -239,7 +327,21 @@ class NetSdkClient:
             target=f"camera:{cam.id}",
             detail=f"Updated IPCam sections {sorted(ipcam_patch.keys())}",
         )
-        return self._normalize_rpc_reply(raw)
+        normalized = self._normalize_rpc_reply(raw)
+        if normalized["supported"]:
+            bundle = _parse_cached_bundle(cam.capabilities_json)
+            existing_settings = bundle.get(_CACHE_SETTINGS_KEY)
+            if isinstance(existing_settings, dict):
+                bundle[_CACHE_SETTINGS_KEY] = _merge_ipcam_settings(
+                    existing_settings, ipcam_patch
+                )
+                self._camera_repo.update_runtime_state(
+                    cam.id,
+                    paused_until_utc=cam.paused_until_utc,
+                    last_error_code=cam.last_error_code,
+                    capabilities_json=json.dumps(bundle, separators=(",", ":"), sort_keys=True),
+                )
+        return normalized
 
     async def execute_raw_rpc(
         self,

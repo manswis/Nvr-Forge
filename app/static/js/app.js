@@ -219,6 +219,8 @@
       },
       cameraHwLoading: false,
       cameraHwError: "",
+      cameraHwCached: false,
+      cameraHwProbedAt: null,
       cameraHwCaps: CFG.extractCapabilityFlags(null, "kp2p_cloud"),
       cameraHwForm: CFG.mapIpcamSettingsToForm(null),
       cameraHwBaseline: CFG.mapIpcamSettingsToForm(null),
@@ -392,6 +394,10 @@
         return CHARTS.buildStorageDonut(map, this.cameras);
       },
 
+      get telemetryStorageDonutSvg() {
+        return CHARTS.renderStorageDonutSvg(this.telemetryStorageDonut);
+      },
+
       get telemetryBandwidthBars() {
         return CHARTS.buildDailyBandwidthBars(
           this.telemetryClips14d,
@@ -429,6 +435,20 @@
       // --- Settings Computed Getters ---
       get filteredSettingsSections() {
         return CFG.filterSettingsSections(C.SETTINGS_SECTIONS, this.settingsSearch);
+      },
+
+      get groupedSettingsSections() {
+        const groups = [];
+        const byName = new Map();
+        for (const sec of this.filteredSettingsSections) {
+          if (!byName.has(sec.group)) {
+            const entry = { group: sec.group, items: [] };
+            byName.set(sec.group, entry);
+            groups.push(entry);
+          }
+          byName.get(sec.group).items.push(sec);
+        }
+        return groups;
       },
 
       get activeCameraSheetRecord() {
@@ -1262,22 +1282,36 @@
         }
       },
 
-      async loadCameraHardware(camera) {
+      async loadCameraHardware(camera, forceRefresh = false) {
         this.cameraHwError = "";
         if (camera.driver === "rtsp") {
           this.cameraHwCaps = CFG.extractCapabilityFlags(null, "rtsp");
+          this.cameraHwCached = false;
+          this.cameraHwProbedAt = null;
           return;
         }
         this.cameraHwLoading = true;
         try {
-          const [caps, settings] = await Promise.all([
-            API.probeCameraCapabilities(camera.id),
-            API.getCameraHardwareSettings(camera.id, C.IPCAM.DEFAULT_SECTIONS),
+          const [capsResp, settingsResp] = await Promise.all([
+            API.probeCameraCapabilities(camera.id, forceRefresh),
+            API.getCameraHardwareSettings(camera.id, C.IPCAM.DEFAULT_SECTIONS, forceRefresh),
           ]);
-          this.cameraHwCaps = CFG.extractCapabilityFlags(caps, camera.driver);
-          const mapped = CFG.mapIpcamSettingsToForm(settings);
+          const capsData = capsResp && capsResp.data ? capsResp.data : capsResp;
+          const settingsData = settingsResp && settingsResp.data ? settingsResp.data : settingsResp;
+          this.cameraHwCached = Boolean(
+            (capsResp && capsResp.cached) || (settingsResp && settingsResp.cached)
+          );
+          this.cameraHwProbedAt =
+            (settingsResp && settingsResp.probed_at_utc) ||
+            (capsResp && capsResp.probed_at_utc) ||
+            null;
+          this.cameraHwCaps = CFG.extractCapabilityFlags(capsData, camera.driver);
+          const mapped = CFG.mapIpcamSettingsToForm(settingsData);
           this.cameraHwForm = Object.assign({}, mapped);
           this.cameraHwBaseline = Object.assign({}, mapped);
+          if (forceRefresh) {
+            this.pushToast(`Refreshed hardware profile from ${camera.name}`, "info");
+          }
         } catch (err) {
           this.cameraHwError = err.detail || "Unable to reach camera IPCam hardware interface";
           this.cameraHwCaps = CFG.extractCapabilityFlags(null, camera.driver);

@@ -215,9 +215,10 @@ async def probe_camera_capabilities(
     camera_id: str,
     container: ContainerDep,
     _actor: PrincipalDep,
+    refresh: bool = Query(default=False),
 ) -> dict[str, object]:
-    """Query IPCam 2.1.0 ``CapabilitySet`` and persist JSON on the camera record."""
-    return await container.netsdk_client.probe_capabilities(camera_id)
+    """Return DB-cached IPCam 2.1.0 ``CapabilitySet`` or live-probe when ``refresh=true``."""
+    return await container.netsdk_client.probe_capabilities(camera_id, force_refresh=refresh)
 
 
 @router.get("/{camera_id}/settings")
@@ -226,10 +227,11 @@ async def get_camera_ipcam_settings(
     container: ContainerDep,
     _actor: PrincipalDep,
     sections: str = Query(default="DeviceInfo,VideoManager"),
+    refresh: bool = Query(default=False),
 ) -> dict[str, object]:
-    """Query comma-separated IPCam 2.1.0 sections tolerating firmware ``result=-70``."""
+    """Return DB-cached IPCam 2.1.0 sections or query live when ``refresh=true``."""
     query: dict[str, object] = {s.strip(): {} for s in sections.split(",") if s.strip()}
-    return await container.netsdk_client.get_settings(camera_id, query)
+    return await container.netsdk_client.get_settings(camera_id, query, force_refresh=refresh)
 
 
 @router.patch("/{camera_id}/settings")
