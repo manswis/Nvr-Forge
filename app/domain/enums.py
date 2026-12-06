@@ -141,3 +141,37 @@ class LockQuotaPolicy(str, Enum):
 
     BLOCK_NEW_LOCKS = "block_new_locks"
     UNPIN_OLDEST = "unpin_oldest"
+
+
+class WebhookKind(str, Enum):
+    """Supported outbound notification channel formatters."""
+
+    NTFY = "ntfy"
+    DISCORD = "discord"
+    TELEGRAM = "telegram"
+    HOME_ASSISTANT = "home_assistant"
+    GENERIC_JSON = "generic_json"
+
+
+class WorkerState(str, Enum):
+    """Lifecycle states of a managed per-camera ingest worker."""
+
+    IDLE = "idle"
+    CONNECTING = "connecting"
+    STREAMING = "streaming"
+    OFFLINE_BACKOFF = "offline_backoff"
+    SLOT_BUSY = "slot_busy"
+    AUTH_LOCKED = "auth_locked"
+    PAUSED_FOR_APP = "paused_for_app"
+    CAP_REACHED = "cap_reached"
+    STOPPED = "stopped"
+
+
+class ProcessState(str, Enum):
+    """Lifecycle states of a child process managed by ProcessSupervisor."""
+
+    STARTING = "starting"
+    RUNNING = "running"
+    DRAINING = "draining"
+    STOPPED = "stopped"
+    FAILED = "failed"

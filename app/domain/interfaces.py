@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Protocol
 
 from app.domain.models import (
+    AlertMessage,
     AuditEntry,
     CameraRecord,
     DiscoveredCamera,
@@ -16,10 +17,12 @@ from app.domain.models import (
     EventEntry,
     MountEntry,
     ProbedMediaInfo,
+    ProcessSpec,
     ProviderAccountRecord,
     ProviderDescriptor,
     RecordingClip,
     UserRecord,
+    WebhookTarget,
 )
 
 
@@ -339,4 +342,50 @@ class MediaProber(Protocol):
 
     def probe(self, file_path: Path) -> ProbedMediaInfo | None:
         """Inspect ``file_path`` and return ProbedMediaInfo or None if unreadable/corrupt."""
+        ...
+
+
+class WebhookFormatter(Protocol):
+    """Open/Closed outbound alert formatter converting AlertMessage into HTTP request parts."""
+
+    def format_request(
+        self,
+        target: WebhookTarget,
+        alert: AlertMessage,
+    ) -> tuple[str, dict[str, object], dict[str, str]]:
+        """Return ``(url, json_body, headers)`` for dispatching ``alert`` to ``target``."""
+        ...
+
+
+class ManagedProcess(Protocol):
+    """Minimal async-friendly subprocess handle contract for PID-1 ProcessSupervisor."""
+
+    @property
+    def pid(self) -> int:
+        """Return OS process identifier."""
+        ...
+
+    @property
+    def returncode(self) -> int | None:
+        """Return exit status code if exited, or None while running."""
+        ...
+
+    def send_sigterm(self) -> None:
+        """Deliver SIGTERM to request graceful shutdown."""
+        ...
+
+    def send_sigkill(self) -> None:
+        """Deliver SIGKILL when graceful drain times out."""
+        ...
+
+    async def wait(self, timeout_sec: float) -> int | None:
+        """Await exit up to ``timeout_sec``, returning exit code or None on timeout."""
+        ...
+
+
+class ProcessLauncher(Protocol):
+    """Factory spawning ManagedProcess instances from ProcessSpec definitions."""
+
+    async def spawn(self, spec: ProcessSpec) -> ManagedProcess:
+        """Launch child process described by ``spec``."""
         ...

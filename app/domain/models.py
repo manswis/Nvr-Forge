@@ -16,6 +16,8 @@ from app.domain.enums import (
     ProviderCategory,
     ProviderFieldKind,
     StorageHealthReason,
+    WebhookKind,
+    WorkerState,
 )
 
 
@@ -420,3 +422,76 @@ class RetentionRunSummary:
     freed_bytes: int
     dirs_pruned: int
     locked_quota_exceeded: bool
+
+
+@dataclass(frozen=True, slots=True)
+class AlertMessage:
+    """Normalized system alert payload formatted by outbound webhook adapters."""
+
+    event_type: str
+    title: str
+    body: str
+    severity: str = "warning"
+    camera_id: str | None = None
+    ts_utc: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class WebhookTarget:
+    """Configured outbound alert destination (redacts secret URL/token in repr)."""
+
+    kind: WebhookKind
+    url: str
+    token: str | None = None
+    chat_id: str | None = None
+    enabled: bool = True
+
+    def __repr__(self) -> str:
+        """Return safe representation omitting webhook URL secrets and bearer tokens."""
+        return (
+            f"WebhookTarget(kind={self.kind.value!r}, enabled={self.enabled}, "
+            f"has_token={self.token is not None})"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class WebhookDispatchResult:
+    """Outcome of one WebhookNotifier dispatch attempt."""
+
+    sent: bool
+    suppressed_by_cooldown: bool
+    status_code: int | None
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class WorkerTelemetry:
+    """Immutable point-in-time snapshot of a per-camera stream worker."""
+
+    camera_id: str
+    state: WorkerState
+    active_stream: int
+    dropped_frames: int
+    bytes_rx: int
+    reconnect_attempts: int
+    pts_drift_warnings: int
+    last_error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessSpec:
+    """Declarative child-process specification supervised by ProcessSupervisor."""
+
+    name: str
+    command: tuple[str, ...]
+    drain_order: int
+    critical: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class DrainReport:
+    """Summary emitted after PID-1 ProcessSupervisor completes graceful SIGTERM shutdown."""
+
+    stopped_names: tuple[str, ...]
+    force_killed_names: tuple[str, ...]
+    orphan_reaped_count: int

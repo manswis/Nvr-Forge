@@ -272,6 +272,20 @@ class AppConstants:
     RETENTION_DEFAULT_MAX_STORAGE_GB: float = 0.0
     BYTES_PER_GB: int = 1024 * 1024 * 1024
     SECONDS_PER_DAY: int = 86400
+    SECONDS_PER_MINUTE: int = 60
+
+    # --- Webhooks, Worker Policy, IPC & PID-1 Supervision ---
+    WEBHOOK_COOLDOWN_SEC: float = 900.0
+    WEBHOOK_HTTP_TIMEOUT_SEC: float = 10.0
+    WEBHOOK_ALLOWED_SCHEMES: tuple[str, ...] = ("http", "https")
+    DEADMAN_PING_INTERVAL_SEC: float = 60.0
+    AUTO_REVERT_DEFAULT_MIN: int = 15
+    PAUSE_APP_DEFAULT_MIN: int = 15
+    RECORDER_UDS_DEFAULT_PATH: str = "/run/nvr-forge/recorder.sock"
+    RECORDER_UDS_MAX_REQUEST_BYTES: int = 64 * 1024
+    SUPERVISOR_DRAIN_GRACE_SEC: float = 12.0
+    SUPERVISOR_KILL_GRACE_SEC: float = 3.0
+    SUPERVISOR_RESTART_BACKOFF_SEC: tuple[float, ...] = (1.0, 2.0, 5.0, 10.0)
 
 
 @dataclass(frozen=True, slots=True)
