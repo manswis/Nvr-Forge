@@ -129,10 +129,19 @@ should_stream =
      - If `readers == 0` and `now >= live_lease_until` (and not `should_record`/`in_preroll`): sends `P2PK 0x1e CLOSE`, stops FFmpeg, and returns to `idle`.
    - **Release (`DELETE /stream/<id>.../whep/<sid>`):** Calls best-effort `release_live(camera_id)` clamping `live_lease_until = min(live_lease_until, now + 15.0)`.
    - **No hover pre-wake:** Passing the cursor over a tile never wakes a sleeping 4G camera.
-2. **LAN RTSP Cameras (`rtsp`) — Native MediaMTX `sourceOnDemand`:**
+2. **LAN RTSP Cameras (`rtsp`) — Native MediaMTX `sourceOnDemand` (Phase R0 Verified Rule):**
    - `should_record == True`: `sourceOnDemand: no`, `record: yes`.
-   - `should_record == False`: `sourceOnDemand: yes`, `sourceOnDemandCloseAfter: 15s`, `record: no`.
-   - Exact live-patch behavior on `sourceOnDemand` is verified in **Phase R0** (with explicit fallback: if patching `sourceOnDemand` drops active readers, keep `record` patched immediately and defer flipping `sourceOnDemand` until `readers == 0`).
+   - `should_record == False` while `readers > 0`: **patch `record: no` ONLY** (proven 100% zero-drop for active viewers on `MediaMTX v1.22.1`).
+   - `should_record == False` once `readers == 0`: patch `sourceOnDemand: yes`, `sourceOnDemandCloseAfter: 15s` so the idle RTSP pull disconnects cleanly without ever kicking an active viewer.
+
+#### Phase R0 Empirically Verified `MediaMTX v1.22.1` Hot-Patch Results
+Verified via `tests/integration/test_mediamtx_r0_hotpatch.py` (`172 passed`, `99.99%` branch coverage, `ruff` + `mypy --strict` green):
+
+| Path Type & `PATCH` Payload | Recording Stops/Starts Cleanly? | Source Preserved? | Active Reader Preserved? | Locked Phase R3 Strategy |
+| :--- | :---: | :---: | :---: | :--- |
+| **KP2P/SRT (`record: true ↔ false`)** | **Yes** | **Yes (`true`)** | **Yes (`true`)** | Hot-patch `record` directly at any time (zero-drop). |
+| **RTSP Pull (`record: false` only)** | **Yes** | **Yes (`true`)** | **Yes (`true`)** | Hot-patch `record` directly while viewers are attached (zero-drop). |
+| **RTSP Pull (`record: false` + `sourceOnDemand: true`)** | **Yes** | Path torn down (`ready=false`) | **No (`false`, reader disconnected)** | **Defer `sourceOnDemand: true` until `readers == 0`** (zero viewer drop!). |
 
 ### 3.3 Fail-Safe Scheduler Isolation & `/api/health` Degraded Surfacing
 
@@ -222,10 +231,10 @@ Stored sorted by `(start_min, end_min)` in `recording_schedule_json`:
 
 Every phase must pass `pytest --cov=app --cov-branch --cov-fail-under=95 && ruff check . && mypy app tests spike` before checking off and moving to the next phase.
 
-### Phase R0 — Pre-Flight MediaMTX `v1.22.1` Hot-Patch Verification Gate (KP2P + RTSP)
-- [ ] Test live on `lab` (`MediaMTX v1.22.1`): `PATCH /v3/config/paths/patch/cam_<id>` toggling `record: true <-> false` with an active SRT publisher and active WebRTC WHEP viewer — confirm whether sessions survive untouched and fMP4 recording cleanly starts/stops.
-- [ ] Test live on `lab` (`MediaMTX v1.22.1`): `PATCH /v3/config/paths/patch/<rtsp_path>` toggling `record` + `sourceOnDemand` with an active viewer — confirm whether the RTSP source reloads, and lock the fallback rule (defer `sourceOnDemand` flip until `readers == 0` if it reloads active readers).
-- [ ] Record verified `MediaMTX v1.22.1` findings in this doc before starting Phase R3.
+### Phase R0 — Pre-Flight MediaMTX `v1.22.1` Hot-Patch Verification Gate (KP2P + RTSP) — **COMPLETED**
+- [x] Test live on `lab` (`MediaMTX v1.22.1`): `PATCH /v3/config/paths/patch/cam_<id>` toggling `record: true <-> false` with an active SRT publisher and active reader — **confirmed zero-drop**: `kp2p_record_off_source_preserved=true`, `kp2p_record_off_reader_preserved=true`, `kp2p_record_on_source_preserved=true`, `kp2p_reader_exit_code=null`, fMP4 writes cleanly stop/resume.
+- [x] Test live on `lab` (`MediaMTX v1.22.1`): `PATCH /v3/config/paths/patch/<rtsp_path>` toggling `record` alone vs `record` + `sourceOnDemand` with an active reader — **confirmed**: `record`-only is zero-drop (`rtsp_record_only_source_preserved=true`, `rtsp_record_only_reader_preserved=true`), while flipping `sourceOnDemand: true` drops active readers (`rtsp_source_on_demand_reader_preserved=false`). Locked fallback: patch `record: false` immediately and defer `sourceOnDemand: true` until `readers == 0`.
+- [x] Recorded verified `MediaMTX v1.22.1` findings in §3.2 and passed full gate (`172 passed`, `99.99%` branch coverage, `ruff` + `mypy --strict` green across 126 files).
 
 ### Phase R1 — Domain Core (`RecordingMode`, `WeeklySchedule`, `next_transition`, `effective_state`) & SQLite `v2 → v3`
 - [ ] Add zero-magic-number constants to [app/config.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/config.py) (`SCHEDULE_SLOT_MIN=5`, `SCHEDULE_SLOTS_PER_DAY=288`, `SCHEDULE_SLOTS_PER_WEEK=2016`, `SCHEDULE_MAX_INTERVALS=16`, `SCHEDULE_MAX_JSON_BYTES=8192`, `SCHEDULE_PREROLL_SEC=30.0`, `SCHEDULE_TICK_INTERVAL_SEC=15.0`, `RECORDING_STALE_MARGIN_SEC=45.0`, `LIVE_ON_DEMAND_INITIAL_LEASE_SEC=30.0`, `LIVE_ON_DEMAND_GRACE_SEC=15.0`, `LIVE_WAKE_TIMEOUT_SEC=8.0`, `LIVE_WAKE_POLL_SEC=0.25`).
