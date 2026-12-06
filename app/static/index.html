@@ -572,7 +572,7 @@
                     <!-- Offline / Disconnected Dimmed Fallback + Retry -->
                     <template x-if="!isCameraPaused(cam) && !isCameraOnline(cam)">
                       <div class="absolute inset-0 bg-black/70 flex flex-col items-center justify-center gap-3 p-4 text-center">
-                        <span class="ui-tag ui-status-muted" x-text="(workerFor(cam.id) && workerFor(cam.id).last_error) || 'Stream Offline'"></span>
+                        <span class="ui-tag ui-status-muted" x-text="cameraOfflineLabel(cam)"></span>
                         <button
                           type="button"
                           class="ui-btn-secondary"

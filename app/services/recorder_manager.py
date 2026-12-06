@@ -183,9 +183,11 @@ class RecorderManager:
         self._rtsp_poll_interval_sec = rtsp_poll_interval_sec
 
         self._workers: dict[str, CameraStreamWorker] = {}
+        self._camera_tasks: dict[str, asyncio.Task[None]] = {}
         self._tasks: list[asyncio.Task[None]] = []
         self._ipc_server: RecorderIpcServer | None = None
         self._stop_event = asyncio.Event()
+        self._running = False
         self._storage_healthy = True
 
     @property
@@ -240,6 +242,27 @@ class RecorderManager:
                 )
 
         return [cam.id for cam in enabled_cams]
+
+    async def reload_cameras(self) -> list[str]:
+        """Hot-sync cameras from SQLite, cancel removed loops, and spawn new worker loops."""
+        cam_ids = await self.sync_cameras_from_db()
+        active_set = set(cam_ids)
+
+        stale_tasks: list[asyncio.Task[None]] = []
+        for cid in list(self._camera_tasks):
+            if cid not in active_set:
+                task = self._camera_tasks.pop(cid)
+                task.cancel()
+                stale_tasks.append(task)
+        if stale_tasks:
+            await asyncio.gather(*stale_tasks, return_exceptions=True)
+
+        if self._running and not self._stop_event.is_set():
+            for cid in cam_ids:
+                existing = self._camera_tasks.get(cid)
+                if existing is None or existing.done():
+                    self._camera_tasks[cid] = asyncio.create_task(self._camera_loop(cid, 0.0))
+        return cam_ids
 
     async def run_storage_watchdog_once(self) -> bool:
         """Check USB storage health, alerting and pausing ingest on failure."""
@@ -365,6 +388,9 @@ class RecorderManager:
         async def _reap_now(_params: dict[str, object]) -> dict[str, object]:
             return asdict(self.run_retention_once())
 
+        async def _reload_cameras(_params: dict[str, object]) -> dict[str, object]:
+            return {"active_camera_ids": await self.reload_cameras()}
+
         return {
             "health": _health,
             "pause_15m": _pause,
@@ -373,6 +399,7 @@ class RecorderManager:
             "index_segment": _index_segment,
             "reconcile_now": _reconcile_now,
             "reap_now": _reap_now,
+            "reload_cameras": _reload_cameras,
         }
 
     async def _camera_loop(self, camera_id: str, startup_delay: float) -> None:
@@ -401,6 +428,7 @@ class RecorderManager:
     async def start(self) -> None:
         """Start UDS IPC server, reconcile storage, sync cameras, and launch worker loops."""
         self._stop_event.clear()
+        self._running = True
         if self._ipc_socket_path is not None:
             self._ipc_server = RecorderIpcServer(self._ipc_socket_path, self.ipc_handlers())
             await self._ipc_server.start()
@@ -413,7 +441,7 @@ class RecorderManager:
         total = max(1, len(cam_ids))
         for idx, cid in enumerate(cam_ids):
             jitter = compute_startup_jitter_sec(idx, total)
-            self._tasks.append(asyncio.create_task(self._camera_loop(cid, jitter)))
+            self._camera_tasks[cid] = asyncio.create_task(self._camera_loop(cid, jitter))
 
         self._tasks.append(
             asyncio.create_task(
@@ -428,12 +456,15 @@ class RecorderManager:
 
     async def stop(self) -> None:
         """Signal graceful stop, cancel background tasks, drain workers, and close UDS IPC."""
+        self._running = False
         self._stop_event.set()
-        for task in self._tasks:
+        all_tasks = list(self._tasks) + list(self._camera_tasks.values())
+        for task in all_tasks:
             task.cancel()
-        if self._tasks:
-            await asyncio.gather(*self._tasks, return_exceptions=True)
+        if all_tasks:
+            await asyncio.gather(*all_tasks, return_exceptions=True)
         self._tasks.clear()
+        self._camera_tasks.clear()
         for worker in self._workers.values():
             worker.stop()
         if self._ipc_server is not None:

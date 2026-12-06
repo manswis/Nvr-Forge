@@ -258,6 +258,7 @@ def build_web_container(settings: RuntimeSettings) -> WebAppContainer:
         event_repo=ev_repo,
         vault=vault,
         mediamtx=mediamtx,
+        ipc_client=ipc_client,
     )
     camera_service = CameraService(
         camera_repo=cam_repo,

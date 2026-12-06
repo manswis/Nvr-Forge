@@ -13,18 +13,21 @@ from app.config import AppConstants, SpikeTargetConfig
 from app.db.camera_repo import SqliteCameraRepository
 from app.db.database import SqliteDatabase
 from app.db.event_repo import SqliteEventRepository
+from app.db.provider_repo import SqliteProviderAccountRepository
 from app.db.recording_repo import SqliteRecordingRepository
 from app.domain.enums import (
     CameraDriver,
     CameraSessionOutcome,
     NetworkScope,
     StreamProfile,
+    UserRole,
     WebhookKind,
     WorkerState,
 )
 from app.domain.errors import RelayLookupError, ValidationError
 from app.domain.interfaces import TsPacketSink
 from app.domain.models import (
+    AuthPrincipal,
     CameraRecord,
     DiskUsageStats,
     MountEntry,
@@ -35,9 +38,12 @@ from app.domain.models import (
     SpikeMetrics,
     WebhookTarget,
 )
+from app.services.camera_service import CameraCreateParams, CameraService
 from app.services.kp2p.srt_publisher import FfmpegSrtPublisher
 from app.services.kp2p.stream_worker import CameraStreamWorker
 from app.services.mediamtx_manager import MediaMtxControlClient
+from app.services.provider_service import ProviderService
+from app.services.providers.registry import build_default_provider_registry
 from app.services.providers.rtsp_provider import serialize_rtsp_source_config
 from app.services.recorder_ipc import send_recorder_ipc_command
 from app.services.recorder_manager import RecorderManager, build_live_kp2p_session_runner
@@ -280,7 +286,15 @@ async def test_recorder_manager_sync_cycles_watchdog_ipc_and_lifecycle(tmp_path:
         assert (await send_recorder_ipc_command(sock_path, "reconcile_now"))["ok"] is True
         assert (await send_recorder_ipc_command(sock_path, "reap_now"))["ok"] is True
 
-        # Disable cam_2 in DB and re-sync -> removes stale worker cleanly
+        # Hot-add cam_3 via DB + reload_cameras IPC (spawns new loop without stopping existing)
+        cam_repo.upsert(CameraRecord("3", "Backyard", "6116915405", 0, "admin", vault.encrypt("p")))
+        rel_add = await send_recorder_ipc_command(sock_path, "reload_cameras")
+        assert rel_add["ok"] is True
+        rel_add_data = rel_add["data"]
+        assert isinstance(rel_add_data, dict)
+        assert set(rel_add_data["active_camera_ids"]) == {"1", "2", "3"}
+
+        # Disable cam_2 & delete cam_3 -> reload_cameras cancels stale loops cleanly
         cam_repo.upsert(
             CameraRecord(
                 "2",
@@ -292,11 +306,17 @@ async def test_recorder_manager_sync_cycles_watchdog_ipc_and_lifecycle(tmp_path:
                 enabled=False,
             )
         )
-        assert await mgr.sync_cameras_from_db() == ["1"]
+        cam_repo.delete("3")
+        rel_rm = await send_recorder_ipc_command(sock_path, "reload_cameras")
+        assert rel_rm["ok"] is True
+        rel_rm_data = rel_rm["data"]
+        assert isinstance(rel_rm_data, dict)
+        assert rel_rm_data["active_camera_ids"] == ["1"]
         await asyncio.sleep(0.05)
     finally:
         await mgr.stop()
     await mgr.stop()  # Idempotent stop with empty tasks & no IPC server
+    assert await mgr.reload_cameras() == ["1"]  # Safe when manager is not running
 
     # Cover optional-none branches (no webhook, no deadman, no IPC, NvrError inside _camera_loop)
     sentinel.unlink()
@@ -403,3 +423,66 @@ async def test_build_live_kp2p_session_runner_paths(
         await runner_cancel(cam, "pw", StreamProfile.SUB_SD, worker, stop_ev)
         == CameraSessionOutcome.STREAMING_COMPLETED
     )
+
+
+@pytest.mark.unit
+async def test_services_notify_recorder_reload_best_effort(tmp_path: Path) -> None:
+    """Covers CameraService & ProviderService hot-reload IPC notifications and OSError fallback."""
+    db = SqliteDatabase(tmp_path / "nvr.db")
+    db.initialize()
+    vault = AesGcmVault(load_or_create_master_key(tmp_path))
+    cam_repo = SqliteCameraRepository(db)
+    ev_repo = SqliteEventRepository(db)
+    prov_repo = SqliteProviderAccountRepository(db)
+    admin = AuthPrincipal("u1", "admin", UserRole.ADMIN, "cookie")
+
+    actions: list[str] = []
+
+    class _RecordingIpc:
+        def __init__(self, fail: bool = False) -> None:
+            self._fail = fail
+
+        async def call(
+            self, action: str, params: dict[str, object] | None = None
+        ) -> dict[str, object]:
+            actions.append(action)
+            if self._fail:
+                raise OSError("recorder restarting")
+            return {"ok": True, "data": {}}
+
+    cam_svc = CameraService(cam_repo, ev_repo, vault, ipc_client=_RecordingIpc(fail=False))
+    created = await cam_svc.create_camera(
+        admin,
+        CameraCreateParams(name="Front", device_id="6233744713", password="pw"),
+    )
+    assert actions == ["reload_cameras"]
+
+    cam_svc_err = CameraService(cam_repo, ev_repo, vault, ipc_client=_RecordingIpc(fail=True))
+    await cam_svc_err.delete_camera(admin, created.id)
+    assert actions == ["reload_cameras", "reload_cameras"]
+
+    prov_svc_ok = ProviderService(
+        build_default_provider_registry(),
+        prov_repo,
+        cam_repo,
+        ev_repo,
+        vault,
+        ipc_client=_RecordingIpc(fail=False),
+    )
+    await prov_svc_ok.import_from_provider(
+        admin,
+        "local_rtsp",
+        {"name": "Gate", "main_rtsp_url": "rtsp://u:p@192.168.1.50:554/s1"},
+    )
+    assert actions[-1] == "reload_cameras"
+
+    prov_svc_err = ProviderService(
+        build_default_provider_registry(),
+        prov_repo,
+        cam_repo,
+        ev_repo,
+        vault,
+        ipc_client=_RecordingIpc(fail=True),
+    )
+    await prov_svc_err._notify_recorder_reload()
+    assert len(actions) == 4

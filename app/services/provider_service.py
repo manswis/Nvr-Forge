@@ -30,6 +30,7 @@ from app.domain.interfaces import (
     Clock,
     EventRepository,
     ProviderAccountRepository,
+    RecorderIpcClient,
     SecretVault,
 )
 from app.domain.models import (
@@ -85,6 +86,7 @@ class ProviderService:
         event_repo: EventRepository,
         vault: SecretVault,
         mediamtx: MediaMtxControlClient | None = None,
+        ipc_client: RecorderIpcClient | None = None,
         clock: Clock | None = None,
     ) -> None:
         self._registry = registry
@@ -93,6 +95,7 @@ class ProviderService:
         self._event_repo = event_repo
         self._vault = vault
         self._mediamtx = mediamtx
+        self._ipc = ipc_client
         self._clock = clock or SystemClock()
 
     def list_catalog(self) -> list[ProviderDescriptor]:
@@ -190,6 +193,15 @@ class ProviderService:
         except MediaServerError:
             pass
 
+    async def _notify_recorder_reload(self) -> None:
+        """Ask ``nvr-recorder`` to hot-sync worker loops for newly imported cameras."""
+        if self._ipc is None:
+            return
+        try:
+            await self._ipc.call("reload_cameras")
+        except (OSError, TimeoutError):
+            pass
+
     async def import_from_provider(
         self,
         actor: AuthPrincipal,
@@ -239,6 +251,7 @@ class ProviderService:
         )
         self._provider_repo.upsert(account)
         imported = await self._upsert_discovered_cameras(discovered, account.id)
+        await self._notify_recorder_reload()
         self._event_repo.append_audit(
             ts_utc=now_iso,
             actor=actor.username,
@@ -282,6 +295,7 @@ class ProviderService:
         discovered = await plugin.discover_cameras(resolved_inputs)
         now_iso = _utc_iso(self._clock.now_epoch_sec())
         imported = await self._upsert_discovered_cameras(discovered, account.id)
+        await self._notify_recorder_reload()
         self._provider_repo.mark_synced(account.id, now_iso)
         updated = self._provider_repo.get_by_id(account.id)
         assert updated is not None

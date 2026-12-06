@@ -259,10 +259,25 @@
         playerPool.disconnectAll();
       },
 
-      /** Refresh /api/health snapshot silently. */
+      /** Refresh /api/health snapshot and auto-connect newly streaming cameras. */
       async refreshHealth() {
         try {
           this.health = await API.getHealth();
+          if (this.route === C.ROUTES.LIVE) {
+            for (const cam of this.visibleCameras) {
+              const w = this.workerFor(cam.id);
+              const st = this.streamStates[cam.id];
+              if (
+                w &&
+                w.state === "streaming" &&
+                !this.isCameraPaused(cam) &&
+                st !== "playing" &&
+                st !== "connecting"
+              ) {
+                this.connectCameraStream(cam.id);
+              }
+            }
+          }
         } catch (_err) {
           // Transient poll failure surfaced via SSE state.
         }
@@ -535,6 +550,20 @@
         return this.streamStates[camera.id] === "playing";
       },
 
+      cameraOfflineLabel(camera) {
+        if (!this.health.storage_healthy) {
+          return `Storage Offline (${this.health.storage_reason})`;
+        }
+        const w = this.workerFor(camera.id);
+        if (w && w.last_error) {
+          return w.last_error;
+        }
+        if (w && w.state === "starting") {
+          return "Connecting to camera...";
+        }
+        return "Stream Offline";
+      },
+
       /** Sync WebRTC PeerConnections for all currently visible camera tiles. */
       syncVisibleStreams() {
         if (this.route !== C.ROUTES.LIVE) {
@@ -693,6 +722,7 @@
           }
           this.addCameraModalOpen = false;
           await this.loadFleetData();
+          await this.refreshHealth();
           this.pushToast("Camera added to fleet", "info");
         } catch (err) {
           this.addForm.error = err.detail || "Failed to add camera";

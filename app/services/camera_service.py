@@ -231,6 +231,7 @@ class CameraService:
         )
         self._camera_repo.upsert(record)
         await self._sync_mediamtx(record, pull_url)
+        await self._notify_recorder_reload()
         self._event_repo.append_audit(
             ts_utc=_utc_iso(self._clock.now_epoch_sec()),
             actor=actor.username,
@@ -330,6 +331,7 @@ class CameraService:
         )
         self._camera_repo.upsert(updated)
         await self._sync_mediamtx(updated, pull_url)
+        await self._notify_recorder_reload()
         self._event_repo.append_audit(
             ts_utc=_utc_iso(self._clock.now_epoch_sec()),
             actor=actor.username,
@@ -379,6 +381,7 @@ class CameraService:
                 await self._mediamtx.delete_camera_paths(camera_id)
             except MediaServerError:
                 pass
+        await self._notify_recorder_reload()
         self._event_repo.append_audit(
             ts_utc=_utc_iso(self._clock.now_epoch_sec()),
             actor=actor.username,
@@ -473,4 +476,13 @@ class CameraService:
             else:
                 await self._mediamtx.delete_camera_paths(camera.id)
         except MediaServerError:
+            pass
+
+    async def _notify_recorder_reload(self) -> None:
+        """Ask ``nvr-recorder`` to hot-sync worker loops after camera CRUD mutations."""
+        if self._ipc is None:
+            return
+        try:
+            await self._ipc.call("reload_cameras")
+        except (OSError, TimeoutError):
             pass
