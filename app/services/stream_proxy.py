@@ -8,6 +8,7 @@ with injected per-boot internal credentials, rewriting WHEP Location headers bac
 from __future__ import annotations
 
 import base64
+import logging
 import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -24,6 +25,7 @@ _HLS_ASSET_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _FORWARDED_RESP_HEADERS = frozenset(
     {"content-type", "etag", "link", "accept-patch", "cache-control"}
 )
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +158,15 @@ class StreamProxyService:
         headers = {"Authorization": self._auth_header, "Content-Type": content_type}
         status, resp_headers, body = await self._http.forward(
             "POST", url, headers, sdp_body, AppConstants.STREAM_PROXY_TIMEOUT_SEC
+        )
+        sdp_lower = body.decode("ascii", errors="ignore").lower()
+        logger.info(
+            "WHEP offer slug=%s status=%s has_video=%s has_audio=%s has_opus=%s",
+            clean_slug,
+            status,
+            "m=video" in sdp_lower,
+            "m=audio" in sdp_lower,
+            "opus/" in sdp_lower,
         )
         return ProxyResponse(
             status_code=status,

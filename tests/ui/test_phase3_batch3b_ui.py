@@ -16,14 +16,17 @@ from app.db.database import SqliteDatabase
 from app.db.event_repo import SqliteEventRepository
 from app.domain.enums import UserRole
 from app.domain.models import AuthPrincipal, CameraRecord
+from app.schemas.cameras import CameraResponse
 from app.services.kp2p.netsdk_client import (
+    Kp2pNetSdkTransport,
     NetSdkClient,
     _merge_ipcam_settings,
     _parse_cached_bundle,
 )
+from app.services.kp2p.protocol import build_setup_json_payload, decode_setup_json_payload
 from app.services.vault import AesGcmVault, load_or_create_master_key
 from app.web.app_factory import create_web_app
-from app.web.container import WebAppContainer
+from app.web.container import UdsRecorderIpcClient, WebAppContainer
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _STATIC_DIR = _REPO_ROOT / "app" / "static"
@@ -133,16 +136,27 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "ui-modal-backdrop",
         "ui-modal-panel ui-modal-md",
         "ui-switch",
+        "zoomLevelOptions",
+        "absolute inset-0 origin-center",
+        "@pointerdown.stop",
+        "cameraHasLight(cam)",
+        "isCameraStreamLive(cam)",
+        "cameraVisualState(cam)",
+        "animate-spin",
+        "Play All Audio Simultaneously",
+        "lastFrames[cam.id]",
     ):
         assert marker in index_html, f"Missing required Batch 3B UI marker: {marker}"
 
-    # 5. Controller purity & exported namespaces
+    # 5. Controller purity, persistent MediaStream audio unlock & exported namespaces
     rec_js = (_STATIC_DIR / "js" / "recordings_ctrl.js").read_text(encoding="utf-8")
     charts_js = (_STATIC_DIR / "js" / "charts.js").read_text(encoding="utf-8")
     cfg_js = (_STATIC_DIR / "js" / "settings_ctrl.js").read_text(encoding="utf-8")
+    player_js = (_STATIC_DIR / "js" / "player.js").read_text(encoding="utf-8")
     assert "NVR_RECORDINGS" in rec_js and "projectClipToTimeline" in rec_js
     assert "NVR_CHARTS" in charts_js and "buildStorageDonut" in charts_js
     assert "NVR_SETTINGS" in cfg_js and "buildIpcamPatchPayload" in cfg_js
+    assert "new MediaStream()" in player_js and "onAudioBlocked" in player_js
 
 
 @pytest.mark.integration
@@ -365,3 +379,111 @@ async def test_netsdk_hardware_capabilities_and_settings_db_cache_all_branches(
         admin, "c1", {"VideoManager": {"IRCutFilterMode": "smart"}}
     )
     assert p_unsup["supported"] is False
+
+
+@pytest.mark.unit
+def test_camera_response_public_capabilities_parsing_all_branches() -> None:
+    """Covers CameraResponse._parse_public_capabilities across null, corrupt, and valid inputs."""
+    assert CameraResponse._parse_public_capabilities(None) is None
+    assert CameraResponse._parse_public_capabilities("{bad") is None
+    assert CameraResponse._parse_public_capabilities("[1,2]") is None
+    assert (
+        CameraResponse._parse_public_capabilities('{"_probed_at_utc":"2026-01-01T00:00:00Z"}')
+        is None
+    )
+    # Non-dict nested nodes tolerated safely
+    assert CameraResponse._parse_public_capabilities(
+        '{"CapabilitySet":{"lightControl":true},"_cached_settings":"bad"}'
+    ) == {"CapabilitySet": {"lightControl": True}}
+    assert CameraResponse._parse_public_capabilities(
+        '{"CapabilitySet":{"lightControl":true},"_cached_settings":{"IPCam":"bad"}}'
+    ) == {"CapabilitySet": {"lightControl": True}}
+    assert CameraResponse._parse_public_capabilities(
+        '{"CapabilitySet":{"lightControl":true},"_cached_settings":{"IPCam":{"Light":"bad"}}}'
+    ) == {"CapabilitySet": {"lightControl": True}}
+    assert CameraResponse._parse_public_capabilities(
+        '{"CapabilitySet":{"lightControl":true},"_cached_settings":{"IPCam":{"Light":{}}}}'
+    ) == {"CapabilitySet": {"lightControl": True}}
+    assert CameraResponse._parse_public_capabilities(
+        '{"CapabilitySet":{"lightControl":true},"_cached_settings":{"IPCam":{"V2":"bad"}}}'
+    ) == {"CapabilitySet": {"lightControl": True}}
+    assert CameraResponse._parse_public_capabilities(
+        '{"CapabilitySet":{"lightControl":true},"_cached_settings":'
+        '{"IPCam":{"V2":{"R/LightManCtrl":{}}}}}'
+    ) == {"CapabilitySet": {"lightControl": True}}
+    v2_parsed = CameraResponse._parse_public_capabilities(
+        '{"CapabilitySet":{"lightControl":true},"_cached_settings":{"IPCam":{"V2":'
+        '{"R/LightManCtrl":{"Operate":"ON","DurSec":600}}}}}'
+    )
+    assert v2_parsed == {"CapabilitySet": {"lightControl": True}, "led_enabled": True}
+    # Full cached bundle strips internal keys and extracts led_enabled boolean
+    parsed = CameraResponse._parse_public_capabilities(
+        '{"CapabilitySet":{"lightControl":true},"_probed_at_utc":"2026-12-06T00:00:00Z",'
+        '"_cached_settings":{"IPCam":{"Light":{"LedEnabled":true}}}}'
+    )
+    assert parsed == {"CapabilitySet": {"lightControl": True}, "led_enabled": True}
+
+
+@pytest.mark.unit
+async def test_kp2p_inband_rpc_transport_slash_escaping_and_ipc_timeout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Covers R\\/LightManCtrl wire escaping, _try_inband_rpc, and setup_rpc IPC timeout."""
+    # 1. Wire JSON escapes '/' -> '\\/' and decodes identically via standard JSON parser
+    wire = build_setup_json_payload({"IPCam": {"V2": {"R/LightManCtrl": {"Operate": "ON"}}}})
+    assert rb"R\/LightManCtrl" in wire
+    assert decode_setup_json_payload(wire) == {
+        "IPCam": {"V2": {"R/LightManCtrl": {"Operate": "ON"}}}
+    }
+
+    # 2. Kp2pNetSdkTransport._try_inband_rpc covers all branches
+    assert await Kp2pNetSdkTransport(ipc_client=None)._try_inband_rpc("c1", {}) is None
+    assert (
+        await Kp2pNetSdkTransport(ipc_client=_StubIpc(exc=OSError("gone")))._try_inband_rpc(
+            "c1", {}
+        )
+        is None
+    )
+    assert (
+        await Kp2pNetSdkTransport(ipc_client=_StubIpc(reply={"ok": False}))._try_inband_rpc(
+            "c1", {}
+        )
+        is None
+    )
+    assert (
+        await Kp2pNetSdkTransport(
+            ipc_client=_StubIpc(reply={"ok": True, "data": {"in_band": False}})
+        )._try_inband_rpc("c1", {})
+        is None
+    )
+    assert (
+        await Kp2pNetSdkTransport(
+            ipc_client=_StubIpc(reply={"ok": True, "data": {"in_band": True, "reply": "bad"}})
+        )._try_inband_rpc("c1", {})
+        is None
+    )
+    ok_transport = Kp2pNetSdkTransport(
+        ipc_client=_StubIpc(
+            reply={"ok": True, "data": {"in_band": True, "reply": {"option": "success"}}}
+        )
+    )
+    assert await ok_transport._try_inband_rpc("c1", {"IPCam": {}}) == {"option": "success"}
+
+    # 3. UdsRecorderIpcClient uses extended RPC timeout strictly for setup_rpc
+    recorded_timeouts: list[float] = []
+
+    async def _fake_send(
+        socket_path: Path,
+        action: str,
+        params: dict[str, object] | None = None,
+        timeout_sec: float = 5.0,
+    ) -> dict[str, object]:
+        recorded_timeouts.append(timeout_sec)
+        return {"ok": True, "data": {}}
+
+    monkeypatch.setattr("app.web.container.send_recorder_ipc_command", _fake_send)
+    uds = UdsRecorderIpcClient(tmp_path / "rec.sock", timeout_sec=3.0)
+    await uds.call("health")
+    await uds.call("setup_rpc", {"camera_id": "c1", "request_body": {}})
+    assert recorded_timeouts == [3.0, AppConstants.WEB_RECORDER_IPC_RPC_TIMEOUT_SEC]

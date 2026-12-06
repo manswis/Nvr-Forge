@@ -31,18 +31,18 @@
       } catch (_e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/css/app.css?v=3b3">
-  <script defer src="/static/js/constants.js?v=3b3"></script>
-  <script defer src="/static/js/theme.js?v=3b3"></script>
-  <script defer src="/static/js/api_client.js?v=3b3"></script>
-  <script defer src="/static/js/layout_store.js?v=3b3"></script>
-  <script defer src="/static/js/player.js?v=3b3"></script>
-  <script defer src="/static/js/auth.js?v=3b3"></script>
-  <script defer src="/static/js/recordings_ctrl.js?v=3b3"></script>
-  <script defer src="/static/js/charts.js?v=3b3"></script>
-  <script defer src="/static/js/settings_ctrl.js?v=3b3"></script>
-  <script defer src="/static/js/app.js?v=3b3"></script>
-  <script defer src="/static/js/vendor/alpine.min.js?v=3b3"></script>
+  <link rel="stylesheet" href="/static/css/app.css?v=3b9">
+  <script defer src="/static/js/constants.js?v=3b9"></script>
+  <script defer src="/static/js/theme.js?v=3b9"></script>
+  <script defer src="/static/js/api_client.js?v=3b9"></script>
+  <script defer src="/static/js/layout_store.js?v=3b9"></script>
+  <script defer src="/static/js/player.js?v=3b9"></script>
+  <script defer src="/static/js/auth.js?v=3b9"></script>
+  <script defer src="/static/js/recordings_ctrl.js?v=3b9"></script>
+  <script defer src="/static/js/charts.js?v=3b9"></script>
+  <script defer src="/static/js/settings_ctrl.js?v=3b9"></script>
+  <script defer src="/static/js/app.js?v=3b9"></script>
+  <script defer src="/static/js/vendor/alpine.min.js?v=3b9"></script>
 </head>
 <body class="min-h-[100dvh] bg-canvas text-text-primary">
   <div id="nvr-root" x-data="nvrApp()" class="min-h-[100dvh]">
@@ -508,8 +508,9 @@
                   <header class="px-3 py-2 border-b border-subtle flex items-center justify-between gap-2 min-w-0">
                     <div class="flex items-center gap-2 min-w-0 flex-1">
                       <span
-                        class="w-2 h-2 rounded-full shrink-0"
-                        :class="isCameraPaused(cam) ? 'bg-status-warn' : (isCameraOnline(cam) ? 'bg-status-ok' : 'bg-text-muted')"
+                        class="w-2.5 h-2.5 rounded-full shrink-0 transition-colors"
+                        :title="isCameraPaused(cam) ? 'Paused for Mobile App' : (isCameraStreamLive(cam) ? 'Live stream connected' : 'Connecting / Offline')"
+                        :class="isCameraPaused(cam) ? 'bg-status-warn' : (isCameraStreamLive(cam) ? 'bg-status-ok' : 'bg-status-error')"
                       ></span>
                       <h2 class="text-xs font-semibold truncate min-w-0" x-text="cam.name" :title="cam.name"></h2>
                       <span
@@ -561,19 +562,84 @@
                   <!-- PROPORTION-LOCKED 16:9 VIDEO STAGE -->
                   <div
                     class="relative w-full aspect-video bg-black overflow-hidden flex-1"
+                    :class="cameraZoom(cam.id) > 1 ? 'cursor-grab active:cursor-grabbing touch-none' : ''"
                     @click="revealHud(cam.id)"
                     @dblclick="toggleMaximize(cam.id)"
+                    @pointerdown="startVideoPan(cam.id, $event)"
                   >
-                    <video
-                      :id="'nvr-video-' + cam.id"
-                      class="w-full h-full object-contain"
-                      muted
-                      playsinline
-                      autoplay
-                    ></video>
+                    <div
+                      class="absolute inset-0 origin-center"
+                      :class="panningCamId === cam.id ? '' : 'transition-transform duration-200'"
+                      :style="{ transform: cameraVideoTransform(cam.id) }"
+                    >
+                      <video
+                        :id="'nvr-video-' + cam.id"
+                        class="w-full h-full object-contain pointer-events-none"
+                        muted
+                        playsinline
+                        autoplay
+                      ></video>
+                    </div>
 
-                    <!-- Offline / Disconnected Dimmed Fallback + Retry -->
-                    <template x-if="!isCameraPaused(cam) && !isCameraOnline(cam)">
+                    <!-- Loading / Connecting State: Last Frame (when available) + Circular Spinner -->
+                    <template x-if="cameraVisualState(cam) === 'loading'">
+                      <div class="absolute inset-0 pointer-events-none">
+                        <template x-if="lastFrames[cam.id]">
+                          <img
+                            :src="lastFrames[cam.id]"
+                            :alt="cam.name + ' last frame'"
+                            class="w-full h-full object-contain opacity-90"
+                          >
+                        </template>
+                        <template x-if="lastFrames[cam.id]">
+                          <div class="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md text-xs text-white tabular-nums">
+                            <span class="w-2 h-2 rounded-full bg-status-error shrink-0"></span>
+                            <svg class="w-3.5 h-3.5 animate-spin shrink-0 text-white/90" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"/><path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 0 1 8-8V2.5C6.75 2.5 2.5 6.75 2.5 12H4z"/></svg>
+                            <span>Loading live...</span>
+                          </div>
+                        </template>
+                        <template x-if="!lastFrames[cam.id]">
+                          <div class="absolute inset-0 bg-black/65 flex flex-col items-center justify-center gap-2.5 p-4 text-center">
+                            <svg class="w-7 h-7 animate-spin text-accent" viewBox="0 0 24 24" fill="none" aria-label="Loading stream"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2.5"/><path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 0 1 8-8V2.5C6.75 2.5 2.5 6.75 2.5 12H4z"/></svg>
+                            <span class="text-xs font-medium text-white/85">Loading live view...</span>
+                          </div>
+                        </template>
+                      </div>
+                    </template>
+
+                    <!-- Active Digital Zoom Indicator Pill (1-tap reset to 1x) -->
+                    <template x-if="cameraZoom(cam.id) > 1">
+                      <button
+                        type="button"
+                        class="absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/15 text-xs font-semibold text-white tabular-nums"
+                        title="Reset zoom to 1x"
+                        @pointerdown.stop
+                        @click.stop="setCameraZoom(cam.id, 1)"
+                        x-text="cameraZoom(cam.id) + 'x · Reset'"
+                      ></button>
+                    </template>
+
+                    <!-- Floating Digital Zoom Selector Pill (1x | 2x | 4x | 10x) -->
+                    <template x-if="zoomMenuCamId === cam.id">
+                      <div
+                        class="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 ui-segmented bg-surface/95 backdrop-blur-md border-default shadow-lg"
+                        @pointerdown.stop
+                        @click.stop
+                      >
+                        <template x-for="zl in zoomLevelOptions" :key="zl">
+                          <button
+                            type="button"
+                            class="ui-segmented-btn tabular-nums min-w-[2.75rem]"
+                            :data-active="cameraZoom(cam.id) === zl"
+                            @click.stop="setCameraZoom(cam.id, zl)"
+                            x-text="zl + 'x'"
+                          ></button>
+                        </template>
+                      </div>
+                    </template>
+
+                    <!-- Confirmed Offline / Error State + Retry -->
+                    <template x-if="cameraVisualState(cam) === 'offline'">
                       <div class="absolute inset-0 bg-black/70 flex flex-col items-center justify-center gap-3 p-4 text-center">
                         <span class="ui-tag ui-status-muted" x-text="cameraOfflineLabel(cam)"></span>
                         <button
@@ -589,15 +655,15 @@
 
                     <!-- Tap-to-Reveal Translucent Mobile/Overlay HUD -->
                     <div
-                      x-show="hudVisible[cam.id] && !isCameraPaused(cam)"
+                      x-show="hudVisible[cam.id] && !isCameraPaused(cam) && zoomMenuCamId !== cam.id"
                       x-transition.opacity
                       class="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-surface/90 backdrop-blur-md border border-default"
                       @click.stop
                     >
-                      <button type="button" class="ui-btn-ghost text-xs" @click="downloadSnapshot(cam)">Snapshot</button>
                       <template x-if="isAdmin && cam.network_scope === 'wan_4g'">
                         <button type="button" class="ui-btn-ghost text-xs" @click="pauseForApp(cam)">Pause 15m (App)</button>
                       </template>
+                      <button type="button" class="ui-btn-ghost text-xs" @click="openCameraSheet(cam, 'hardware')">Hardware</button>
                     </div>
 
                     <!-- Desktop Bottom-Right Corner Drag-to-Resize Grip -->
@@ -611,7 +677,7 @@
                     </div>
                   </div>
 
-                  <!-- WIDGET FOOTER: YIELDED PAUSE BAR OR COMPACT/DESKTOP CONTROLS -->
+                  <!-- WIDGET FOOTER: YIELDED PAUSE BAR OR TRUECLOUD-STYLE MATERIAL ICON TOOLBAR -->
                   <footer class="px-3 py-2 border-t border-subtle bg-surface">
                     <!-- Yielded Paused for Mobile App Full-Width Status Bar -->
                     <template x-if="isCameraPaused(cam)">
@@ -623,9 +689,9 @@
                       </div>
                     </template>
 
-                    <!-- Active Controls (Mobile: single non-wrapping 3-button row; Desktop: full strip) -->
+                    <!-- Active Controls: [SD | HD] + Material Icons (Zoom 1x/2x/4x/10x, Capability-Gated Light, Speaker, Snapshot, Settings) -->
                     <template x-if="!isCameraPaused(cam)">
-                      <div class="flex items-center justify-between gap-2">
+                      <div class="flex flex-wrap items-center justify-between gap-1.5">
                         <div class="ui-segmented shrink-0">
                           <button
                             type="button"
@@ -643,36 +709,69 @@
                           >HD</button>
                         </div>
 
-                        <div class="flex items-center gap-1.5">
+                        <div class="flex items-center gap-0.5 sm:gap-1">
                           <template x-if="isAdmin && cam.network_scope === 'wan_4g'">
                             <button
                               type="button"
-                              class="hidden md:inline-flex ui-btn-secondary"
+                              class="hidden lg:inline-flex ui-btn-secondary"
                               @click="pauseForApp(cam)"
-                            >Pause 15m (App)</button>
+                            >Pause 15m</button>
                           </template>
 
+                          <!-- Digital Zoom (Material zoom_in -> 1x / 2x / 4x / 10x) -->
                           <button
                             type="button"
-                            class="ui-btn-secondary"
-                            :aria-label="unmutedCameraId === cam.id ? 'Mute audio' : 'Unmute audio'"
-                            @click="toggleMute(cam.id)"
+                            class="ui-btn-ghost tabular-nums"
+                            :class="cameraZoom(cam.id) > 1 || zoomMenuCamId === cam.id ? 'text-accent' : ''"
+                            title="Digital Zoom (1x, 2x, 4x, 10x)"
+                            aria-label="Digital Zoom"
+                            @click="toggleZoomMenu(cam.id)"
                           >
-                            <svg x-show="unmutedCameraId !== cam.id" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M23 9l-6 6"/><path d="M17 9l6 6"/></svg>
-                            <svg x-show="unmutedCameraId === cam.id" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
-                            <span class="text-xs" x-text="unmutedCameraId === cam.id ? 'Live Audio' : 'Mute'"></span>
+                            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14zm.5-7H9v2H7v1h2v2h1v-2h2V9h-2V7z"/></svg>
+                            <span x-show="cameraZoom(cam.id) > 1" class="text-xs font-semibold" x-text="cameraZoom(cam.id) + 'x'"></span>
                           </button>
 
+                          <!-- Light / Spotlight Toggle (Material lightbulb — strictly capability-gated from DB) -->
+                          <template x-if="cameraHasLight(cam)">
+                            <button
+                              type="button"
+                              class="ui-btn-ghost disabled:opacity-40 disabled:cursor-not-allowed"
+                              :class="isCameraLightOn(cam) ? 'text-status-warn' : ''"
+                              :disabled="!isAdmin || Boolean(lightBusy[cam.id])"
+                              :title="isCameraLightOn(cam) ? 'Turn camera light off' : 'Turn camera light on'"
+                              aria-label="Toggle camera light"
+                              @click="toggleCameraLight(cam)"
+                            >
+                              <svg x-show="isCameraLightOn(cam)" class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"/></svg>
+                              <svg x-show="!isCameraLightOn(cam)" class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7zm2.85 11.1l-.85.6V16h-4v-2.3l-.85-.6A4.997 4.997 0 0 1 7 9c0-2.76 2.24-5 5-5s5 2.24 5 5c0 1.63-.8 3.16-2.15 4.1z"/></svg>
+                            </button>
+                          </template>
+
+                          <!-- Speaker / Live Audio Toggle (Material volume_off / volume_up) -->
                           <button
                             type="button"
-                            class="hidden md:inline-flex ui-btn-ghost"
-                            title="Download Snapshot"
+                            class="ui-btn-ghost"
+                            :class="isCameraUnmuted(cam.id) ? 'text-accent' : ''"
+                            :title="isCameraUnmuted(cam.id) ? 'Mute audio' : 'Unmute live audio'"
+                            :aria-label="isCameraUnmuted(cam.id) ? 'Mute audio' : 'Unmute audio'"
+                            @click="toggleMute(cam.id)"
+                          >
+                            <svg x-show="!isCameraUnmuted(cam.id)" class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
+                            <svg x-show="isCameraUnmuted(cam.id)" class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+                          </button>
+
+                          <!-- Camera Snapshot (Material photo_camera) -->
+                          <button
+                            type="button"
+                            class="ui-btn-ghost"
+                            title="Capture JPEG Snapshot"
                             aria-label="Download Snapshot"
                             @click="downloadSnapshot(cam)"
                           >
-                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="3.2"/><path d="M9 2L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/></svg>
                           </button>
 
+                          <!-- Unified Camera Settings (Material settings) -->
                           <button
                             type="button"
                             class="ui-btn-ghost"
@@ -680,7 +779,7 @@
                             aria-label="Camera Settings"
                             @click="openCameraSheet(cam, 'nvr')"
                           >
-                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>
                           </button>
                         </div>
                       </div>
@@ -1916,6 +2015,20 @@
                       <button type="button" class="ui-btn-secondary shrink-0" :disabled="settingsBusy" @click="saveGlobalSettings({ timezone: settingsForm.timezone })">Save</button>
                     </template>
                   </div>
+                </div>
+                <div class="ui-row">
+                  <div class="min-w-0">
+                    <div class="text-xs font-medium">Play All Audio Simultaneously</div>
+                    <div class="text-xs text-text-secondary">OFF: unmuting one camera automatically mutes others. ON: allow multiple live audio feeds together.</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    class="ui-switch"
+                    :aria-checked="allowMultiAudio"
+                    :data-checked="allowMultiAudio"
+                    @click="toggleAllowMultiAudio()"
+                  ><span class="ui-switch-thumb"></span></button>
                 </div>
                 <div class="ui-row">
                   <div class="min-w-0">

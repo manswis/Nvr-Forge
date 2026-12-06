@@ -425,8 +425,12 @@ def build_live_stream_payload(
 
 
 def build_setup_json_payload(body: dict[str, object]) -> bytes:
-    """Encode a 2052-byte ``P2PK 0x50`` IPCam JSON setup payload."""
-    raw_json = json.dumps(body, separators=(",", ":")).encode("utf-8")
+    """Encode a 2052-byte ``P2PK 0x50`` IPCam JSON setup payload.
+
+    Escapes forward slashes (``/`` -> ``\\/``) to match the TrueCloud Android wire format
+    for V2 paths such as ``R\\/LightManCtrl`` while remaining 100% RFC 8259 valid JSON.
+    """
+    raw_json = json.dumps(body, separators=(",", ":")).replace("/", r"\/").encode("utf-8")
     if len(raw_json) > AppConstants.P2PK_SETUP_MAX_JSON_BYTES:
         raise ValidationError(
             f"Setup JSON exceeds max {AppConstants.P2PK_SETUP_MAX_JSON_BYTES} bytes: {len(raw_json)}"

@@ -16,11 +16,12 @@ from app.domain.enums import (
 )
 from app.domain.errors import (
     CameraOfflineError,
+    MediaServerError,
     ProtocolParseError,
     SlotBusyError,
 )
 from app.domain.interfaces import BinaryStreamTransport
-from app.domain.models import IotPacket, RelayEndpoint
+from app.domain.models import IotPacket, P2pkPacket, RelayEndpoint
 from app.services.kp2p.protocol import (
     build_setup_json_payload,
     decode_iot_packet,
@@ -28,7 +29,7 @@ from app.services.kp2p.protocol import (
     encode_iot_packet,
     encode_p2pk_packet,
 )
-from app.services.kp2p.ws_client import Kp2pRelayClient
+from app.services.kp2p.ws_client import InBandRpcChannel, Kp2pRelayClient
 from tests.conftest import FakeClock, MemoryTsSink, build_raw_marf_packet
 from tests.mocks.mock_kp2p_relay import build_probe_online_payload
 
@@ -597,3 +598,159 @@ async def test_client_stream_loop_eof_timeout_and_midstream_offline(
         MemoryTsSink(),
     )
     assert m_off.outcome == CameraSessionOutcome.CAMERA_OFFLINE.value
+
+
+@pytest.mark.unit
+async def test_inband_rpc_channel_and_live_stream_injection_all_branches(
+    sample_endpoint: RelayEndpoint,
+) -> None:
+    """Covers in-band P2PK 0x50/0x51 injection on active amconv plus every channel edge case."""
+    ch = InBandRpcChannel()
+
+    # 1. Timeout removes both queued and registered-pending futures cleanly
+    with pytest.raises(MediaServerError, match="Timed out"):
+        await ch.execute({"IPCam": {}}, timeout_sec=0.01)
+    assert ch.drain_outgoing() == []
+
+    async def _timeout_after_pending() -> None:
+        task = asyncio.create_task(ch.execute({"IPCam": {}}, timeout_sec=0.02))
+        await asyncio.sleep(0)
+        batch = ch.drain_outgoing()
+        assert len(batch) == 1
+        ch.register_pending(77, batch[0][1])
+        with pytest.raises(MediaServerError, match="Timed out"):
+            await task
+        assert 77 not in ch._pending
+
+    await _timeout_after_pending()
+
+    # 2. Resolve reply edge cases: unmatched, fallback req_id, -40 busy, -70 code, corrupt JSON
+    loop = asyncio.get_running_loop()
+    assert ch.resolve_reply(P2pkPacket(1, 99, AppConstants.P2PK_CMD_SETUP_RSP, 0, b"")) is False
+
+    done_fut: asyncio.Future[dict[str, object]] = loop.create_future()
+    done_fut.set_result({"ok": True})
+    ch.register_pending(10, done_fut)  # ignored because already done
+    assert ch.resolve_reply(P2pkPacket(1, 10, AppConstants.P2PK_CMD_SETUP_RSP, 0, b"")) is False
+
+    f_busy: asyncio.Future[dict[str, object]] = loop.create_future()
+    ch.register_pending(11, f_busy)
+    busy_pkt = P2pkPacket(
+        1,
+        999,
+        AppConstants.P2PK_CMD_SETUP_RSP,
+        AppConstants.P2PK_RESULT_SLOT_BUSY,
+        b"",
+    )
+    assert ch.resolve_reply(busy_pkt) is True
+    with pytest.raises(SlotBusyError):
+        f_busy.result()
+
+    f_unsup: asyncio.Future[dict[str, object]] = loop.create_future()
+    ch.register_pending(12, f_unsup)
+    assert (
+        ch.resolve_reply(
+            P2pkPacket(
+                1,
+                12,
+                AppConstants.P2PK_CMD_SETUP_RSP,
+                AppConstants.P2PK_RESULT_UNSUPPORTED_NODE,
+                b"",
+            )
+        )
+        is True
+    )
+    assert f_unsup.result() == {"_p2pk_result": AppConstants.P2PK_RESULT_UNSUPPORTED_NODE}
+
+    f_bad: asyncio.Future[dict[str, object]] = loop.create_future()
+    ch.register_pending(13, f_bad)
+    assert ch.resolve_reply(P2pkPacket(1, 13, AppConstants.P2PK_CMD_SETUP_RSP, 0, b"\x00")) is True
+    with pytest.raises(ProtocolParseError):
+        f_bad.result()
+
+    # 3. close_with_error fails queued & pending futures and rejects future executes
+    f_queued: asyncio.Future[dict[str, object]] = loop.create_future()
+    f_inflight: asyncio.Future[dict[str, object]] = loop.create_future()
+    f_already_done: asyncio.Future[dict[str, object]] = loop.create_future()
+    f_already_done.set_result({})
+    ch._outgoing.append(({}, f_queued))
+    ch._outgoing.append(({}, f_already_done))
+    ch._pending[20] = f_inflight
+    ch._pending[21] = f_already_done
+    ch.close_with_error(MediaServerError("closed"))
+    with pytest.raises(MediaServerError):
+        f_queued.result()
+    with pytest.raises(MediaServerError):
+        f_inflight.result()
+    with pytest.raises(MediaServerError, match="closed"):
+        await ch.execute({"IPCam": {}})
+
+    # 4. End-to-end active stream in-band LightManCtrl RPC interleaved with media
+    live_ch = InBandRpcChannel()
+    cancelled_fut: asyncio.Future[dict[str, object]] = loop.create_future()
+    cancelled_fut.cancel()
+    live_ch._outgoing.append(({"ignored": True}, cancelled_fut))
+    seen_setup_json: list[bytes] = []
+    rpc_task: asyncio.Task[dict[str, object]] | None = None
+
+    async def _stream_with_inband_rpc(raw: bytes, tr: FakeTransport) -> None:
+        nonlocal rpc_task
+        pkt = decode_iot_packet(raw)
+        if await _reply_ok_handshake(pkt, tr):
+            return
+        if pkt.cmd == AppConstants.IOT_CMD_MEDIA_DATA:
+            if rpc_task is not None:
+                return
+            # Queue an in-band light toggle right after live open
+            rpc_task = asyncio.create_task(
+                live_ch.execute(
+                    {
+                        "IPCam": {"V2": {"R/LightManCtrl": {"Operate": "ON", "DurSec": 600}}},
+                        "Version": "2.1.0",
+                        "Method": "set",
+                    }
+                )
+            )
+            marf = build_raw_marf_packet(
+                b"\x00\x00\x00\x01\x26",
+                codec=MediaCodec.H265,
+                frame_type=MediaFrameType.VIDEO_IDR,
+                pts_ms=0,
+            )
+            await tr.inbox.put(encode_iot_packet(AppConstants.IOT_CMD_MEDIA_DATA, pkt.sid, marf))
+            return
+        if pkt.cmd == AppConstants.IOT_CMD_DATA_PRIOR:
+            p2pk = decode_p2pk_packet(pkt.payload)
+            if p2pk.cmd == AppConstants.P2PK_CMD_SETUP_REQ:
+                seen_setup_json.append(p2pk.payload)
+                reply_bytes = build_setup_json_payload({"option": "success"})
+                await tr.inbox.put(
+                    encode_iot_packet(
+                        AppConstants.IOT_CMD_DATA_PRIOR,
+                        pkt.sid,
+                        encode_p2pk_packet(
+                            AppConstants.P2PK_CMD_SETUP_RSP, p2pk.req_id, reply_bytes, result=0
+                        ),
+                    )
+                )
+                await tr.inbox.put(None)
+
+    client_for_rpc = Kp2pRelayClient(
+        ScriptedTransportFactory({str(sample_endpoint.amconv): _stream_with_inband_rpc}),
+        clock=FakeClock(),
+    )
+    # Also cover benign non-LIVE / rpc_channel=None SETUP_RSP branch in _handle_control_reply
+    client_for_rpc._handle_control_reply(
+        P2pkPacket(1, 1, AppConstants.P2PK_CMD_SETUP_RSP, 0, b""),
+        rpc_channel=None,
+    )
+    metrics = await client_for_rpc.run_spike_session(
+        sample_endpoint,
+        SpikeTargetConfig("6233744713", "admin", "pw", duration_sec=0, probe_setup=False),
+        MemoryTsSink(),
+        rpc_channel=live_ch,
+    )
+    assert metrics.outcome == CameraSessionOutcome.STREAMING_COMPLETED.value
+    assert rpc_task is not None
+    assert await rpc_task == {"option": "success"}
+    assert seen_setup_json and rb"R\/LightManCtrl" in seen_setup_json[0]

@@ -138,7 +138,10 @@ def _camera_live_run_on_demand(
     return (
         f"ffmpeg -hide_banner -loglevel error -rtsp_transport tcp -i {src_url} "
         f"-c:v libx264 -preset ultrafast -tune zerolatency "
-        f"-c:a libopus -b:a {AppConstants.MEDIAMTX_OPUS_BITRATE} "
+        f"-pix_fmt {AppConstants.MEDIAMTX_VIDEO_PIX_FMT} "
+        f"-c:a libopus -ar {AppConstants.MEDIAMTX_OPUS_SAMPLE_RATE} "
+        f"-ac {AppConstants.MEDIAMTX_OPUS_CHANNELS} "
+        f"-b:a {AppConstants.MEDIAMTX_OPUS_BITRATE} "
         f"-f rtsp -rtsp_transport tcp {dst_url}"
     )
 

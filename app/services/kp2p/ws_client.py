@@ -5,6 +5,7 @@ Architectural Layer: Application Service (depends strictly on Domain Protocols).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import suppress
 from dataclasses import dataclass
@@ -18,6 +19,7 @@ from app.domain.enums import (
 )
 from app.domain.errors import (
     CameraOfflineError,
+    MediaServerError,
     ProtocolParseError,
     RelayAuthError,
     SlotBusyError,
@@ -78,6 +80,84 @@ class _StreamCounters:
     first_res: str | None = None
     first_fps: int | None = None
     started_video: bool = False
+
+
+class InBandRpcChannel:
+    """Asyncio channel injecting P2PK 0x50 setup RPCs onto an active ``amconv`` stream."""
+
+    def __init__(self) -> None:
+        self._outgoing: list[tuple[dict[str, object], asyncio.Future[dict[str, object]]]] = []
+        self._pending: dict[int, asyncio.Future[dict[str, object]]] = {}
+        self._closed_error: Exception | None = None
+
+    async def execute(
+        self,
+        request_body: dict[str, object],
+        timeout_sec: float = AppConstants.INBAND_RPC_TIMEOUT_SEC,
+    ) -> dict[str, object]:
+        """Queue one P2PK 0x50 setup RPC on the active stream and await its 0x51 reply."""
+        if self._closed_error is not None:
+            raise self._closed_error
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, object]] = loop.create_future()
+        self._outgoing.append((request_body, fut))
+        try:
+            return await asyncio.wait_for(fut, timeout=timeout_sec)
+        except TimeoutError as exc:
+            raise MediaServerError("Timed out waiting for in-band camera setup RPC reply") from exc
+        finally:
+            self._remove_future(fut)
+
+    def _remove_future(self, fut: asyncio.Future[dict[str, object]]) -> None:
+        self._outgoing = [(body, item) for body, item in self._outgoing if item is not fut]
+        for req_id in [k for k, v in self._pending.items() if v is fut]:
+            del self._pending[req_id]
+
+    def drain_outgoing(
+        self,
+    ) -> list[tuple[dict[str, object], asyncio.Future[dict[str, object]]]]:
+        """Pop all queued outgoing setup RPC requests ready for wire transmission."""
+        batch = self._outgoing
+        self._outgoing = []
+        return batch
+
+    def register_pending(self, req_id: int, fut: asyncio.Future[dict[str, object]]) -> None:
+        """Track an in-flight setup RPC future by its wire P2PK ``req_id``."""
+        if not fut.done():
+            self._pending[req_id] = fut
+
+    def resolve_reply(self, p2pk: P2pkPacket) -> bool:
+        """Resolve matching in-flight future from an incoming ``P2PK 0x51`` reply packet."""
+        fut = self._pending.pop(p2pk.req_id, None)
+        if fut is None and self._pending:
+            oldest_key = next(iter(self._pending))
+            fut = self._pending.pop(oldest_key)
+        if fut is None or fut.done():
+            return False
+        if p2pk.result == AppConstants.P2PK_RESULT_SLOT_BUSY:
+            fut.set_exception(SlotBusyError("In-band setup RPC rejected with -40"))
+            return True
+        if p2pk.result != AppConstants.P2PK_RESULT_OK:
+            fut.set_result({"_p2pk_result": p2pk.result})
+            return True
+        try:
+            decoded = decode_setup_json_payload(p2pk.payload)
+        except ProtocolParseError as exc:
+            fut.set_exception(exc)
+            return True
+        fut.set_result(decoded)
+        return True
+
+    def close_with_error(self, exc: Exception) -> None:
+        """Fail all queued and in-flight RPC futures when the active stream terminates."""
+        self._closed_error = exc
+        for _body, fut in self.drain_outgoing():
+            if not fut.done():
+                fut.set_exception(exc)
+        for fut in list(self._pending.values()):
+            if not fut.done():
+                fut.set_exception(exc)
+        self._pending.clear()
 
 
 class Kp2pRelayClient:
@@ -238,24 +318,13 @@ class Kp2pRelayClient:
             build_keepalive_id_payload(dev_id),
         )
 
-    async def query_capability_set(
+    async def execute_setup_rpc(
         self,
         transport: BinaryStreamTransport,
         sid: int,
-        target: SpikeTargetConfig,
+        req_body: dict[str, object],
     ) -> dict[str, object]:
-        """Issue IPCam 2.1.0 CapabilitySet & DeviceInfo query via P2PK 0x50 on amconv."""
-        req_body: dict[str, object] = {
-            "IPCam": {"DeviceInfo": {}},
-            "CapabilitySet": {},
-            "Version": AppConstants.P2PK_SETUP_VERSION,
-            "Method": "get",
-            "Authorization": {
-                "Verify": "",
-                "username": target.username,
-                "password": target.password,
-            },
-        }
+        """Send one IPCam 2.1.0 P2PK 0x50 setup RPC and decode its matching 0x51 reply."""
         setup_bytes = build_setup_json_payload(req_body)
         p2pk = encode_p2pk_packet(AppConstants.P2PK_CMD_SETUP_REQ, self._next_req_id(), setup_bytes)
         await self._send_iot(transport, AppConstants.IOT_CMD_DATA_PRIOR, sid, p2pk)
@@ -275,6 +344,26 @@ class Kp2pRelayClient:
                     return {"_p2pk_result": parsed.result}
                 return decode_setup_json_payload(parsed.payload)
         raise ProtocolParseError("Timed out waiting for P2PK 0x51 setup response")
+
+    async def query_capability_set(
+        self,
+        transport: BinaryStreamTransport,
+        sid: int,
+        target: SpikeTargetConfig,
+    ) -> dict[str, object]:
+        """Issue IPCam 2.1.0 CapabilitySet & DeviceInfo query via P2PK 0x50 on amconv."""
+        req_body: dict[str, object] = {
+            "IPCam": {"DeviceInfo": {}},
+            "CapabilitySet": {},
+            "Version": AppConstants.P2PK_SETUP_VERSION,
+            "Method": "get",
+            "Authorization": {
+                "Verify": "",
+                "username": target.username,
+                "password": target.password,
+            },
+        }
+        return await self.execute_setup_rpc(transport, sid, req_body)
 
     async def _connect_media_target(
         self,
@@ -322,6 +411,7 @@ class Kp2pRelayClient:
         endpoint: RelayEndpoint,
         target: SpikeTargetConfig,
         sink: TsPacketSink,
+        rpc_channel: InBandRpcChannel | None = None,
     ) -> SpikeMetrics:
         """Probe Stage 1 dispatcher, connect Stage 2 media relay, and mux frames to ``sink``."""
         started = self._clock.monotonic()
@@ -348,7 +438,9 @@ class Kp2pRelayClient:
             timeout_sec=AppConstants.HANDSHAKE_TIMEOUT_SEC,
         )
         try:
-            return await self._drive_session(transport, endpoint, target, dev_id, sink, started)
+            return await self._drive_session(
+                transport, endpoint, target, dev_id, sink, started, rpc_channel=rpc_channel
+            )
         except CameraOfflineError as exc:
             return SpikeMetrics(
                 outcome=CameraSessionOutcome.CAMERA_OFFLINE.value,
@@ -402,36 +494,44 @@ class Kp2pRelayClient:
         dev_id: str,
         sink: TsPacketSink,
         started: float,
+        rpc_channel: InBandRpcChannel | None = None,
     ) -> SpikeMetrics:
         """Perform handshake, open live stream, sustain keepalives, and mux frames."""
-        await self._perform_handshake(transport, endpoint, target)
-        setup_mode, caps = await self._probe_setup(transport, endpoint, target)
+        try:
+            await self._perform_handshake(transport, endpoint, target)
+            setup_mode, caps = await self._probe_setup(transport, endpoint, target)
 
-        open_payload = build_live_stream_payload(
-            target.channel,
-            StreamProfile(target.stream_profile),
-            StreamAction.OPEN,
-        )
-        await self._send_iot(
-            transport,
-            AppConstants.IOT_CMD_MEDIA_DATA,
-            endpoint.sid,
-            encode_p2pk_packet(AppConstants.P2PK_CMD_LIVE_REQ, self._next_req_id(), open_payload),
-        )
+            open_payload = build_live_stream_payload(
+                target.channel,
+                StreamProfile(target.stream_profile),
+                StreamAction.OPEN,
+            )
+            await self._send_iot(
+                transport,
+                AppConstants.IOT_CMD_MEDIA_DATA,
+                endpoint.sid,
+                encode_p2pk_packet(AppConstants.P2PK_CMD_LIVE_REQ, self._next_req_id(), open_payload),
+            )
 
-        metrics = await self._stream_loop(
-            transport=transport,
-            endpoint=endpoint,
-            target=target,
-            dev_id=dev_id,
-            sink=sink,
-            started=started,
-            setup_mode=setup_mode,
-            caps=caps,
-        )
-        await self._send_close_best_effort(transport, endpoint.sid, target)
-        sink.flush()
-        return metrics
+            metrics = await self._stream_loop(
+                transport=transport,
+                endpoint=endpoint,
+                target=target,
+                dev_id=dev_id,
+                sink=sink,
+                started=started,
+                setup_mode=setup_mode,
+                caps=caps,
+                rpc_channel=rpc_channel,
+            )
+            await self._send_close_best_effort(transport, endpoint.sid, target)
+            sink.flush()
+            return metrics
+        finally:
+            if rpc_channel is not None:
+                rpc_channel.close_with_error(
+                    MediaServerError("Active camera stream closed during setup RPC")
+                )
 
     async def _send_close_best_effort(
         self,
@@ -453,12 +553,41 @@ class Kp2pRelayClient:
                 encode_p2pk_packet(AppConstants.P2PK_CMD_LIVE_REQ, self._next_req_id(), close_payload),
             )
 
-    def _compute_recv_slice(self, now: float, next_ka: float, end_at: float) -> float:
-        """Bound socket recv timeout to trigger keepalive and duration deadlines cleanly."""
+    def _compute_recv_slice(
+        self,
+        now: float,
+        next_ka: float,
+        end_at: float,
+        has_rpc_channel: bool = False,
+    ) -> float:
+        """Bound socket recv timeout to trigger keepalive, RPC polling, and duration deadlines."""
         limits = [AppConstants.SOCKET_FRAME_TIMEOUT_SEC, max(0.01, next_ka - now)]
         if end_at != float("inf"):
             limits.append(max(0.01, end_at - now))
+        if has_rpc_channel:
+            limits.append(AppConstants.INBAND_RPC_POLL_SLICE_SEC)
         return min(limits)
+
+    async def _flush_inband_rpcs(
+        self,
+        transport: BinaryStreamTransport,
+        sid: int,
+        rpc_channel: InBandRpcChannel | None,
+    ) -> None:
+        """Transmit any queued in-band P2PK 0x50 setup RPCs over ``IOT_CMD_DATA_PRIOR``."""
+        if rpc_channel is None:
+            return
+        for req_body, fut in rpc_channel.drain_outgoing():
+            if fut.done():
+                continue
+            req_id = self._next_req_id()
+            setup_bytes = build_setup_json_payload(req_body)
+            p2pk = encode_p2pk_packet(AppConstants.P2PK_CMD_SETUP_REQ, req_id, setup_bytes)
+            rpc_channel.register_pending(req_id, fut)
+            logger.info(
+                "KP2P in-band setup_rpc TX sid=%s req_id=%s bytes=%d", sid, req_id, len(p2pk)
+            )
+            await self._send_iot(transport, AppConstants.IOT_CMD_DATA_PRIOR, sid, p2pk)
 
     async def _maybe_send_keepalive(
         self,
@@ -491,6 +620,7 @@ class Kp2pRelayClient:
         started: float,
         setup_mode: SetupRpcMode | None,
         caps: dict[str, object] | None,
+        rpc_channel: InBandRpcChannel | None = None,
     ) -> SpikeMetrics:
         """Receive media packets, emit keepalives every 10s, and mux complete frames."""
         reasm = MarfReassembler()
@@ -503,6 +633,7 @@ class Kp2pRelayClient:
 
         while self._clock.monotonic() < end_at:
             now = self._clock.monotonic()
+            await self._flush_inband_rpcs(transport, endpoint.sid, rpc_channel)
             next_ka = await self._maybe_send_keepalive(
                 transport, endpoint.sid, dev_id, now, next_ka, counters
             )
@@ -516,7 +647,9 @@ class Kp2pRelayClient:
                     "Video stream frozen beyond STALL_TIMEOUT_SEC",
                 )
 
-            slice_sec = self._compute_recv_slice(now, next_ka, end_at)
+            slice_sec = self._compute_recv_slice(
+                now, next_ka, end_at, has_rpc_channel=rpc_channel is not None
+            )
             try:
                 raw = await transport.recv_bytes(slice_sec)
             except TimeoutError:
@@ -538,7 +671,7 @@ class Kp2pRelayClient:
 
             p2pk, frame = reasm.feed(pkt.payload)
             if p2pk is not None:
-                self._handle_control_reply(p2pk)
+                self._handle_control_reply(p2pk, rpc_channel=rpc_channel)
                 continue
             if frame is not None:
                 muxer = self._ensure_muxer(muxer, frame, counters)
@@ -553,10 +686,22 @@ class Kp2pRelayClient:
             None,
         )
 
-    def _handle_control_reply(self, p2pk: P2pkPacket) -> None:
-        """Raise typed domain errors when P2PK live request is refused (-40)."""
+    def _handle_control_reply(
+        self,
+        p2pk: P2pkPacket,
+        rpc_channel: InBandRpcChannel | None = None,
+    ) -> None:
+        """Handle P2PK live-slot refusals (-40) and in-band setup RPC replies (0x51)."""
         if p2pk.cmd == AppConstants.P2PK_CMD_LIVE_RSP and p2pk.result == AppConstants.P2PK_RESULT_SLOT_BUSY:
             raise SlotBusyError("Live stream request rejected with result=-40 (busy slot)")
+        if p2pk.cmd == AppConstants.P2PK_CMD_SETUP_RSP and rpc_channel is not None:
+            matched = rpc_channel.resolve_reply(p2pk)
+            logger.info(
+                "KP2P in-band setup_rpc RX req_id=%s result=%s matched=%s",
+                p2pk.req_id,
+                p2pk.result,
+                matched,
+            )
 
     def _ensure_muxer(
         self,

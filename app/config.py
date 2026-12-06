@@ -122,6 +122,8 @@ class AppConstants:
     SOCKET_FRAME_TIMEOUT_SEC: float = 15.0
     HANDSHAKE_TIMEOUT_SEC: float = 15.0
     SPLIT_CONTROL_PROBE_TIMEOUT_SEC: float = 5.0
+    INBAND_RPC_POLL_SLICE_SEC: float = 0.08
+    INBAND_RPC_TIMEOUT_SEC: float = 10.0
 
     # --- WebSocket Ports & Paths ---
     WS_PLAIN_PORT: int = 19000
@@ -242,6 +244,9 @@ class AppConstants:
     MEDIAMTX_RECORD_DELETE_AFTER: str = "0s"
     MEDIAMTX_RUN_ON_DEMAND_CLOSE_AFTER: str = "10s"
     MEDIAMTX_OPUS_BITRATE: str = "32k"
+    MEDIAMTX_OPUS_SAMPLE_RATE: int = 48000
+    MEDIAMTX_OPUS_CHANNELS: int = 2
+    MEDIAMTX_VIDEO_PIX_FMT: str = "yuv420p"
     MEDIAMTX_HTTP_TIMEOUT_SEC: float = 5.0
     MEDIAMTX_INTERNAL_USER: str = "nvr_internal"
     MEDIAMTX_TAILSCALE_CIDR: str = "100.64.0.0/10"
@@ -296,6 +301,7 @@ class AppConstants:
     WEB_DEFAULT_PORT: int = 7799
     WEB_LOOPBACK_HOSTS: tuple[str, ...] = ("127.0.0.1", "::1", "localhost")
     WEB_RECORDER_IPC_TIMEOUT_SEC: float = 3.0
+    WEB_RECORDER_IPC_RPC_TIMEOUT_SEC: float = 12.0
     AUTH_COOKIE_NAME: str = "nvr_session"
     AUTH_SESSION_TTL_SEC: int = 30 * 86400
     AUTH_SESSION_SLIDING_WINDOW_SEC: int = 15 * 86400

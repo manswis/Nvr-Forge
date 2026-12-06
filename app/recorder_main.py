@@ -7,6 +7,7 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import logging
 import signal
 
 from app.bootstrap import build_recorder_manager, load_runtime_settings
@@ -14,6 +15,10 @@ from app.bootstrap import build_recorder_manager, load_runtime_settings
 
 async def run_recorder_daemon() -> int:  # pragma: no cover
     """Start RecorderManager, wait until SIGTERM/SIGINT, and shut down gracefully."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [recorder:%(name)s] %(levelname)s %(message)s",
+    )
     settings = load_runtime_settings()
     manager = build_recorder_manager(settings)
     stop_event = asyncio.Event()

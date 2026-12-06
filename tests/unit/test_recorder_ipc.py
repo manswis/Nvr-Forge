@@ -120,3 +120,29 @@ async def test_recorder_ipc_client_non_object_and_server_timeout(
         raw_srv.close()
         await raw_srv.wait_closed()
         bad_sock.unlink(missing_ok=True)
+
+
+@pytest.mark.unit
+async def test_recorder_ipc_handles_broken_pipe_and_connection_reset_gracefully(
+    tmp_path: Path,
+) -> None:
+    """Covers BrokenPipeError/ConnectionResetError suppression when a peer disconnects abruptly."""
+    sock_path = tmp_path / "reset.sock"
+
+    async def _slow(_params: dict[str, object]) -> dict[str, object]:
+        await asyncio.sleep(0.05)
+        return {"ok": True}
+
+    server = RecorderIpcServer(sock_path, {"slow": _slow})
+    await server.start()
+    try:
+        # Send request then immediately close client socket before server drains response
+        _r, w = await asyncio.open_unix_connection(str(sock_path))
+        w.write(b'{"action":"slow","params":{}}\n')
+        await w.drain()
+        w.write_eof()
+        w.close()
+        await w.wait_closed()
+        await asyncio.sleep(0.1)
+    finally:
+        await server.stop()

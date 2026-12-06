@@ -17,6 +17,10 @@ logger = logging.getLogger(__name__)
 
 def run_web_server() -> int:  # pragma: no cover
     """Build wired FastAPI control plane and serve on configured host/port."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [web:%(name)s] %(levelname)s %(message)s",
+    )
     settings = load_runtime_settings()
     app = build_web_app(settings)
     warning = app.state.container.auth_service.no_auth_warning

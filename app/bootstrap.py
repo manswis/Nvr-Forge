@@ -27,8 +27,9 @@ from app.segment_hook import build_segment_complete_command
 from app.services.auth_service import AuthService, SessionTokenSigner
 from app.services.camera_service import CameraService
 from app.services.event_bus import EventBus
-from app.services.kp2p.netsdk_client import NetSdkClient
+from app.services.kp2p.netsdk_client import Kp2pNetSdkTransport, NetSdkClient
 from app.services.kp2p.srt_publisher import reap_orphan_ffmpeg_processes
+from app.services.kp2p.ws_client import InBandRpcChannel
 from app.services.mediamtx_manager import (
     MediaMtxControlClient,
     detect_webrtc_ice_hosts,
@@ -200,9 +201,11 @@ def build_recorder_manager(settings: RuntimeSettings) -> RecorderManager:
     )
     mediamtx = MediaMtxControlClient(internal_password=settings.mediamtx_internal_password)
     notifier = WebhookNotifier()
+    rpc_channels: dict[str, InBandRpcChannel] = {}
     runner = build_live_kp2p_session_runner(
         internal_user=AppConstants.MEDIAMTX_INTERNAL_USER,
         internal_password=settings.mediamtx_internal_password,
+        rpc_channels=rpc_channels,
     )
     policy = RetentionPolicy(
         default_retention_days=settings.retention_days,
@@ -223,6 +226,7 @@ def build_recorder_manager(settings: RuntimeSettings) -> RecorderManager:
         retention_policy=policy,
         deadman_url=settings.deadman_url,
         ipc_socket_path=settings.ipc_socket_path,
+        rpc_channels=rpc_channels,
     )
 
 
@@ -290,6 +294,7 @@ def build_web_container(settings: RuntimeSettings) -> WebAppContainer:
         camera_repo=cam_repo,
         event_repo=ev_repo,
         vault=vault,
+        transport=Kp2pNetSdkTransport(ipc_client=ipc_client),
     )
     settings_service = SettingsService(
         settings_repo=settings_repo,

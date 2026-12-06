@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from pathlib import Path
 
 from app.config import AppConstants
@@ -93,11 +94,12 @@ class RecorderIpcServer:
             response = await self._dispatch_raw(raw.strip())
             writer.write((json.dumps(response, separators=(",", ":")) + "\n").encode("utf-8"))
             await writer.drain()
-        except TimeoutError:
+        except (TimeoutError, OSError):
             pass
         finally:
             writer.close()
-            await writer.wait_closed()
+            with suppress(OSError):
+                await writer.wait_closed()
 
 
 async def send_recorder_ipc_command(
@@ -124,7 +126,8 @@ async def send_recorder_ipc_command(
         )
     finally:
         writer.close()
-        await writer.wait_closed()
+        with suppress(OSError):
+            await writer.wait_closed()
 
     decoded = json.loads(raw.decode("utf-8"))
     if not isinstance(decoded, dict):

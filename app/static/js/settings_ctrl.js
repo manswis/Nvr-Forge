@@ -203,9 +203,39 @@
     );
   }
 
+  /**
+   * Determine whether a camera advertises hardware light/spotlight control in its DB-cached
+   * CapabilitySet. Strictly returns false for RTSP cameras or cameras without light support.
+   * @param {{driver?: string, capabilities?: Record<string, any>|null}|null|undefined} camera
+   * @returns {boolean}
+   */
+  function hasLightCapability(camera) {
+    if (!camera || camera.driver === "rtsp" || !camera.capabilities) {
+      return false;
+    }
+    const raw = camera.capabilities;
+    if (typeof raw.led_enabled === "boolean") {
+      return true;
+    }
+    const cap = raw.CapabilitySet && typeof raw.CapabilitySet === "object" ? raw.CapabilitySet : raw;
+    return Boolean(
+      cap.lightControl ||
+      cap.whiteLight ||
+      cap.alarmLight ||
+      cap.floodlight ||
+      cap.led ||
+      cap.supportLight ||
+      cap.light ||
+      cap.lightManCtrl ||
+      cap.maxWhiteLight ||
+      cap["R/LightManCtrl"]
+    );
+  }
+
   root.NVR_SETTINGS = Object.freeze({
     filterSettingsSections,
     extractCapabilityFlags,
+    hasLightCapability,
     mapIpcamSettingsToForm,
     buildIpcamPatchPayload,
     buildExportableConfigJson,

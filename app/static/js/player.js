@@ -9,6 +9,30 @@
   "use strict";
 
   const C = root.NVR_CONSTANTS;
+  const FRAME_JPEG_QUALITY = 0.72;
+
+  /**
+   * Capture current decoded video frame as a compact JPEG data URL for instant tab-return preview.
+   * Returns null safely if video has not decoded a frame yet or canvas export fails.
+   * @param {HTMLVideoElement|null|undefined} videoEl
+   * @returns {string|null}
+   */
+  function captureVideoFrameDataUrl(videoEl) {
+    if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
+      return null;
+    }
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = videoEl.videoWidth;
+      canvas.height = videoEl.videoHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", FRAME_JPEG_QUALITY);
+    } catch (_err) {
+      return null;
+    }
+  }
 
   /**
    * Probe browser WebRTC HEVC/H.265 decode capability using RTCRtpReceiver.getCapabilities.
@@ -61,15 +85,25 @@
     constructor() {
       /** @type {Map<string, {pc: RTCPeerConnection, sessionUrl: string|null, videoEl: HTMLVideoElement, useCompat: boolean}>} */
       this._sessions = new Map();
-      this._unmutedCameraId = null;
+      /** @type {Set<string>} */
+      this._unmutedIds = new Set();
+      this._lastUnmutedId = null;
     }
 
     /**
-     * Return camera ID currently unmuted (or null if all tiles are muted).
+     * Return array of currently unmuted camera IDs.
+     * @returns {string[]}
+     */
+    get unmutedCameraIds() {
+      return Array.from(this._unmutedIds);
+    }
+
+    /**
+     * Return most recently unmuted camera ID (or null if all tiles are muted).
      * @returns {string|null}
      */
     get unmutedCameraId() {
-      return this._unmutedCameraId;
+      return this._lastUnmutedId;
     }
 
     /**
@@ -82,8 +116,10 @@
         return;
       }
       this._sessions.delete(cameraId);
-      if (this._unmutedCameraId === cameraId) {
-        this._unmutedCameraId = null;
+      this._unmutedIds.delete(cameraId);
+      if (this._lastUnmutedId === cameraId) {
+        const remaining = Array.from(this._unmutedIds);
+        this._lastUnmutedId = remaining.length ? remaining[remaining.length - 1] : null;
       }
       try {
         existing.pc.close();
@@ -109,13 +145,36 @@
     }
 
     /**
-     * Start WebRTC WHEP playback on ``videoEl`` (always starts muted for reliable autoplay).
+     * Return true when the active WebRTC PeerConnection negotiated an audio track (Opus/G.711).
+     * @param {string} cameraId
+     * @returns {boolean}
+     */
+    hasAudioTrack(cameraId) {
+      const sess = this._sessions.get(cameraId);
+      return Boolean(sess && sess.hasAudioTrack);
+    }
+
+    /**
+     * Start WebRTC WHEP playback on ``videoEl`` (always starts muted unless user triggered unmute).
+     * Uses a single persistent MediaStream so video + audio track arrivals never restart ``videoEl``,
+     * and gracefully falls back to muted playback if browser autoplay policy blocks unmuted start.
      * @param {string} cameraId
      * @param {HTMLVideoElement} videoEl
      * @param {boolean} useCompatH264
      * @param {(state: string, detail?: string) => void} onState
+     * @param {boolean} [startUnmuted]
+     * @param {boolean} [allowMultiple]
+     * @param {(() => void)|null} [onAudioBlocked]
      */
-    async connect(cameraId, videoEl, useCompatH264, onState) {
+    async connect(
+      cameraId,
+      videoEl,
+      useCompatH264,
+      onState,
+      startUnmuted = false,
+      allowMultiple = false,
+      onAudioBlocked = null
+    ) {
       await this.disconnect(cameraId);
       if (typeof RTCPeerConnection === "undefined") {
         onState("error", "WebRTC unsupported in this browser");
@@ -123,20 +182,101 @@
       }
       onState("connecting");
       const pc = new RTCPeerConnection({ iceServers: [] });
-      const entry = { pc, sessionUrl: null, videoEl, useCompat: Boolean(useCompatH264) };
+      const remoteStream = typeof MediaStream !== "undefined" ? new MediaStream() : null;
+      const entry = {
+        pc,
+        sessionUrl: null,
+        videoEl,
+        useCompat: Boolean(useCompatH264),
+        hasAudioTrack: false,
+      };
       this._sessions.set(cameraId, entry);
 
-      videoEl.muted = true;
+      if (startUnmuted) {
+        if (!allowMultiple) {
+          this._unmutedIds.clear();
+          for (const [id, sess] of this._sessions.entries()) {
+            if (id !== cameraId && sess.videoEl) {
+              sess.videoEl.muted = true;
+            }
+          }
+        }
+        this._unmutedIds.add(cameraId);
+        this._lastUnmutedId = cameraId;
+      }
+      videoEl.muted = !startUnmuted;
       videoEl.playsInline = true;
+      if (remoteStream) {
+        videoEl.srcObject = remoteStream;
+      }
 
       pc.addTransceiver("video", { direction: "recvonly" });
       pc.addTransceiver("audio", { direction: "recvonly" });
 
-      pc.ontrack = (ev) => {
-        if (ev.streams && ev.streams[0]) {
-          videoEl.srcObject = ev.streams[0];
-          videoEl.play().catch(() => {});
+      let playMarked = false;
+      const markPlaying = () => {
+        if (!playMarked && this._sessions.get(cameraId) === entry) {
+          playMarked = true;
           onState("playing");
+        }
+      };
+      videoEl.addEventListener("loadeddata", markPlaying, { once: true });
+      videoEl.addEventListener("playing", markPlaying, { once: true });
+
+      const attemptPlay = () => {
+        const p = videoEl.play();
+        if (!p || typeof p.catch !== "function") {
+          return;
+        }
+        p.catch((err) => {
+          if (this._sessions.get(cameraId) !== entry) {
+            return;
+          }
+          console.warn("[NVR-AUDIO] play() rejected", {
+            cameraId,
+            muted: videoEl.muted,
+            name: err && err.name,
+            message: err && err.message,
+          });
+          if (!videoEl.muted) {
+            videoEl.muted = true;
+            this._unmutedIds.delete(cameraId);
+            if (this._lastUnmutedId === cameraId) {
+              const remaining = Array.from(this._unmutedIds);
+              this._lastUnmutedId = remaining.length ? remaining[remaining.length - 1] : null;
+            }
+            if (typeof onAudioBlocked === "function") {
+              onAudioBlocked();
+            }
+            videoEl.play().catch(() => {});
+          }
+        });
+      };
+
+      pc.ontrack = (ev) => {
+        if (ev.track && ev.track.kind === "audio") {
+          entry.hasAudioTrack = true;
+        }
+        console.info("[NVR-AUDIO] ontrack", {
+          cameraId,
+          kind: ev.track && ev.track.kind,
+          readyState: ev.track && ev.track.readyState,
+          muted: videoEl.muted,
+          useCompat: entry.useCompat,
+        });
+        if (remoteStream && ev.track) {
+          const alreadyAdded =
+            typeof remoteStream.getTracks === "function" &&
+            remoteStream.getTracks().some((t) => t.id === ev.track.id);
+          if (!alreadyAdded) {
+            remoteStream.addTrack(ev.track);
+          }
+          attemptPlay();
+        } else if (ev.streams && ev.streams[0]) {
+          if (videoEl.srcObject !== ev.streams[0]) {
+            videoEl.srcObject = ev.streams[0];
+          }
+          attemptPlay();
         }
       };
 
@@ -176,32 +316,70 @@
     }
 
     /**
-     * Toggle mute with single-focus audio guarantee (at most one tile unmuted at a time).
+     * Toggle mute for one tile. In single-focus mode (allowMultiple=false, default),
+     * unmuting one tile automatically mutes all sibling tiles. When allowMultiple=true,
+     * each tile toggles independently so multiple cameras can play audio together.
      * @param {string} cameraId
-     * @returns {string|null} Currently unmuted cameraId or null
+     * @param {boolean} [allowMultiple]
+     * @returns {string[]} Currently unmuted camera IDs
      */
-    toggleMute(cameraId) {
+    toggleMute(cameraId, allowMultiple = false) {
       const target = this._sessions.get(cameraId);
       if (!target || !target.videoEl) {
-        return this._unmutedCameraId;
+        return this.unmutedCameraIds;
       }
-      if (this._unmutedCameraId === cameraId) {
+      if (this._unmutedIds.has(cameraId)) {
         target.videoEl.muted = true;
-        this._unmutedCameraId = null;
-        return null;
+        this._unmutedIds.delete(cameraId);
+        if (this._lastUnmutedId === cameraId) {
+          const remaining = Array.from(this._unmutedIds);
+          this._lastUnmutedId = remaining.length ? remaining[remaining.length - 1] : null;
+        }
+        return this.unmutedCameraIds;
       }
+      if (!allowMultiple) {
+        this._unmutedIds.clear();
+        for (const [id, sess] of this._sessions.entries()) {
+          if (sess.videoEl) {
+            sess.videoEl.muted = id !== cameraId;
+          }
+        }
+      } else {
+        target.videoEl.muted = false;
+      }
+      this._unmutedIds.add(cameraId);
+      this._lastUnmutedId = cameraId;
+      return this.unmutedCameraIds;
+    }
+
+    /**
+     * Apply global multi-audio policy change immediately to active tiles.
+     * Turning multi-audio OFF collapses audio back to at most one tile (last unmuted).
+     * @param {boolean} allowMultiple
+     * @returns {string[]} Currently unmuted camera IDs
+     */
+    applyMultiAudioPolicy(allowMultiple) {
+      if (allowMultiple) {
+        return this.unmutedCameraIds;
+      }
+      const keepId = this._lastUnmutedId;
+      this._unmutedIds.clear();
       for (const [id, sess] of this._sessions.entries()) {
+        const shouldUnmute = keepId !== null && id === keepId;
         if (sess.videoEl) {
-          sess.videoEl.muted = id !== cameraId;
+          sess.videoEl.muted = !shouldUnmute;
+        }
+        if (shouldUnmute) {
+          this._unmutedIds.add(id);
         }
       }
-      this._unmutedCameraId = cameraId;
-      return cameraId;
+      return this.unmutedCameraIds;
     }
   }
 
   root.NVR_PLAYER = Object.freeze({
     supportsWebRtcHevc,
+    captureVideoFrameDataUrl,
     LivePlayerPool,
   });
 })(typeof window !== "undefined" ? window : globalThis);

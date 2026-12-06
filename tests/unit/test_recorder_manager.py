@@ -41,6 +41,7 @@ from app.domain.models import (
 from app.services.camera_service import CameraCreateParams, CameraService
 from app.services.kp2p.srt_publisher import FfmpegSrtPublisher
 from app.services.kp2p.stream_worker import CameraStreamWorker
+from app.services.kp2p.ws_client import InBandRpcChannel
 from app.services.mediamtx_manager import MediaMtxControlClient
 from app.services.provider_service import ProviderService
 from app.services.providers.registry import build_default_provider_registry
@@ -486,3 +487,130 @@ async def test_services_notify_recorder_reload_best_effort(tmp_path: Path) -> No
     )
     await prov_svc_err._notify_recorder_reload()
     assert len(actions) == 4
+
+
+@pytest.mark.unit
+async def test_recorder_manager_setup_rpc_ipc_and_channel_lifecycle(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Covers setup_rpc UDS IPC validation, offline fallback, active in-band execution & cleanup."""
+    db = SqliteDatabase(tmp_path / "nvr.db")
+    db.initialize()
+    vault = AesGcmVault(load_or_create_master_key(tmp_path))
+    cam_repo = SqliteCameraRepository(db)
+    rec_repo = SqliteRecordingRepository(db)
+    ev_repo = SqliteEventRepository(db)
+    cam = CameraRecord("c1", "Road", "6233744713", 0, "admin", vault.encrypt("pw"))
+    cam_repo.upsert(cam)
+
+    channels: dict[str, InBandRpcChannel] = {}
+
+    async def _noop_runner(*_args: object) -> CameraSessionOutcome:  # pragma: no cover
+        return CameraSessionOutcome.STREAMING_COMPLETED
+
+    mgr = RecorderManager(
+        camera_repo=cam_repo,
+        event_repo=ev_repo,
+        vault=vault,
+        usb_guard=UsbStorageGuard(tmp_path, _Inspector(tmp_path), ev_repo),
+        indexer=RecordingIndexer(tmp_path / "recordings", rec_repo),
+        reaper=RetentionReaper(
+            tmp_path / "recordings",
+            rec_repo,
+            _Inspector(tmp_path),
+            ClipLeaseManager(tmp_path / "leases"),
+        ),
+        mediamtx=MediaMtxControlClient("pw", http_client=_StubHttp()),
+        notifier=WebhookNotifier(http_client=_StubHttp()),
+        session_runner=_noop_runner,
+        retention_policy=RetentionPolicy(default_retention_days=7),
+        clock=_Clock(1_800_000_000),
+        rpc_channels=channels,
+    )
+    handlers = mgr.ipc_handlers()
+    setup_rpc = handlers["setup_rpc"]
+
+    # Invalid params -> ValidationError
+    with pytest.raises(ValidationError):
+        await setup_rpc({"camera_id": "", "request_body": {}})
+    with pytest.raises(ValidationError):
+        await setup_rpc({"camera_id": "c1", "request_body": "not-a-dict"})
+
+    # No active streaming channel -> in_band=False
+    assert await setup_rpc({"camera_id": "c1", "request_body": {"Method": "set"}}) == {
+        "in_band": False
+    }
+
+    # Active channel executes and returns in_band=True
+    active_ch = InBandRpcChannel()
+    channels["c1"] = active_ch
+
+    async def _resolve_soon() -> None:
+        await asyncio.sleep(0.01)
+        for _body, fut in active_ch.drain_outgoing():
+            fut.set_result({"option": "success"})
+
+    resolver = asyncio.create_task(_resolve_soon())
+    res = await setup_rpc({"camera_id": "c1", "request_body": {"IPCam": {}}})
+    await resolver
+    assert res == {"in_band": True, "reply": {"option": "success"}}
+
+    # Verify build_live_kp2p_session_runner registers & cleans up rpc_channels entry
+    class _FakeLocator:
+        async def locate(self, _dev_id: str) -> RelayEndpoint:
+            return RelayEndpoint(
+                ipv4="1.2.3.4",
+                tcp_port=19000,
+                ssl_port=19001,
+                sid=1,
+                apconv=2,
+                amconv=3,
+                adconv=4,
+                force_tcp=False,
+                raw_extconv=(5,),
+            )
+
+    seen_channels: list[InBandRpcChannel | None] = []
+
+    class _FakeRelayClient:
+        async def run_spike_session(
+            self,
+            _ep: RelayEndpoint,
+            _target: SpikeTargetConfig,
+            _sink: TsPacketSink,
+            rpc_channel: InBandRpcChannel | None = None,
+        ) -> SpikeMetrics:
+            seen_channels.append(rpc_channel)
+            assert rpc_channel is not None and channels.get("c1") is rpc_channel
+            return SpikeMetrics(
+                outcome=CameraSessionOutcome.STREAMING_COMPLETED.value,
+                video_frames=1,
+                audio_frames=0,
+                bytes_received=10,
+                bytes_muxed_ts=188,
+                keepalives_sent=0,
+                keepalive_acks=0,
+                elapsed_sec=0.1,
+            )
+
+    async def _fake_start(self: FfmpegSrtPublisher) -> None:
+        return None
+
+    async def _fake_close(self: FfmpegSrtPublisher, timeout_sec: float = 3.0) -> int:
+        return 0
+
+    monkeypatch.setattr(FfmpegSrtPublisher, "start", _fake_start)
+    monkeypatch.setattr(FfmpegSrtPublisher, "close", _fake_close)
+    channels.clear()
+    runner = build_live_kp2p_session_runner(
+        internal_user="nvr_internal",
+        internal_password="pw",
+        locator=_FakeLocator(),  # type: ignore[arg-type]
+        relay_client=_FakeRelayClient(),  # type: ignore[arg-type]
+        rpc_channels=channels,
+    )
+    worker = CameraStreamWorker(cam, cam_repo, ev_repo, clock=_Clock(1_800_000_000))
+    outcome = await runner(cam, "pw", StreamProfile.SUB_SD, worker, asyncio.Event())
+    assert outcome == CameraSessionOutcome.STREAMING_COMPLETED
+    assert len(seen_channels) == 1 and "c1" not in channels

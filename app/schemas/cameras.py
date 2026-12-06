@@ -6,6 +6,8 @@ Security Invariant: Password fields are always masked (``•••••••�
 
 from __future__ import annotations
 
+import json
+
 from pydantic import BaseModel, ConfigDict
 
 from app.config import AppConstants
@@ -105,6 +107,35 @@ class CameraResponse(BaseModel):
     network_scope: str
     main_rtsp_url_masked: str | None = None
     sub_rtsp_url_masked: str | None = None
+    capabilities: dict[str, object] | None = None
+
+    @staticmethod
+    def _parse_public_capabilities(raw_json: str | None) -> dict[str, object] | None:
+        """Extract public CapabilitySet and cached LED state from ``capabilities_json``."""
+        if not raw_json:
+            return None
+        try:
+            parsed = json.loads(raw_json)
+        except ValueError:
+            return None
+        if not isinstance(parsed, dict):
+            return None
+        public: dict[str, object] = {
+            k: v for k, v in parsed.items() if k not in {"_cached_settings", "_probed_at_utc"}
+        }
+        cached_settings = parsed.get("_cached_settings")
+        if isinstance(cached_settings, dict):
+            ipcam = cached_settings.get("IPCam")
+            if isinstance(ipcam, dict):
+                v2 = ipcam.get("V2")
+                if isinstance(v2, dict):
+                    light_ctrl = v2.get("R/LightManCtrl")
+                    if isinstance(light_ctrl, dict) and "Operate" in light_ctrl:
+                        public["led_enabled"] = str(light_ctrl["Operate"]).upper() == "ON"
+                light = ipcam.get("Light")
+                if "led_enabled" not in public and isinstance(light, dict) and "LedEnabled" in light:
+                    public["led_enabled"] = bool(light["LedEnabled"])
+        return public or None
 
     @classmethod
     def from_record(
@@ -138,6 +169,7 @@ class CameraResponse(BaseModel):
             network_scope=cam.network_scope,
             main_rtsp_url_masked=main_rtsp_masked,
             sub_rtsp_url_masked=sub_rtsp_masked,
+            capabilities=cls._parse_public_capabilities(cam.capabilities_json),
         )
 
 

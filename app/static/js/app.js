@@ -157,10 +157,19 @@
 
       // --- View 1: Live Widget States ---
       maximizedCameraId: null,
-      unmutedCameraId: null,
+      unmutedCameraIds: [],
+      allowMultiAudio: false,
       hevcSupported: PLAYER.supportsWebRtcHevc(),
       preferH264Compat: false,
       streamStates: {},
+      lastFrames: {},
+      lightStates: {},
+      lightBusy: {},
+      zoomLevelOptions: Array.from(C.LIVE_ZOOM_LEVELS),
+      zoomLevels: {},
+      zoomPan: {},
+      zoomMenuCamId: null,
+      panningCamId: null,
       hudVisible: {},
       hudTimers: {},
       hdRevertDeadlines: {},
@@ -291,6 +300,7 @@
         THEME.applyThemeToDom(this.theme.mode, this.theme.accent, this.theme.fontScale);
         THEME.attachSystemThemeListener(() => this.theme);
         this.preferH264Compat = readBoolPref(C.STORAGE_KEYS.COMPAT_H264_PREF, false);
+        this.allowMultiAudio = readBoolPref(C.STORAGE_KEYS.MULTI_AUDIO_PREF, false);
 
         API.setUnauthorizedHandler(() => {
           this.authStatus.authenticated = false;
@@ -482,6 +492,13 @@
           API.getSettings().catch(() => null),
         ]);
         this.cameras = cams;
+        const nextLightStates = Object.assign({}, this.lightStates);
+        for (const cam of cams) {
+          if (cam.capabilities && typeof cam.capabilities.led_enabled === "boolean") {
+            nextLightStates[cam.id] = cam.capabilities.led_enabled;
+          }
+        }
+        this.lightStates = nextLightStates;
         this.providerCatalog = catalog;
         if (settingsSnap) {
           this.applyGlobalSettingsSnapshot(settingsSnap);
@@ -607,11 +624,17 @@
           this.$nextTick(() => this.syncVisibleStreams());
           return;
         }
+        this.captureVisibleLastFrames();
+        for (const cam of this.cameras) {
+          if (this.streamStates[cam.id] === "playing") {
+            this.streamStates[cam.id] = "connecting";
+          }
+        }
         playerPool.disconnectAll();
         if (nextRoute === C.ROUTES.RECORDINGS) {
-          await this.loadRecordings();
+          await this.loadRecordings(this.recClips.length > 0);
         } else if (nextRoute === C.ROUTES.TELEMETRY) {
-          await this.loadTelemetry();
+          await this.loadTelemetry(this.telemetryEvents.length > 0 || this.telemetryClips14d.length > 0);
         }
       },
 
@@ -814,6 +837,147 @@
         if (w && w.state === "streaming") return true;
         return this.streamStates[camera.id] === "playing";
       },
+      isCameraStreamLive(camera) {
+        return this.streamStates[camera.id] === "playing";
+      },
+      /**
+       * Resolve honest 4-state tile UI status: "paused" | "live" | "loading" | "offline".
+       * Never shows "offline" while initial health/WHEP handshake is still in flight.
+       * @param {{id: string, paused_until_utc?: string|null}} camera
+       * @returns {"paused"|"live"|"loading"|"offline"}
+       */
+      cameraVisualState(camera) {
+        if (this.isCameraPaused(camera)) {
+          return "paused";
+        }
+        const st = this.streamStates[camera.id];
+        if (st === "playing") {
+          return "live";
+        }
+        if (!this.health.storage_healthy) {
+          return "offline";
+        }
+        if (st === "connecting") {
+          return "loading";
+        }
+        const w = this.workerFor(camera.id);
+        if (!w || w.state === "starting" || w.state === "streaming" || w.state === "connecting") {
+          return st === "offline" || st === "error" ? "offline" : "loading";
+        }
+        return "offline";
+      },
+      cameraHasLight(camera) {
+        return CFG.hasLightCapability(camera);
+      },
+      isCameraLightOn(camera) {
+        return Boolean(this.lightStates[camera.id]);
+      },
+      cameraZoom(cameraId) {
+        return this.zoomLevels[cameraId] || C.LIVE_DEFAULT_ZOOM;
+      },
+      toggleZoomMenu(cameraId) {
+        this.zoomMenuCamId = this.zoomMenuCamId === cameraId ? null : cameraId;
+      },
+      setCameraZoom(cameraId, level) {
+        const numeric = Number(level);
+        const safe = C.LIVE_ZOOM_LEVELS.includes(numeric) ? numeric : C.LIVE_DEFAULT_ZOOM;
+        this.zoomLevels = Object.assign({}, this.zoomLevels, { [cameraId]: safe });
+        this.zoomPan = Object.assign({}, this.zoomPan, { [cameraId]: { x: 0, y: 0 } });
+        this.zoomMenuCamId = null;
+        const videoEl = document.getElementById(`nvr-video-${cameraId}`);
+        console.info("[NVR-ZOOM]", {
+          cameraId,
+          zoom: safe,
+          transform: this.cameraVideoTransform(cameraId),
+          videoWidth: videoEl ? videoEl.videoWidth : 0,
+          videoHeight: videoEl ? videoEl.videoHeight : 0,
+          clientWidth: videoEl ? videoEl.clientWidth : 0,
+          clientHeight: videoEl ? videoEl.clientHeight : 0,
+          readyState: videoEl ? videoEl.readyState : -1,
+        });
+      },
+      cameraVideoTransform(cameraId) {
+        const z = this.cameraZoom(cameraId);
+        if (z <= C.LIVE_DEFAULT_ZOOM) {
+          return "scale(1)";
+        }
+        const pan = this.zoomPan[cameraId] || { x: 0, y: 0 };
+        return `scale(${z}) translate(${pan.x}px, ${pan.y}px)`;
+      },
+      startVideoPan(cameraId, event) {
+        const z = this.cameraZoom(cameraId);
+        if (z <= C.LIVE_DEFAULT_ZOOM) return;
+        this.panningCamId = cameraId;
+        const rect = event.currentTarget.getBoundingClientRect();
+        const startX = event.clientX;
+        const startY = event.clientY;
+        const orig = this.zoomPan[cameraId] || { x: 0, y: 0 };
+        const maxPanX = (rect.width * (z - 1)) / (2 * z);
+        const maxPanY = (rect.height * (z - 1)) / (2 * z);
+        const onMove = (mv) => {
+          const dx = (mv.clientX - startX) / z;
+          const dy = (mv.clientY - startY) / z;
+          this.zoomPan = Object.assign({}, this.zoomPan, {
+            [cameraId]: {
+              x: Math.max(-maxPanX, Math.min(maxPanX, orig.x + dx)),
+              y: Math.max(-maxPanY, Math.min(maxPanY, orig.y + dy)),
+            },
+          });
+        };
+        const onUp = () => {
+          this.panningCamId = null;
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+        };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+      },
+      captureVisibleLastFrames() {
+        for (const cam of this.visibleCameras) {
+          const el = document.getElementById(`nvr-video-${cam.id}`);
+          const dataUrl = PLAYER.captureVideoFrameDataUrl(el);
+          if (dataUrl) {
+            this.lastFrames[cam.id] = dataUrl;
+          }
+        }
+      },
+      async toggleCameraLight(camera) {
+        console.info("[NVR-LIGHT] click", {
+          cameraId: camera.id,
+          isAdmin: this.isAdmin,
+          role: this.authStatus.role,
+          busy: Boolean(this.lightBusy[camera.id]),
+          current: Boolean(this.lightStates[camera.id]),
+          hasLight: this.cameraHasLight(camera),
+        });
+        if (!this.isAdmin || this.lightBusy[camera.id]) return;
+        const prev = Boolean(this.lightStates[camera.id]);
+        const next = !prev;
+        this.lightBusy = Object.assign({}, this.lightBusy, { [camera.id]: true });
+        this.lightStates = Object.assign({}, this.lightStates, { [camera.id]: next });
+        try {
+          const resp = await API.patchCameraHardwareSettings(
+            camera.id,
+            {
+              V2: {
+                "R/LightManCtrl": {
+                  Operate: next ? "ON" : "OFF",
+                  DurSec: next ? C.IPCAM.LIGHT_ON_DURATION_SEC : 0,
+                },
+              },
+            },
+            false
+          );
+          console.info("[NVR-LIGHT] response", { cameraId: camera.id, next, resp });
+          this.pushToast(`${camera.name} light turned ${next ? "ON" : "OFF"}`, "info");
+        } catch (err) {
+          console.error("[NVR-LIGHT] error", { cameraId: camera.id, err });
+          this.lightStates = Object.assign({}, this.lightStates, { [camera.id]: prev });
+          this.pushToast(err.detail || "Failed to toggle camera light", "error");
+        } finally {
+          this.lightBusy = Object.assign({}, this.lightBusy, { [camera.id]: false });
+        }
+      },
       cameraOfflineLabel(camera) {
         if (!this.health.storage_healthy) {
           return `Storage Offline (${this.health.storage_reason})`;
@@ -831,13 +995,34 @@
           }
         }
       },
-      connectCameraStream(cameraId) {
+      connectCameraStream(cameraId, forceAudioCompat = false, startUnmuted = false) {
         const videoEl = document.getElementById(`nvr-video-${cameraId}`);
         if (!videoEl) return;
-        const useCompat = this.preferH264Compat || !this.hevcSupported;
-        playerPool.connect(cameraId, videoEl, useCompat, (state) => {
-          this.streamStates[cameraId] = state;
-        });
+        const useCompat = forceAudioCompat || this.preferH264Compat || !this.hevcSupported;
+        playerPool.connect(
+          cameraId,
+          videoEl,
+          useCompat,
+          (state) => {
+            this.streamStates[cameraId] = state;
+            if (state === "offline" || state === "error") {
+              this.unmutedCameraIds = playerPool.unmutedCameraIds;
+            }
+            if (state === "playing") {
+              this.unmutedCameraIds = playerPool.unmutedCameraIds;
+              setTimeout(() => {
+                const snap = PLAYER.captureVideoFrameDataUrl(videoEl);
+                if (snap) this.lastFrames[cameraId] = snap;
+              }, C.TIMINGS_MS.FRAME_CAPTURE_DELAY);
+            }
+          },
+          startUnmuted,
+          this.allowMultiAudio,
+          () => {
+            this.unmutedCameraIds = playerPool.unmutedCameraIds;
+            this.pushToast("Live audio ready — tap speaker once to play", "info");
+          }
+        );
       },
       enableH264Compat() {
         this.preferH264Compat = true;
@@ -850,8 +1035,51 @@
         writeBoolPref(C.STORAGE_KEYS.COMPAT_H264_PREF, this.preferH264Compat);
         this.syncVisibleStreams();
       },
+      toggleAllowMultiAudio() {
+        this.allowMultiAudio = !this.allowMultiAudio;
+        writeBoolPref(C.STORAGE_KEYS.MULTI_AUDIO_PREF, this.allowMultiAudio);
+        this.unmutedCameraIds = playerPool.applyMultiAudioPolicy(this.allowMultiAudio);
+      },
+      isCameraUnmuted(cameraId) {
+        return this.unmutedCameraIds.includes(cameraId);
+      },
       toggleMute(cameraId) {
-        this.unmutedCameraId = playerPool.toggleMute(cameraId);
+        const currentlyUnmuted = this.isCameraUnmuted(cameraId);
+        console.info("[NVR-AUDIO] toggleMute", {
+          cameraId,
+          currentlyUnmuted,
+          hasAudioTrack: playerPool.hasAudioTrack(cameraId),
+          allowMultiAudio: this.allowMultiAudio,
+        });
+        if (!currentlyUnmuted && !playerPool.hasAudioTrack(cameraId)) {
+          // Raw HEVC+AAC stream lacks WebRTC Opus audio -> upgrade this tile to _live Opus stream
+          const videoEl = document.getElementById(`nvr-video-${cameraId}`);
+          if (videoEl) {
+            videoEl.muted = false;
+            if (typeof videoEl.play === "function") {
+              const p = videoEl.play();
+              if (p && typeof p.catch === "function") p.catch(() => {});
+            }
+          }
+          if (!this.allowMultiAudio) {
+            for (const id of this.unmutedCameraIds) {
+              const other = document.getElementById(`nvr-video-${id}`);
+              if (other) other.muted = true;
+            }
+            this.unmutedCameraIds = [cameraId];
+          } else if (!this.unmutedCameraIds.includes(cameraId)) {
+            this.unmutedCameraIds = this.unmutedCameraIds.concat([cameraId]);
+          }
+          this.pushToast("Enabling live Opus audio...", "info");
+          this.connectCameraStream(cameraId, true, true);
+          return;
+        }
+        this.unmutedCameraIds = playerPool.toggleMute(cameraId, this.allowMultiAudio);
+        const targetVideo = document.getElementById(`nvr-video-${cameraId}`);
+        if (targetVideo && !targetVideo.muted && typeof targetVideo.play === "function") {
+          const p = targetVideo.play();
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        }
       },
       revealHud(cameraId) {
         this.hudVisible[cameraId] = true;
@@ -926,14 +1154,17 @@
         return REC.formatDurationMmSs(sec);
       },
 
-      async loadRecordings() {
+      async loadRecordings(silent = false) {
         if (this.cameras.length === 0) {
           this.recClips = [];
           this.recEvents = [];
           return;
         }
-        this.recLoading = true;
-        this.recSelectedIds = [];
+        const showSpinner = !silent || this.recClips.length === 0;
+        if (showSpinner) {
+          this.recLoading = true;
+          this.recSelectedIds = [];
+        }
         try {
           const bounds = REC.dayBoundsUtc(this.recDate);
           const targetCams = this.recTimelineCameras;
@@ -954,10 +1185,16 @@
             .sort((a, b) => Date.parse(a.start_utc) - Date.parse(b.start_utc));
           this.recClips = merged;
           this.recEvents = events;
+          const validIds = new Set(merged.map((c) => c.id));
+          this.recSelectedIds = this.recSelectedIds.filter((id) => validIds.has(id));
         } catch (err) {
-          this.pushToast(err.detail || "Failed to load recordings", "error");
+          if (!silent) {
+            this.pushToast(err.detail || "Failed to load recordings", "error");
+          }
         } finally {
-          this.recLoading = false;
+          if (showSpinner) {
+            this.recLoading = false;
+          }
         }
       },
 
@@ -1183,8 +1420,10 @@
       },
 
       // --- View 3: Telemetry & System Health ---
-      async loadTelemetry() {
-        this.telemetryLoading = true;
+      async loadTelemetry(silent = false) {
+        if (!silent) {
+          this.telemetryLoading = true;
+        }
         try {
           const endDate = REC.todayInTimezone(this.displayTimezone);
           const startDate = REC.shiftDateStr(endDate, -(C.TELEMETRY.ANALYTICS_DAYS - 1));
@@ -1204,7 +1443,9 @@
           this.telemetryAudit = audit;
           this.telemetryClips14d = clipBatches.flat();
         } finally {
-          this.telemetryLoading = false;
+          if (!silent) {
+            this.telemetryLoading = false;
+          }
         }
       },
 
@@ -1309,6 +1550,10 @@
           const mapped = CFG.mapIpcamSettingsToForm(settingsData);
           this.cameraHwForm = Object.assign({}, mapped);
           this.cameraHwBaseline = Object.assign({}, mapped);
+          this.lightStates[camera.id] = Boolean(mapped.ledEnabled);
+          if (!this.cameraHwCached || forceRefresh) {
+            this.cameras = await API.listCameras().catch(() => this.cameras);
+          }
           if (forceRefresh) {
             this.pushToast(`Refreshed hardware profile from ${camera.name}`, "info");
           }
@@ -1669,6 +1914,8 @@
             this.rangeModalOpen = false;
           } else if (this.cameraSheetOpen) {
             this.cameraSheetOpen = false;
+          } else if (this.zoomMenuCamId) {
+            this.zoomMenuCamId = null;
           } else if (this.maximizedCameraId) {
             this.maximizedCameraId = null;
           } else if (this.addCameraModalOpen) {

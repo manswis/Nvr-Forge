@@ -39,11 +39,16 @@ class UdsRecorderIpcClient:
         params: dict[str, object] | None = None,
     ) -> dict[str, object]:
         """Send one JSON-RPC request to ``nvr-recorder`` and return decoded envelope."""
+        timeout = (
+            AppConstants.WEB_RECORDER_IPC_RPC_TIMEOUT_SEC
+            if action.strip() == "setup_rpc"
+            else self._timeout_sec
+        )
         return await send_recorder_ipc_command(
             socket_path=self._socket_path,
             action=action,
             params=params,
-            timeout_sec=self._timeout_sec,
+            timeout_sec=timeout,
         )
 
 

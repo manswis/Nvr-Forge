@@ -9,6 +9,7 @@ and every mutating RPC appends an immutable ``audit_log`` record.
 from __future__ import annotations
 
 import json
+import logging
 from contextlib import suppress
 from datetime import UTC, datetime
 
@@ -26,11 +27,11 @@ from app.domain.interfaces import (
     Clock,
     EventRepository,
     NetSdkTransport,
+    RecorderIpcClient,
     SecretVault,
 )
 from app.domain.models import AuthPrincipal, CameraRecord
 from app.services.kp2p.ngw_locator import NgwRelayLocator
-from app.services.kp2p.protocol import build_setup_json_payload, encode_p2pk_packet
 from app.services.kp2p.ws_client import Kp2pRelayClient
 from app.services.kp2p.ws_transport import WebSocketsTransportFactory
 from app.services.retention_reaper import SystemClock
@@ -40,6 +41,7 @@ _KP2P_DRIVERS = frozenset({CameraDriver.KP2P_CLOUD.value, CameraDriver.KP2P_LAN.
 _CACHE_SETTINGS_KEY = "_cached_settings"
 _CACHE_PROBED_AT_KEY = "_probed_at_utc"
 _CACHE_INTERNAL_KEYS = frozenset({_CACHE_SETTINGS_KEY, _CACHE_PROBED_AT_KEY})
+logger = logging.getLogger(__name__)
 
 
 def _parse_cached_bundle(raw_json: str | None) -> dict[str, object]:
@@ -121,17 +123,52 @@ def _build_ipcam_envelope(
 
 
 class Kp2pNetSdkTransport:
-    """Production NetSdkTransport executing one P2PK 0x50 setup RPC over Stage 2 amconv."""
+    """Production NetSdkTransport preferring active-stream in-band RPC before transient relay."""
 
     def __init__(
         self,
         locator: NgwRelayLocator | None = None,
         relay_client: Kp2pRelayClient | None = None,
+        ipc_client: RecorderIpcClient | None = None,
     ) -> None:
         self._locator = locator or NgwRelayLocator()
         self._client = relay_client or Kp2pRelayClient(
             transport_factory=WebSocketsTransportFactory()
         )
+        self._ipc_client = ipc_client
+
+    async def _try_inband_rpc(
+        self,
+        camera_id: str,
+        request_body: dict[str, object],
+    ) -> dict[str, object] | None:
+        """Route P2PK 0x50 RPC through ``nvr-recorder`` active ``amconv`` socket when streaming."""
+        if self._ipc_client is None:
+            return None
+        try:
+            resp = await self._ipc_client.call(
+                "setup_rpc",
+                {"camera_id": camera_id, "request_body": request_body},
+            )
+        except (OSError, TimeoutError, NvrError) as exc:
+            logger.warning("In-band setup_rpc IPC failed for camera=%s: %s", camera_id, exc)
+            return None
+        if not resp.get("ok"):
+            logger.warning(
+                "In-band setup_rpc rejected for camera=%s: %s", camera_id, resp.get("error")
+            )
+            return None
+        data = resp.get("data")
+        if not isinstance(data, dict) or not data.get("in_band"):
+            logger.info("In-band setup_rpc unavailable for camera=%s (no active stream)", camera_id)
+            return None
+        reply = data.get("reply")
+        logger.info(
+            "In-band setup_rpc succeeded for camera=%s reply_keys=%s",
+            camera_id,
+            sorted(reply.keys()) if isinstance(reply, dict) else type(reply).__name__,
+        )
+        return reply if isinstance(reply, dict) else None
 
     async def send_setup_rpc(
         self,
@@ -139,7 +176,10 @@ class Kp2pNetSdkTransport:
         password: str,
         request_body: dict[str, object],
     ) -> dict[str, object]:  # pragma: no cover
-        """Connect transient KP2P relay socket, issue P2PK 0x50 setup RPC, and disconnect."""
+        """Prefer live in-band RPC over active stream; fall back to transient Stage 2 amconv."""
+        inband = await self._try_inband_rpc(camera.id, request_body)
+        if inband is not None:
+            return inband
         try:
             endpoint = await self._locator.locate(camera.device_id)
             target = SpikeTargetConfig(
@@ -164,14 +204,7 @@ class Kp2pNetSdkTransport:
 
         try:
             await self._client._perform_handshake(transport, endpoint, target)
-            setup_bytes = build_setup_json_payload(request_body)
-            p2pk = encode_p2pk_packet(
-                AppConstants.P2PK_CMD_SETUP_REQ, self._client._next_req_id(), setup_bytes
-            )
-            await self._client._send_iot(
-                transport, AppConstants.IOT_CMD_DATA_PRIOR, endpoint.sid, p2pk
-            )
-            return await self._client.query_capability_set(transport, endpoint.sid, target)
+            return await self._client.execute_setup_rpc(transport, endpoint.sid, request_body)
         except NvrError as exc:
             raise MediaServerError(f"KP2P RPC execution failed: {exc}") from exc
         finally:
@@ -318,8 +351,14 @@ class NetSdkClient:
                 f"Destructive IPCam operation ({joined}) requires confirm_destructive=true"
             )
         cam, password = self._require_kp2p_camera(camera_id)
+        logger.info(
+            "NetSdk patch_settings camera=%s sections=%s", cam.id, sorted(ipcam_patch.keys())
+        )
         req = _build_ipcam_envelope("set", cam.username, password, {"IPCam": ipcam_patch})
         raw = await self._transport.send_setup_rpc(cam, password, req)
+        logger.info(
+            "NetSdk patch_settings reply camera=%s keys=%s", cam.id, sorted(raw.keys())
+        )
         self._event_repo.append_audit(
             ts_utc=_utc_iso(self._clock.now_epoch_sec()),
             actor=actor.username,

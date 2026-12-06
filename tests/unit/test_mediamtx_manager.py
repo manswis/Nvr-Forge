@@ -154,6 +154,8 @@ def test_render_mediamtx_config_security_invariants_and_errors(tmp_path: Path) -
     assert "recordDeleteAfter: 0s" in cfg
     assert "runOnRecordSegmentComplete:" in cfg
     assert "cam_1:" in cfg and "cam_1_live:" in cfg and "cam_2_live:" in cfg
+    assert "-pix_fmt yuv420p" in cfg
+    assert "-c:a libopus -ar 48000 -ac 2 -b:a 32k" in cfg
     assert "    record: no" in cfg
     assert '"rtsp://admin:pw@192.168.1.50:554/stream1"' in cfg
     assert "sourceOnDemand: no" in cfg

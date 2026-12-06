@@ -17,6 +17,7 @@
       FONT_SCALE: "nvr_font_scale",
       LIVE_LAYOUT: "nvr_live_layout_v1",
       COMPAT_H264_PREF: "nvr_prefer_h264_compat",
+      MULTI_AUDIO_PREF: "nvr_multi_audio_pref",
       VOD_AUTOPLAY_NEXT: "nvr_vod_autoplay_next",
     }),
 
@@ -76,6 +77,8 @@
     MIN_TOUCH_TARGET_PX: 44,
     PAUSE_APP_DEFAULT_MIN: 15,
     AUTO_REVERT_DEFAULT_MIN: 15,
+    LIVE_ZOOM_LEVELS: Object.freeze([1, 2, 4, 10]),
+    LIVE_DEFAULT_ZOOM: 1,
 
     TIMINGS_MS: Object.freeze({
       HEALTH_POLL: 10000,
@@ -85,6 +88,7 @@
       SSE_RECONNECT_INITIAL: 1500,
       SSE_RECONNECT_MAX: 15000,
       WEBRTC_ICE_GATHER_WAIT: 1200,
+      FRAME_CAPTURE_DELAY: 350,
     }),
 
     ROUTES: Object.freeze({
@@ -138,6 +142,7 @@
       IR_MODES: Object.freeze(["smart", "auto", "ir", "color"]),
       POWER_FREQS: Object.freeze([50, 60]),
       NETWORK_MODES: Object.freeze(["Lte", "Wifi", "Auto"]),
+      LIGHT_ON_DURATION_SEC: 600,
       CONFIRM_WORDS: Object.freeze({
         FORMAT_TF: "FORMAT",
         FACTORY_RESET: "RESET",

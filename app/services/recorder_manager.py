@@ -6,6 +6,7 @@ Architectural Layer: Application Service (Recorder Composition).
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -43,7 +44,7 @@ from app.domain.models import (
 from app.services.kp2p.ngw_locator import NgwRelayLocator
 from app.services.kp2p.srt_publisher import FfmpegSrtPublisher
 from app.services.kp2p.stream_worker import CameraStreamWorker, compute_startup_jitter_sec
-from app.services.kp2p.ws_client import Kp2pRelayClient
+from app.services.kp2p.ws_client import InBandRpcChannel, Kp2pRelayClient
 from app.services.kp2p.ws_transport import WebSocketsTransportFactory
 from app.services.mediamtx_manager import MediaMtxControlClient, build_srt_publish_url
 from app.services.providers.rtsp_provider import parse_rtsp_source_config
@@ -62,6 +63,7 @@ _PAUSED_POLL_SEC = 1.0
 _DEFAULT_RECONCILE_INTERVAL_SEC = 300.0
 _DEFAULT_RETENTION_INTERVAL_SEC = 60.0
 _DEFAULT_RTSP_POLL_INTERVAL_SEC = 10.0
+logger = logging.getLogger(__name__)
 
 
 class _WorkerTelemetrySink:
@@ -86,6 +88,7 @@ def build_live_kp2p_session_runner(
     internal_password: str,
     locator: NgwRelayLocator | None = None,
     relay_client: Kp2pRelayClient | None = None,
+    rpc_channels: dict[str, InBandRpcChannel] | None = None,
 ) -> SessionRunner:
     """Create production KP2P session runner streaming MPEG-TS into loopback SRT."""
     ngw = locator or NgwRelayLocator()
@@ -117,7 +120,16 @@ def build_live_kp2p_session_runner(
             duration_sec=0.0,
             probe_setup=False,
         )
-        session_task = asyncio.create_task(client.run_spike_session(endpoint, target, sink))
+        rpc_channel: InBandRpcChannel | None = None
+        if rpc_channels is not None:
+            rpc_channel = InBandRpcChannel()
+            rpc_channels[camera.id] = rpc_channel
+            session_coro = client.run_spike_session(
+                endpoint, target, sink, rpc_channel=rpc_channel
+            )
+        else:
+            session_coro = client.run_spike_session(endpoint, target, sink)
+        session_task = asyncio.create_task(session_coro)
         stop_waiter = asyncio.create_task(stop_event.wait())
         try:
             done, pending = await asyncio.wait(
@@ -132,6 +144,8 @@ def build_live_kp2p_session_runner(
                 return CameraSessionOutcome(metrics.outcome)
             return CameraSessionOutcome.STREAMING_COMPLETED
         finally:
+            if rpc_channels is not None:
+                rpc_channels.pop(camera.id, None)
             await publisher.close()
 
     return _run_session
@@ -161,6 +175,7 @@ class RecorderManager:
         reconcile_interval_sec: float = _DEFAULT_RECONCILE_INTERVAL_SEC,
         retention_interval_sec: float = _DEFAULT_RETENTION_INTERVAL_SEC,
         rtsp_poll_interval_sec: float = _DEFAULT_RTSP_POLL_INTERVAL_SEC,
+        rpc_channels: dict[str, InBandRpcChannel] | None = None,
     ) -> None:
         self._camera_repo = camera_repo
         self._event_repo = event_repo
@@ -185,6 +200,9 @@ class RecorderManager:
         self._workers: dict[str, CameraStreamWorker] = {}
         self._camera_tasks: dict[str, asyncio.Task[None]] = {}
         self._tasks: list[asyncio.Task[None]] = []
+        self._rpc_channels: dict[str, InBandRpcChannel] = (
+            rpc_channels if rpc_channels is not None else {}
+        )
         self._ipc_server: RecorderIpcServer | None = None
         self._stop_event = asyncio.Event()
         self._running = False
@@ -391,6 +409,26 @@ class RecorderManager:
         async def _reload_cameras(_params: dict[str, object]) -> dict[str, object]:
             return {"active_camera_ids": await self.reload_cameras()}
 
+        async def _setup_rpc(params: dict[str, object]) -> dict[str, object]:
+            cid = str(params.get("camera_id", "")).strip()
+            request_body = params.get("request_body")
+            if not cid or not isinstance(request_body, dict):
+                raise ValidationError("setup_rpc requires camera_id and dict request_body")
+            channel = self._rpc_channels.get(cid)
+            if channel is None:
+                logger.info(
+                    "Recorder IPC setup_rpc miss camera=%s active_channels=%s",
+                    cid,
+                    sorted(self._rpc_channels.keys()),
+                )
+                return {"in_band": False}
+            logger.info("Recorder IPC setup_rpc dispatching in-band camera=%s", cid)
+            reply = await channel.execute(request_body)
+            logger.info(
+                "Recorder IPC setup_rpc done camera=%s reply_keys=%s", cid, sorted(reply.keys())
+            )
+            return {"in_band": True, "reply": reply}
+
         return {
             "health": _health,
             "pause_15m": _pause,
@@ -400,6 +438,7 @@ class RecorderManager:
             "reconcile_now": _reconcile_now,
             "reap_now": _reap_now,
             "reload_cameras": _reload_cameras,
+            "setup_rpc": _setup_rpc,
         }
 
     async def _camera_loop(self, camera_id: str, startup_delay: float) -> None:
