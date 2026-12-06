@@ -9,11 +9,13 @@ from dataclasses import dataclass
 
 from app.domain.enums import (
     CameraDriver,
+    LockQuotaPolicy,
     MediaCodec,
     MediaFrameType,
     NetworkScope,
     ProviderCategory,
     ProviderFieldKind,
+    StorageHealthReason,
 )
 
 
@@ -333,3 +335,88 @@ class UserRecord:
     def __repr__(self) -> str:
         """Return safe representation omitting password hash."""
         return f"UserRecord(id={self.id!r}, username={self.username!r}, role={self.role!r})"
+
+
+@dataclass(frozen=True, slots=True)
+class MountEntry:
+    """Single parsed mount table entry from ``/proc/mounts``."""
+
+    device: str
+    mount_point: str
+    fs_type: str
+    options: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DiskUsageStats:
+    """Filesystem capacity snapshot in bytes for storage monitoring and retention."""
+
+    total_bytes: int
+    used_bytes: int
+    free_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
+class StorageHealthStatus:
+    """Result of a USB storage health probe."""
+
+    healthy: bool
+    reason: StorageHealthReason
+    detail: str
+    fs_type: str | None = None
+    free_bytes: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ProbedMediaInfo:
+    """Normalized media metadata extracted from a finished ``fMP4`` clip via ``ffprobe``."""
+
+    duration_sec: float
+    codec: str
+    width: int
+    height: int
+    has_audio: bool
+
+
+@dataclass(frozen=True, slots=True)
+class IndexResult:
+    """Outcome of indexing one segment file."""
+
+    clip: RecordingClip | None
+    action: str
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcileSummary:
+    """Counts produced by scanning storage for orphan clips, empty partials, and sidecars."""
+
+    indexed: int
+    deleted_empty: int
+    locks_restored: int
+    skipped: int
+
+
+@dataclass(frozen=True, slots=True)
+class RetentionPolicy:
+    """Effective retention and locked-clip quota rules applied by RetentionReaper."""
+
+    default_retention_days: int
+    max_storage_gb: float = 0.0
+    min_free_disk_gb: float = 10.0
+    max_locked_quota_pct: int = 25
+    lock_quota_policy: LockQuotaPolicy = LockQuotaPolicy.BLOCK_NEW_LOCKS
+
+
+@dataclass(frozen=True, slots=True)
+class RetentionRunSummary:
+    """Telemetry returned by a single RetentionReaper execution cycle."""
+
+    skipped_clock_unsynced: bool
+    expired_deleted: int
+    quota_deleted: int
+    locked_unpinned: int
+    leased_skipped: int
+    freed_bytes: int
+    dirs_pruned: int
+    locked_quota_exceeded: bool

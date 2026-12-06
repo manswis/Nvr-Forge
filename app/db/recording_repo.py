@@ -129,6 +129,32 @@ class SqliteRecordingRepository:
             rows = tx.execute(sql, (limit,)).fetchall()
         return [_row_to_clip(r) for r in rows]
 
+    def list_oldest_locked(self, limit: int) -> list[RecordingClip]:
+        """Return up to ``limit`` oldest locked clips globally for locked-quota enforcement."""
+        if limit <= 0:
+            raise ValidationError(f"limit must be positive, got {limit}")
+        sql = """
+        SELECT * FROM recordings
+        WHERE is_locked = 1
+        ORDER BY end_utc ASC
+        LIMIT ?;
+        """
+        with self._db.transaction() as tx:
+            rows = tx.execute(sql, (limit,)).fetchall()
+        return [_row_to_clip(r) for r in rows]
+
+    def total_bytes_summary(self) -> tuple[int, int]:
+        """Return ``(total_bytes, locked_bytes)`` across all indexed recordings."""
+        sql = """
+        SELECT
+            COALESCE(SUM(size_bytes), 0) AS total_bytes,
+            COALESCE(SUM(CASE WHEN is_locked = 1 THEN size_bytes ELSE 0 END), 0) AS locked_bytes
+        FROM recordings;
+        """
+        with self._db.transaction() as tx:
+            row = tx.execute(sql).fetchone()
+        return int(row["total_bytes"]), int(row["locked_bytes"])
+
     def delete_by_ids(self, clip_ids: list[str]) -> int:
         """Delete recordings by parameterized ID list cleanly."""
         if not clip_ids:

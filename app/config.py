@@ -244,6 +244,35 @@ class AppConstants:
     MEDIAMTX_TAILSCALE_CIDR: str = "100.64.0.0/10"
     FFMPEG_RTSP_TIMEOUT_SEC: float = 10.0
 
+    # --- Storage Safety, Indexing & Retention Lifecycle ---
+    USB_SENTINEL_FILENAME: str = ".nvr_usb_mounted"
+    USB_WRITE_PROBE_PREFIX: str = ".nvr_write_probe_"
+    USB_FORBIDDEN_FILESYSTEMS: tuple[str, ...] = (
+        "exfat",
+        "vfat",
+        "msdos",
+        "ntfs",
+        "ntfs3",
+        "fuseblk",
+    )
+    USB_WATCHDOG_INTERVAL_SEC: float = 15.0
+    USB_PROC_MOUNTS_PATH: str = "/proc/mounts"
+    USB_ROOT_MOUNT_PATH: str = "/"
+    CLIP_EXTENSION: str = ".mp4"
+    CLIP_LOCKED_SIDECAR_SUFFIX: str = ".locked"
+    CLIP_LEASE_SUFFIX: str = ".lease"
+    CLIP_LEASE_DEFAULT_TTL_SEC: float = 600.0
+    CLIP_MIN_VALID_DURATION_SEC: float = 1.0
+    CLIP_COMPLETE_DURATION_RATIO: float = 0.5
+    CLIP_ID_HASH_HEX_LEN: int = 24
+    CLIP_FFPROBE_TIMEOUT_SEC: float = 10.0
+    RECORDINGS_SUBDIR: str = "recordings"
+    LEASES_DIR_DEFAULT: str = "/run/nvr-forge/leases"
+    RETENTION_REAPER_BATCH_SIZE: int = 100
+    RETENTION_DEFAULT_MAX_STORAGE_GB: float = 0.0
+    BYTES_PER_GB: int = 1024 * 1024 * 1024
+    SECONDS_PER_DAY: int = 86400
+
 
 @dataclass(frozen=True, slots=True)
 class SpikeTargetConfig:

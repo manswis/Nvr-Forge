@@ -236,6 +236,15 @@ def test_recording_repository_range_lock_and_retention_queries(tmp_path: Path) -
     oldest = repo.list_oldest_unlocked(5)
     assert [c.id for c in oldest] == ["clip_2", "clip_3"]
 
+    oldest_locked = repo.list_oldest_locked(5)
+    assert [c.id for c in oldest_locked] == ["clip_1"]
+    with pytest.raises(ValidationError):
+        repo.list_oldest_locked(0)
+
+    total_b, locked_b = repo.total_bytes_summary()
+    assert total_b == 5_400_100 + 5_200_000 + 2_100_000
+    assert locked_b == 5_400_100
+
     assert repo.set_locked("clip_1", False) is True
     assert repo.delete_by_ids(["clip_2", "clip_3"]) == 2
     assert repo.get_by_id("clip_2") is None

@@ -122,3 +122,22 @@ class ProviderFieldKind(str, Enum):
     PASSWORD = "password"
     URL = "url"
     BOOLEAN = "boolean"
+
+
+class StorageHealthReason(str, Enum):
+    """Deterministic diagnostic reason codes emitted by UsbStorageGuard."""
+
+    OK = "ok"
+    MISSING_DIR = "missing_dir"
+    SENTINEL_MISSING = "sentinel_missing"
+    SAME_DEVICE_AS_ROOT = "same_device_as_root"
+    UNSUPPORTED_FS = "unsupported_fs"
+    READ_ONLY_MOUNT = "read_only_mount"
+    WRITE_PROBE_FAILED = "write_probe_failed"
+
+
+class LockQuotaPolicy(str, Enum):
+    """Policy enforced when locked recordings exceed MAX_LOCKED_QUOTA_PCT."""
+
+    BLOCK_NEW_LOCKS = "block_new_locks"
+    UNPIN_OLDEST = "unpin_oldest"

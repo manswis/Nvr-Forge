@@ -5,13 +5,17 @@ Architectural Layer: Domain Core.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Protocol
 
 from app.domain.models import (
     AuditEntry,
     CameraRecord,
     DiscoveredCamera,
+    DiskUsageStats,
     EventEntry,
+    MountEntry,
+    ProbedMediaInfo,
     ProviderAccountRecord,
     ProviderDescriptor,
     RecordingClip,
@@ -208,6 +212,14 @@ class RecordingRepository(Protocol):
         """Return oldest unlocked clips across cameras for emergency quota pruning."""
         ...
 
+    def list_oldest_locked(self, limit: int) -> list[RecordingClip]:
+        """Return oldest locked clips across cameras for locked-quota policy enforcement."""
+        ...
+
+    def total_bytes_summary(self) -> tuple[int, int]:
+        """Return ``(total_bytes, locked_bytes)`` across all indexed recordings."""
+        ...
+
     def delete_by_ids(self, clip_ids: list[str]) -> int:
         """Delete clip metadata rows by ID list and return row count removed."""
         ...
@@ -303,4 +315,28 @@ class CameraProviderPlugin(Protocol):
 
     async def discover_cameras(self, inputs: dict[str, str]) -> list[DiscoveredCamera]:
         """Authenticate or inspect source and return normalized DiscoveredCamera entries."""
+        ...
+
+
+class MountInspector(Protocol):
+    """OS mount-table, device-ID, and disk-capacity inspection contract for DIP."""
+
+    def read_mounts(self) -> list[MountEntry]:
+        """Return parsed mount entries from the host OS."""
+        ...
+
+    def stat_device_id(self, path: Path) -> int:
+        """Return POSIX ``st_dev`` device identifier for ``path``."""
+        ...
+
+    def disk_usage(self, path: Path) -> DiskUsageStats:
+        """Return total/used/free bytes for the filesystem hosting ``path``."""
+        ...
+
+
+class MediaProber(Protocol):
+    """Media container inspection contract extracting duration, codec, resolution, and audio."""
+
+    def probe(self, file_path: Path) -> ProbedMediaInfo | None:
+        """Inspect ``file_path`` and return ProbedMediaInfo or None if unreadable/corrupt."""
         ...
