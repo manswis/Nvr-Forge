@@ -1,0 +1,384 @@
+{
+  "capability_model": "C3-Q-APS-4G",
+  "capability_probe": {
+    "CapabilitySet": {
+      "af": false,
+      "alarmManCtrl": true,
+      "antiFlicker": true,
+      "audioInput": true,
+      "audioOutput": true,
+      "bluetooth": false,
+      "bulbControl": 0,
+      "digitalZoom": false,
+      "fisheye": 0,
+      "lightControl": 1,
+      "lightManCtrl": true,
+      "lte": true,
+      "maxChannel": 1,
+      "model": "C3-Q-APS-4G",
+      "multiNet": false,
+      "multiRecType": true,
+      "powerBattery": false,
+      "ptz": false,
+      "ptz_h": false,
+      "ptz_v": false,
+      "rj45": true,
+      "rtc": false,
+      "sdCard": true,
+      "softProbe": true,
+      "spAlarmLight": false,
+      "spAlarmSound": true,
+      "spAlarmWhiteLight": true,
+      "spBLEAndAP": false,
+      "spBleWifi": false,
+      "spCruiseMode": false,
+      "spGuardPos": false,
+      "spMotionTrack": false,
+      "spSelDoubleAP": true,
+      "spWIFI6": false,
+      "twowayTalk": true,
+      "version": 1,
+      "wifi": true,
+      "wifi5": false,
+      "wifiStationCanSet": false
+    },
+    "IPCam": {
+      "DeviceInfo": {
+        "FWMagic": "QUszOTE4QVYxMDBfQzNfV0lGSTY=",
+        "FWVersion": "4.6.24.5",
+        "ID": "<REDACTED_DEVICE_ID>",
+        "IP": "<REDACTED_IP>",
+        "MAC": "<REDACTED_MAC>",
+        "Model": "T18185-A",
+        "OEMNumber": "573032"
+      }
+    },
+    "Method": "get",
+    "Version": "2.1.0"
+  },
+  "device_model": "T18185-A",
+  "firmware_version": "4.6.24.5",
+  "model": "C3-Q-APS-4G",
+  "nodes": {
+    "AlarmSetting.MotionDetection": {
+      "IPCam": {
+        "AlarmSetting": {
+          "HumanoidDetection": {
+            "drawRegion": false,
+            "enable": false,
+            "sensitivityStep": "<REDACTED_NON_ALLOWLISTED>"
+          },
+          "MessagePushEnabled": false,
+          "MotionDetection": {
+            "Duration": 10,
+            "Enabled": true,
+            "LightAlarm": {
+              "DurationSec": 10,
+              "Enabled": false,
+              "Mode": "flash"
+            },
+            "MotionRecord": true,
+            "MotionWarningTone": false,
+            "SensitivityLevel": "normal",
+            "WTSample": 8000,
+            "WTType": "<REDACTED_NON_ALLOWLISTED>",
+            "WarningToneType": "<REDACTED_NON_ALLOWLISTED>",
+            "grid": [
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295,
+              4294967295
+            ],
+            "height": 1296,
+            "line": [],
+            "maxColumns": 32,
+            "maxRows": 24,
+            "maxlines": 4,
+            "type": "region",
+            "width": 2304
+          }
+        }
+      },
+      "Method": "get",
+      "Version": "2.1.0"
+    },
+    "ChannelStatus": {
+      "IPCam": {
+        "ChannelStatus": [
+          {
+            "Channel": 0,
+            "Signal": 100
+          }
+        ]
+      },
+      "Method": "get",
+      "Version": "2.1.0"
+    },
+    "DeviceInfo": {
+      "IPCam": {
+        "DeviceInfo": {
+          "FWMagic": "QUszOTE4QVYxMDBfQzNfV0lGSTY=",
+          "FWVersion": "4.6.24.5",
+          "ID": "<REDACTED_DEVICE_ID>",
+          "IP": "<REDACTED_IP>",
+          "MAC": "<REDACTED_MAC>",
+          "Model": "T18185-A",
+          "OEMNumber": "573032"
+        }
+      },
+      "Method": "get",
+      "Version": "2.1.0"
+    },
+    "Lte": {
+      "IPCam": {
+        "Lte": {
+          "APN": "<REDACTED_SSID>",
+          "ICCID": "<REDACTED_ICCID>",
+          "IMSI": "<REDACTED_ICCID>",
+          "OperatorsName": "",
+          "PhoneNumber": "",
+          "SIMType": "<REDACTED_NON_ALLOWLISTED>",
+          "Signal": 99
+        }
+      },
+      "Method": "get",
+      "Version": "2.1.0"
+    },
+    "LteModuleDetail": {
+      "IPCam": {
+        "LteModuleDetail": {
+          "IMEI": "<REDACTED_IMEI>",
+          "Module": "<REDACTED_NON_ALLOWLISTED>",
+          "Revision": "<REDACTED_NON_ALLOWLISTED>",
+          "Type": "EC800E"
+        }
+      },
+      "Method": "get",
+      "Version": "2.1.0"
+    },
+    "ModeSetting": {
+      "IPCam": {
+        "ModeSetting": {
+          "AudioEnabled": true,
+          "AudioVolume": {
+            "AlarmVolume": 60,
+            "AudioInputVolume": 68,
+            "AudioOutputVolume": 60
+          },
+          "ConvenientSetting": "outside",
+          "IRCutFilterMode": "smart",
+          "LedEnabled": true
+        }
+      },
+      "Method": "get",
+      "Version": "2.1.0"
+    },
+    "Network": {
+      "IPCam": {},
+      "Method": "get",
+      "Version": "2.1.0"
+    },
+    "Osd.Title": {
+      "IPCam": {
+        "Osd": {
+          "Title": {
+            "Enabled": true,
+            "Str": "<REDACTED_NON_ALLOWLISTED>",
+            "X": 1.149999976158142,
+            "Y": 4.4444451332092285
+          }
+        }
+      },
+      "Method": "get",
+      "Version": "2.1.0"
+    },
+    "PTZ": {
+      "IPCam": {},
+      "Method": "get",
+      "Version": "2.1.0"
+    },
+    "PromptSounds": {
+      "IPCam": {
+        "PromptSounds": {
+          "Enabled": true,
+          "Type": "english",
+          "TypeOption": [
+            "chinese",
+            "english",
+            "japanese"
+          ]
+        }
+      },
+      "Method": "get",
+      "Version": "2.1.0"
+    },
+    "SystemOperation": {
+      "IPCam": {
+        "SystemOperation": {
+          "Reboot": false,
+          "ResetDefault": false
+        }
+      },
+      "Method": "get",
+      "Version": "2.1.0"
+    },
+    "SystemOperation.TimeSync": {
+      "IPCam": {
+        "SystemOperation": {
+          "DaylightSavingTime": {
+            "Country": "<REDACTED_NON_ALLOWLISTED>",
+            "Enabled": false,
+            "Offset": 60,
+            "Week": [
+              {
+                "Hour": 2,
+                "Minute": 0,
+                "Month": 3,
+                "Type": "start",
+                "Week": 2,
+                "Weekday": 0
+              },
+              {
+                "Hour": 2,
+                "Minute": 0,
+                "Month": 11,
+                "Type": "end",
+                "Week": 1,
+                "Weekday": 0
+              }
+            ]
+          },
+          "Reboot": false,
+          "ResetDefault": false,
+          "TimeSync": {
+            "TimeZone": 530,
+            "UTCTime": "1796601371"
+          }
+        }
+      },
+      "Method": "get",
+      "Version": "2.1.0"
+    },
+    "TfcardManager": {
+      "IPCam": {
+        "TfcardManager": {
+          "LeaveSpacesize": "<REDACTED_NON_ALLOWLISTED>",
+          "Operation": "format",
+          "ScheduleSupport": true,
+          "Status": "no_tfcard",
+          "TFcard_recordSchedule": [
+            {
+              "BeginTime": "<REDACTED_NON_ALLOWLISTED>",
+              "EndTime": "<REDACTED_NON_ALLOWLISTED>",
+              "ID": 0,
+              "Weekday": "<REDACTED_NON_ALLOWLISTED>"
+            }
+          ],
+          "TimeRecordEnabled": true,
+          "TotalSpacesize": "<REDACTED_NON_ALLOWLISTED>"
+        }
+      },
+      "Method": "get",
+      "Version": "2.1.0"
+    },
+    "V2.Stat": {
+      "IPCam": {
+        "V2": {
+          "Stat": {
+            "AlarmLight": "<REDACTED_NON_ALLOWLISTED>",
+            "AlarmLightSec": 0,
+            "Light": "<REDACTED_NON_ALLOWLISTED>",
+            "LightSec": 0,
+            "Sound": "<REDACTED_NON_ALLOWLISTED>",
+            "SoundSec": 0
+          }
+        }
+      },
+      "Method": "get",
+      "Version": "2.1.0"
+    },
+    "V2.System": {
+      "IPCam": {
+        "V2": {
+          "System": {
+            "Bound": true,
+            "DataLimit": false,
+            "NetworkMode": "Auto",
+            "NetworkModeProperty": {
+              "opt": [
+                "<REDACTED_NON_ALLOWLISTED>",
+                "<REDACTED_NON_ALLOWLISTED>",
+                "<REDACTED_NON_ALLOWLISTED>"
+              ]
+            },
+            "PowerFrequency": 0,
+            "SoftProbe": {
+              "UploadEvent": {
+                "Enabled": false,
+                "UploadPeriod": 3600
+              },
+              "UploadHealth": {
+                "Enabled": false,
+                "UploadPeriod": 3600
+              }
+            }
+          }
+        }
+      },
+      "Method": "get",
+      "Version": "2.1.0"
+    },
+    "VideoManager": {
+      "IPCam": {
+        "videoManager": {
+          "encType": "H.265+",
+          "flipEnabled": false,
+          "mirrorEnabled": false,
+          "streamId": 1
+        }
+      },
+      "Method": "get",
+      "Version": "2.1.0"
+    }
+  },
+  "probe_mode": "h0a_readonly",
+  "probed_nodes": [
+    "DeviceInfo",
+    "ModeSetting",
+    "PromptSounds",
+    "VideoManager",
+    "SystemOperation",
+    "SystemOperation.TimeSync",
+    "TfcardManager",
+    "Osd.Title",
+    "AlarmSetting.MotionDetection",
+    "V2.System",
+    "V2.Stat",
+    "Lte",
+    "LteModuleDetail",
+    "ChannelStatus",
+    "Network",
+    "PTZ"
+  ],
+  "schema_version": 1
+}

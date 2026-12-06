@@ -14,6 +14,7 @@
 !.env.example
 secrets/
 credentials*.json
+snapshot*.json
 
 # --- NVR Runtime Data, Databases & Recordings ---
 data/

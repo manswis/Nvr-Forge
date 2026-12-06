@@ -369,6 +369,210 @@ class AppConstants:
     SETTINGS_KEY_WEBHOOK_KIND: str = "webhook_kind"
     SETTINGS_KEY_RAW_RPC_ENABLED: str = "enable_raw_rpc"
 
+    # --- Phase H0a Hardware Probe & Fixture Allowlist Sanitizer ---
+    HW_PROBE_CANDIDATE_NODES: tuple[str, ...] = (
+        "DeviceInfo",
+        "ModeSetting",
+        "PromptSounds",
+        "VideoManager",
+        "SystemOperation",
+        "SystemOperation.TimeSync",
+        "TfcardManager",
+        "Osd.Title",
+        "AlarmSetting.MotionDetection",
+        "V2.System",
+        "V2.Stat",
+        "Lte",
+        "LteModuleDetail",
+        "ChannelStatus",
+        "Network",
+        "PTZ",
+    )
+    HW_PROBE_DELAY_BETWEEN_NODES_SEC: float = 0.25
+    HW_PROBE_SNTP_HOST: str = "pool.ntp.org"
+    HW_PROBE_SNTP_PORT: int = 123
+    HW_PROBE_SNTP_TIMEOUT_SEC: float = 3.0
+    HW_PROBE_SNTP_PACKET_BYTES: int = 48
+    HW_PROBE_SNTP_NTP_EPOCH_DELTA: int = 2208988800
+    HW_FIXTURE_DIR_RELATIVE: str = "tests/fixtures/ipcam"
+    HW_FIXTURE_SCHEMA_VERSION: int = 1
+    HW_FIXTURE_PREVIEW_MAX_CHARS: int = 24
+    HW_FIXTURE_MAX_RECURSION_DEPTH: int = 16
+    HW_FIXTURE_FILENAME_MAX_LEN: int = 128
+    HW_FIXTURE_SMALL_INT_ID_LIMIT: int = 1000
+    HW_FIXTURE_IMEI_DIGITS: int = 15
+    HW_FIXTURE_ICCID_MIN_DIGITS: int = 18
+    HW_FIXTURE_ICCID_MAX_DIGITS: int = 22
+    HW_FIXTURE_ICCID_PREFIX: str = "89"
+    HW_FIXTURE_UNKNOWN_MODEL: str = "unknown-model"
+    HW_FIXTURE_UNKNOWN_FW: str = "unknown-fw"
+    HW_FIXTURE_PLACEHOLDER_MAC: str = "<REDACTED_MAC>"
+    HW_FIXTURE_PLACEHOLDER_IP: str = "<REDACTED_IP>"
+    HW_FIXTURE_PLACEHOLDER_DEVICE_ID: str = "<REDACTED_DEVICE_ID>"
+    HW_FIXTURE_PLACEHOLDER_SERIAL: str = "<REDACTED_SERIAL>"
+    HW_FIXTURE_PLACEHOLDER_SSID: str = "<REDACTED_SSID>"
+    HW_FIXTURE_PLACEHOLDER_ICCID: str = "<REDACTED_ICCID>"
+    HW_FIXTURE_PLACEHOLDER_IMEI: str = "<REDACTED_IMEI>"
+    HW_FIXTURE_PLACEHOLDER_SECRET: str = "<REDACTED_SECRET>"
+    HW_FIXTURE_PLACEHOLDER_UNKNOWN: str = "<REDACTED_NON_ALLOWLISTED>"
+    HW_FIXTURE_VERSION_KEYS: tuple[str, ...] = (
+        "FWVersion",
+        "Version",
+        "ProtocolVersion",
+        "HardwareVersion",
+        "SoftwareVersion",
+        "SDKVersion",
+        "FirmwareVersion",
+        "MCUVersion",
+        "ModemVersion",
+        "firmware_version",
+        "protocol_version",
+    )
+    HW_FIXTURE_ALLOWLIST_SAFE_KEYS: tuple[str, ...] = (
+        "Model",
+        "model",
+        "capability_model",
+        "device_model",
+        "OEMNumber",
+        "FWMagic",
+        "Method",
+        "Status",
+        "Result",
+        "Error",
+        "Message",
+        "Type",
+        "TypeOption",
+        "ConvenientSetting",
+        "Mode",
+        "NetworkMode",
+        "WorkMode",
+        "IRCutFilterMode",
+        "NightVisionMode",
+        "LightMode",
+        "WhiteLightMode",
+        "FloodlightMode",
+        "Light",
+        "Sound",
+        "AlarmLight",
+        "SensitivityLevel",
+        "Sensitivity",
+        "sensitivityStep",
+        "WarningToneType",
+        "WTType",
+        "PromptSoundType",
+        "PromptSoundsType",
+        "Language",
+        "PowerLineFrequencyMode",
+        "PowerFrequency",
+        "Flicker",
+        "AudioFormat",
+        "VideoFormat",
+        "Codec",
+        "Encoding",
+        "encType",
+        "Resolution",
+        "Profile",
+        "BitrateControlType",
+        "Timezone",
+        "TimeZone",
+        "DST",
+        "DaylightSavingTime",
+        "LocalTime",
+        "UTCTime",
+        "Format",
+        "Operation",
+        "StorageStatus",
+        "SDCardStatus",
+        "TFCardStatus",
+        "TotalSpacesize",
+        "LeaveSpacesize",
+        "SignalLevel",
+        "Supported",
+        "SupportedModes",
+        "Options",
+        "opt",
+        "Range",
+        "Unit",
+        "State",
+        "schema_version",
+        "probe_mode",
+        "probed_nodes",
+        "node",
+        "error_type",
+        "error_detail",
+    )
+    HW_FIXTURE_SENSITIVE_KEY_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+        (
+            "<REDACTED_MAC>",
+            ("mac", "macaddress", "ethmac", "wifimac", "bssid"),
+        ),
+        (
+            "<REDACTED_IP>",
+            (
+                "ip",
+                "ipaddress",
+                "staticip",
+                "localip",
+                "publicip",
+                "gateway",
+                "staticgateway",
+                "netmask",
+                "subnetmask",
+                "dns",
+                "dns1",
+                "dns2",
+                "staticpreferreddns",
+                "staticalternatedns",
+                "ntpserver",
+                "serverip",
+                "host",
+            ),
+        ),
+        (
+            "<REDACTED_DEVICE_ID>",
+            ("deviceid", "id", "uid", "eseeid", "cloudid", "p2pid", "devid"),
+        ),
+        (
+            "<REDACTED_SERIAL>",
+            ("serial", "serialnumber", "sn", "devsn", "hwsn"),
+        ),
+        (
+            "<REDACTED_SSID>",
+            ("ssid", "wifissid", "apssid", "apn", "apnname"),
+        ),
+        (
+            "<REDACTED_ICCID>",
+            ("iccid", "simiccid", "simid", "imsi"),
+        ),
+        (
+            "<REDACTED_IMEI>",
+            ("imei", "meid", "modemimei"),
+        ),
+        (
+            "<REDACTED_SECRET>",
+            (
+                "password",
+                "passwd",
+                "pass",
+                "pwd",
+                "verify",
+                "token",
+                "secret",
+                "key",
+                "psk",
+                "authkey",
+                "apikey",
+                "username",
+                "user",
+                "apnuser",
+                "apnpass",
+                "phone",
+                "email",
+                "authorization",
+            ),
+        ),
+    )
+
 
 @dataclass(frozen=True, slots=True)
 class SpikeTargetConfig:

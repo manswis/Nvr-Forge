@@ -136,11 +136,26 @@ All editable groups share the unified floating `[ Discard ] [ Save ]` extended p
 ## 4. Phased Execution Plan (Checkable Tasks & Post-Phase Gates)
 
 ### Phase H0a — Standalone Read-Only Probe & Allowlist-Sanitized Fixtures
-- [ ] Build standalone read-only CLI script under `spike/` (never mutating production SQLite) probing `CapabilitySet` + candidate `IPCam` nodes (`DeviceInfo`, `Network`, `NetworkMode`, `VideoManager`, `Light`, `Audio`, `PromptSounds`, `MotionDetection`, `ModeSetting`, `SystemOperation`, `TimeSync`/`DateTime`, `V2`).
-- [ ] Implement allowlist-based sanitizer inside the probe script (keeping only known-safe structural keys and replacing MAC, IP, device ID, serial, SSID, ICCID, IMEI, and tokens with typed placeholders).
-- [ ] Run read-only probe against live `50ft Road` (`C3-Q-APS-4G`) and `30ft Road1` (`T18185-A` if reachable), review the first diff by hand, and commit sanitized fixtures (including `-70` replies) under `tests/fixtures/ipcam/` keyed by `(model, firmware_version)`.
-- [ ] Add automated pytest fixture-hygiene test scanning `tests/fixtures/ipcam/` for MAC-, IP-, IMEI-, and ICCID-shaped strings while allowlisting known version keys (e.g. `FWVersion`) to prevent false positives on 4-part firmware strings.
-- [ ] **Phase H0a Gate:** `pytest tests/ -k fixture_hygiene`, `ruff check .`, `mypy app tests spike` green on `lab`, and sanitized fixture diff hand-reviewed.
+- [x] Build standalone read-only CLI script under `spike/` ([spike/ipcam_probe.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/spike/ipcam_probe.py)) (never mutating production SQLite; read-only `?mode=ro` camera loader + SNTP UDP 123 check) probing `CapabilitySet` + 16 nested `IPCam` nodes.
+- [x] Implement allowlist-based sanitizer inside [app/domain/ipcam_sanitizer.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/domain/ipcam_sanitizer.py) (keeping only known-safe structural keys and replacing MAC, IP, device ID, serial, SSID, APN, ICCID, IMSI, IMEI, and tokens with typed placeholders).
+- [x] Run read-only probe against live `50ft Road` (`C3-Q-APS-4G` / `T18185-A`, FW `4.6.24.5`), hand-review diff, and commit sanitized fixture [tests/fixtures/ipcam/c3-q-aps-4g__4.6.24.5.json](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/tests/fixtures/ipcam/c3-q-aps-4g__4.6.24.5.json) (SNTP UDP 123 also live-verified on `lab`: `rtt=91.7ms`, `offset=-0.7ms`).
+- [x] Add automated pytest fixture-hygiene test ([tests/unit/test_ipcam_fixture_hygiene.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/tests/unit/test_ipcam_fixture_hygiene.py)) scanning `tests/fixtures/ipcam/` for MAC-, IP-, IMEI-, and ICCID-shaped strings while allowlisting known version keys (e.g. `FWVersion`).
+- [ ] **Phase H0a Gate:** `docker compose --profile test run --rm nvr-test` (`pytest --cov=app --cov-branch --cov-fail-under=95`, `ruff check .`, `mypy app tests spike`) green on `lab` with committed `c3-q-aps-4g__4.6.24.5.json` verified by the hygiene gate.
+
+#### H0a Live Hardware Findings (`C3-Q-APS-4G` / `T18185-A`, FW `4.6.24.5`)
+- **Dual Model Keys:** `CapabilitySet.model = "C3-Q-APS-4G"`, `DeviceInfo.Model = "T18185-A"`, `FWVersion = "4.6.24.5"`, `OEMNumber = "573032"`.
+- **Clock / Timezone Wire Format (Resolved Before H0b):** `SystemOperation.TimeSync` uses `TimeZone` as signed integer `HH*100 + MM` (observed `530` for `UTC+05:30`) + `UTCTime` epoch-second string (`"1796601371"`), paired with `SystemOperation.DaylightSavingTime` (`Enabled`, `Offset` minutes, `Week` start/end rule table).
+- **Self-Describing Options:** `PromptSounds.TypeOption = ["chinese", "english", "japanese"]` (current `"english"`); `V2.System.NetworkModeProperty.opt` (3 options, current `"Auto"`).
+- **Verified Exact Node Paths:**
+  - `ModeSetting`: `AudioEnabled`, `AudioVolume.{AlarmVolume, AudioInputVolume, AudioOutputVolume}`, `IRCutFilterMode` (`"smart"`), `ConvenientSetting` (`"outside"`), `LedEnabled`.
+  - `AlarmSetting`: `HumanoidDetection.{enable, drawRegion, sensitivityStep}`, `MessagePushEnabled`, `MotionDetection.{Enabled, SensitivityLevel ("normal"), MotionWarningTone, LightAlarm.{Enabled, DurationSec, Mode ("flash")}, Duration, MotionRecord}`.
+  - `VideoManager` (replies lowercase `videoManager`): `encType` (`"H.265+"`), `flipEnabled`, `mirrorEnabled`, `streamId`.
+  - `Osd.Title`: `Enabled`, `Str`, `X`, `Y`.
+  - `V2.System`: `NetworkMode` (`"Auto"`), `PowerFrequency` (`0`), `DataLimit`, `Bound`.
+  - `V2.Stat`: `Light`/`LightSec`, `Sound`/`SoundSec`, `AlarmLight`/`AlarmLightSec`.
+  - `TfcardManager`: `Status` (`"no_tfcard"`), `Operation` (`"format"`), `TotalSpacesize`, `LeaveSpacesize`.
+  - `ChannelStatus[0].Signal` (`100`) vs `Lte.Signal` (`99` = AT+CSQ unknown — use `ChannelStatus` for signal display).
+  - Unsupported nodes (`Network`, `PTZ`) return empty `{"IPCam": {}}` on FW `4.6.24.5` (retain `-70` support for other firmwares).
 
 ### Phase H0b — Recoverable Controlled Write-Probe (Persisted Snapshot + Separate Restore)
 - [ ] Add write-probe preconditions to standalone script:
