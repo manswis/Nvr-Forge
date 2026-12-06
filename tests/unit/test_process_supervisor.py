@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -92,19 +94,30 @@ class _FakeLauncher:
 
 
 @pytest.mark.unit
-async def test_asyncio_process_launcher_real_subprocess_sigterm_and_sigkill() -> None:
+async def test_asyncio_process_launcher_real_subprocess_sigterm_and_sigkill(
+    tmp_path: Path,
+) -> None:
     """Exercises real AsyncioProcessLauncher & AsyncioManagedProcess wait, SIGTERM, and SIGKILL."""
     launcher = AsyncioProcessLauncher()
     with pytest.raises(ValidationError):
         await launcher.spawn(ProcessSpec("bad", (), drain_order=1))
 
-    # Process ignoring SIGTERM tests timeout -> None + send_sigkill fallback
+    # Wait until child installs SIG_IGN before sending SIGTERM (eliminates startup race)
+    ready_file = tmp_path / "ready"
     ignore_sigterm_code = (
-        "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"
+        "import pathlib, signal, time; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        f"pathlib.Path({str(ready_file)!r}).write_text('ok'); "
+        "time.sleep(30)"
     )
     proc = await launcher.spawn(
         ProcessSpec("stubborn", (sys.executable, "-c", ignore_sigterm_code), drain_order=1)
     )
+    for _ in range(100):
+        if ready_file.exists():
+            break
+        await asyncio.sleep(0.02)
+    assert ready_file.exists()
     assert proc.pid > 0
     assert proc.returncode is None
     proc.send_sigterm()

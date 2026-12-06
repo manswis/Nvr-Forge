@@ -164,6 +164,7 @@ def test_camera_stream_worker_4g_policies_pause_outcomes_and_rtsp(tmp_path: Path
     assert w_4g.camera == cam_4g
     assert w_4g.frame_queue.max_frames == AppConstants.MAX_QUEUE_FRAMES
     assert w_4g.is_wan_4g is True and w_lan.is_wan_4g is False
+    assert w_lan.is_paused() is False
 
     # 1. Pause 15m (App): validation, monotonic expiry, resume, and restart persistence
     with pytest.raises(ValidationError):

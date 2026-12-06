@@ -109,7 +109,6 @@ async def test_webhook_notifier_all_formatters_and_cooldown_behavior() -> None:
             (200, '{"ok":true}'),
             (200, "ok"),
             (200, "ok"),
-            (200, "ok"),
             (500, "upstream error"),
             HttpTransportError("timeout"),
             (200, "recovered"),
