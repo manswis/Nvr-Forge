@@ -37,12 +37,19 @@ class ProxyResponse:
     body: bytes
 
 
+def parse_stream_variant(stream_slug: str) -> tuple[str, str]:
+    """Parse ``<camera_id>``, ``<camera_id>_audio``, or ``<camera_id>_live`` into ``(id, suffix)``."""
+    clean = stream_slug.strip()
+    for suffix in (AppConstants.MEDIAMTX_LIVE_SUFFIX, AppConstants.MEDIAMTX_AUDIO_SUFFIX):
+        if clean.endswith(suffix):
+            return validate_camera_slug(clean[: -len(suffix)]), suffix
+    return validate_camera_slug(clean), ""
+
+
 def parse_stream_slug(stream_slug: str) -> tuple[str, bool]:
     """Parse ``<camera_id>`` or ``<camera_id>_live`` returning ``(camera_id, use_live_compat)``."""
-    clean = stream_slug.strip()
-    use_live = clean.endswith(AppConstants.MEDIAMTX_LIVE_SUFFIX)
-    raw_id = clean[: -len(AppConstants.MEDIAMTX_LIVE_SUFFIX)] if use_live else clean
-    return validate_camera_slug(raw_id), use_live
+    cam_id, suffix = parse_stream_variant(stream_slug)
+    return cam_id, suffix == AppConstants.MEDIAMTX_LIVE_SUFFIX
 
 
 def validate_whep_session_id(session_id: str) -> str:
@@ -122,10 +129,9 @@ class StreamProxyService:
 
     def _resolve_mtx_path(self, stream_slug: str) -> tuple[str, str]:
         """Validate camera existence and compute ``(clean_slug, mediamtx_path_name)``."""
-        camera_id, use_live = parse_stream_slug(stream_slug)
+        camera_id, suffix = parse_stream_variant(stream_slug)
         if self._camera_repo.get_by_id(camera_id) is None:
             raise ResourceNotFoundError(f"Camera {camera_id!r} not found")
-        suffix = AppConstants.MEDIAMTX_LIVE_SUFFIX if use_live else ""
         return f"{camera_id}{suffix}", f"{AppConstants.MEDIAMTX_PATH_PREFIX}{camera_id}{suffix}"
 
     def _filter_headers(

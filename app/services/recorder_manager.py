@@ -132,18 +132,19 @@ def build_live_kp2p_session_runner(
         session_task = asyncio.create_task(session_coro)
         stop_waiter = asyncio.create_task(stop_event.wait())
         try:
-            done, pending = await asyncio.wait(
+            done, _pending = await asyncio.wait(
                 {session_task, stop_waiter},
                 return_when=asyncio.FIRST_COMPLETED,
             )
-            for task in pending:
-                task.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
             if session_task in done:
                 metrics = await session_task
                 return CameraSessionOutcome(metrics.outcome)
             return CameraSessionOutcome.STREAMING_COMPLETED
         finally:
+            for task in (session_task, stop_waiter):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(session_task, stop_waiter, return_exceptions=True)
             if rpc_channels is not None:
                 rpc_channels.pop(camera.id, None)
             await publisher.close()

@@ -239,6 +239,7 @@ class AppConstants:
     MEDIAMTX_API_PORT: int = 9997
     MEDIAMTX_ICE_PORT: int = 8555
     MEDIAMTX_PATH_PREFIX: str = "cam_"
+    MEDIAMTX_AUDIO_SUFFIX: str = "_audio"
     MEDIAMTX_LIVE_SUFFIX: str = "_live"
     MEDIAMTX_RECORD_FORMAT: str = "fmp4"
     MEDIAMTX_RECORD_DELETE_AFTER: str = "0s"
@@ -247,6 +248,9 @@ class AppConstants:
     MEDIAMTX_OPUS_SAMPLE_RATE: int = 48000
     MEDIAMTX_OPUS_CHANNELS: int = 2
     MEDIAMTX_VIDEO_PIX_FMT: str = "yuv420p"
+    MEDIAMTX_FFMPEG_PROBE_US: int = 500000
+    MEDIAMTX_FFMPEG_PROBESIZE_BYTES: int = 500000
+    MEDIAMTX_AUDIO_RESAMPLE_FILTER: str = "aresample=async=1:first_pts=0"
     MEDIAMTX_HTTP_TIMEOUT_SEC: float = 5.0
     MEDIAMTX_INTERNAL_USER: str = "nvr_internal"
     MEDIAMTX_TAILSCALE_CIDR: str = "100.64.0.0/10"

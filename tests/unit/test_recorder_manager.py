@@ -614,3 +614,40 @@ async def test_recorder_manager_setup_rpc_ipc_and_channel_lifecycle(
     outcome = await runner(cam, "pw", StreamProfile.SUB_SD, worker, asyncio.Event())
     assert outcome == CameraSessionOutcome.STREAMING_COMPLETED
     assert len(seen_channels) == 1 and "c1" not in channels
+
+    # Verify cancelling outer task immediately cancels inner KP2P session_task (no zombie stream)
+    session_cancelled = False
+
+    class _BlockingRelayClient:
+        async def run_spike_session(
+            self,
+            _ep: RelayEndpoint,
+            _target: SpikeTargetConfig,
+            _sink: TsPacketSink,
+            rpc_channel: InBandRpcChannel | None = None,
+        ) -> SpikeMetrics:
+            nonlocal session_cancelled
+            try:
+                await asyncio.sleep(60.0)
+            except asyncio.CancelledError:
+                session_cancelled = True
+                raise
+            raise AssertionError("unreachable")  # pragma: no cover
+
+    cancel_runner = build_live_kp2p_session_runner(
+        internal_user="nvr_internal",
+        internal_password="pw",
+        locator=_FakeLocator(),  # type: ignore[arg-type]
+        relay_client=_BlockingRelayClient(),  # type: ignore[arg-type]
+        rpc_channels=channels,
+    )
+    async def _run_cancel() -> CameraSessionOutcome:
+        return await cancel_runner(cam, "pw", StreamProfile.SUB_SD, worker, asyncio.Event())
+
+    running: asyncio.Task[CameraSessionOutcome] = asyncio.create_task(_run_cancel())
+    await asyncio.sleep(0.02)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    assert session_cancelled is True
+    assert "c1" not in channels

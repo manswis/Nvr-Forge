@@ -17,6 +17,7 @@ from app.services.stream_proxy import (
     HttpxProxyClient,
     StreamProxyService,
     parse_stream_slug,
+    parse_stream_variant,
     rewrite_whep_location,
     validate_hls_asset,
     validate_whep_session_id,
@@ -48,6 +49,9 @@ def test_stream_slug_session_hls_validators_and_location_rewrite() -> None:
     """Validates safe slugs, session IDs, HLS filenames, and WHEP Location rewriting."""
     assert parse_stream_slug("cam1") == ("cam1", False)
     assert parse_stream_slug("cam1_live") == ("cam1", True)
+    assert parse_stream_variant("cam1") == ("cam1", "")
+    assert parse_stream_variant("cam1_audio") == ("cam1", "_audio")
+    assert parse_stream_variant("cam1_live") == ("cam1", "_live")
     with pytest.raises(ValidationError):
         parse_stream_slug("../evil")
 
@@ -136,6 +140,10 @@ async def test_stream_proxy_service_whep_hls_auth_and_errors(tmp_path: Path) -> 
     assert "x-internal-debug" not in offer.headers
     assert http.calls[0][1] == "http://127.0.0.1:8889/cam_1_live/whep"
     assert http.calls[0][2]["Authorization"].startswith("Basic ")
+
+    audio_offer = await svc.proxy_whep_offer("1_audio", b"v=0\r\n")
+    assert audio_offer.status_code == 201
+    assert http.calls[1][1] == "http://127.0.0.1:8889/cam_1_audio/whep"
 
     patch_r = await svc.proxy_whep_session(
         "PATCH", "1_live", "sess-42", b"a=candidate", "application/trickle-ice-sdpfrag"

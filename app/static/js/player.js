@@ -35,6 +35,31 @@
   }
 
   /**
+   * Return true only when a WHEP answer SDP negotiates an active WebRTC Opus audio media
+   * section (non-zero port, sending direction, and ``opus/`` rtpmap). MediaMTX answers a
+   * browser's ``recvonly`` audio transceiver with an empty ``PCMU`` placeholder on raw AAC
+   * streams, so requiring ``opus/`` ensures unmuting upgrades raw streams to ``_live`` Opus.
+   * @param {string|null|undefined} sdp
+   * @returns {boolean}
+   */
+  function answerSdpHasActiveAudio(sdp) {
+    const text = String(sdp || "");
+    const match = text.match(/(?:^|\r?\n)m=audio\s+(\d+)\b([\s\S]*?)(?=\r?\nm=|$)/i);
+    if (!match) {
+      return false;
+    }
+    const port = Number(match[1]);
+    const section = match[2] || "";
+    if (!Number.isFinite(port) || port <= 0) {
+      return false;
+    }
+    if (/(?:^|\r?\n)a=(inactive|recvonly)\b/i.test(section)) {
+      return false;
+    }
+    return /(?:^|\r?\n)a=rtpmap:\d+\s+opus\//i.test(section);
+  }
+
+  /**
    * Probe browser WebRTC HEVC/H.265 decode capability using RTCRtpReceiver.getCapabilities.
    * @returns {boolean}
    */
@@ -65,19 +90,35 @@
       return Promise.resolve();
     }
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
+      let settled = false;
+      let settleTimer = null;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(hardTimer);
+        if (settleTimer) clearTimeout(settleTimer);
         pc.removeEventListener("icegatheringstatechange", onChange);
+        pc.removeEventListener("icecandidate", onCandidate);
         resolve();
-      }, C.TIMINGS_MS.WEBRTC_ICE_GATHER_WAIT);
+      };
+      const hardTimer = setTimeout(finish, C.TIMINGS_MS.WEBRTC_ICE_GATHER_WAIT);
 
       function onChange() {
         if (pc.iceGatheringState === "complete") {
-          clearTimeout(timer);
-          pc.removeEventListener("icegatheringstatechange", onChange);
-          resolve();
+          finish();
+        }
+      }
+      function onCandidate(ev) {
+        if (!ev || !ev.candidate) {
+          finish();
+          return;
+        }
+        if (!settleTimer) {
+          settleTimer = setTimeout(finish, C.TIMINGS_MS.WEBRTC_ICE_SETTLE_AFTER_CANDIDATE);
         }
       }
       pc.addEventListener("icegatheringstatechange", onChange);
+      pc.addEventListener("icecandidate", onCandidate);
     });
   }
 
@@ -122,6 +163,8 @@
         this._lastUnmutedId = remaining.length ? remaining[remaining.length - 1] : null;
       }
       try {
+        existing.pc.onconnectionstatechange = null;
+        existing.pc.ontrack = null;
         existing.pc.close();
       } catch (_err) {
         // Ignore already-closed PC.
@@ -145,6 +188,15 @@
     }
 
     /**
+     * Return true when an active PeerConnection session exists for ``cameraId``.
+     * @param {string} cameraId
+     * @returns {boolean}
+     */
+    hasSession(cameraId) {
+      return this._sessions.has(cameraId);
+    }
+
+    /**
      * Return true when the active WebRTC PeerConnection negotiated an audio track (Opus/G.711).
      * @param {string} cameraId
      * @returns {boolean}
@@ -157,7 +209,8 @@
     /**
      * Start WebRTC WHEP playback on ``videoEl`` (always starts muted unless user triggered unmute).
      * Uses a single persistent MediaStream so video + audio track arrivals never restart ``videoEl``,
-     * and gracefully falls back to muted playback if browser autoplay policy blocks unmuted start.
+     * and selects ``<id>_audio`` (zero-video-transcode copy + Opus) on HEVC browsers when unmuted,
+     * ``<id>_live`` (H.264 + Opus) for non-HEVC compat browsers, or raw ``<id>`` when muted.
      * @param {string} cameraId
      * @param {HTMLVideoElement} videoEl
      * @param {boolean} useCompatH264
@@ -165,6 +218,7 @@
      * @param {boolean} [startUnmuted]
      * @param {boolean} [allowMultiple]
      * @param {(() => void)|null} [onAudioBlocked]
+     * @param {boolean} [preferOpusAudio]
      */
     async connect(
       cameraId,
@@ -173,7 +227,8 @@
       onState,
       startUnmuted = false,
       allowMultiple = false,
-      onAudioBlocked = null
+      onAudioBlocked = null,
+      preferOpusAudio = false
     ) {
       await this.disconnect(cameraId);
       if (typeof RTCPeerConnection === "undefined") {
@@ -254,15 +309,13 @@
       };
 
       pc.ontrack = (ev) => {
-        if (ev.track && ev.track.kind === "audio") {
-          entry.hasAudioTrack = true;
-        }
         console.info("[NVR-AUDIO] ontrack", {
           cameraId,
           kind: ev.track && ev.track.kind,
           readyState: ev.track && ev.track.readyState,
           muted: videoEl.muted,
           useCompat: entry.useCompat,
+          hasAudioTrack: entry.hasAudioTrack,
         });
         if (remoteStream && ev.track) {
           const alreadyAdded =
@@ -281,6 +334,9 @@
       };
 
       pc.onconnectionstatechange = () => {
+        if (this._sessions.get(cameraId) !== entry) {
+          return;
+        }
         if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
           onState("offline", "Stream disconnected");
         }
@@ -291,7 +347,11 @@
         await pc.setLocalDescription(offer);
         await waitForIceGathering(pc);
 
-        const slug = useCompatH264 ? `${cameraId}_live` : cameraId;
+        const slug = useCompatH264
+          ? `${cameraId}_live`
+          : preferOpusAudio
+            ? `${cameraId}_audio`
+            : cameraId;
         const resp = await fetch(`/stream/${encodeURIComponent(slug)}/whep`, {
           method: "POST",
           credentials: "same-origin",
@@ -306,6 +366,13 @@
         if (this._sessions.get(cameraId) !== entry) {
           return;
         }
+        entry.hasAudioTrack = answerSdpHasActiveAudio(answerSdp);
+        console.info("[NVR-AUDIO] sdp", {
+          cameraId,
+          slug,
+          useCompat: entry.useCompat,
+          hasAudioTrack: entry.hasAudioTrack,
+        });
         await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
       } catch (err) {
         if (this._sessions.get(cameraId) === entry) {
@@ -379,6 +446,7 @@
 
   root.NVR_PLAYER = Object.freeze({
     supportsWebRtcHevc,
+    answerSdpHasActiveAudio,
     captureVideoFrameDataUrl,
     LivePlayerPool,
   });

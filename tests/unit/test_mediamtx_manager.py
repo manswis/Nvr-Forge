@@ -153,9 +153,11 @@ def test_render_mediamtx_config_security_invariants_and_errors(tmp_path: Path) -
     assert "recordSegmentDuration: 600s" in cfg
     assert "recordDeleteAfter: 0s" in cfg
     assert "runOnRecordSegmentComplete:" in cfg
-    assert "cam_1:" in cfg and "cam_1_live:" in cfg and "cam_2_live:" in cfg
+    assert "cam_1:" in cfg and "cam_1_audio:" in cfg and "cam_1_live:" in cfg
+    assert "cam_2_audio:" in cfg and "cam_2_live:" in cfg
+    assert "-analyzeduration 500000 -probesize 500000" in cfg
+    assert "-c:v copy -af aresample=async=1:first_pts=0 -c:a libopus -ar 48000 -ac 2 -b:a 32k" in cfg
     assert "-pix_fmt yuv420p" in cfg
-    assert "-c:a libopus -ar 48000 -ac 2 -b:a 32k" in cfg
     assert "    record: no" in cfg
     assert '"rtsp://admin:pw@192.168.1.50:554/stream1"' in cfg
     assert "sourceOnDemand: no" in cfg
@@ -196,7 +198,10 @@ async def test_mediamtx_control_client_upsert_patch_delete_list_and_errors() -> 
             (200, "{}"),
             (200, "{}"),
             (200, "{}"),
+            (200, "{}"),
+            (200, "{}"),
             (404, "not found"),
+            (200, "{}"),
             (200, "{}"),
             (200, json.dumps({"items": [{"name": "cam_1"}]})),
         ]

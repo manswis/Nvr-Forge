@@ -31,18 +31,18 @@
       } catch (_e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/css/app.css?v=3b9">
-  <script defer src="/static/js/constants.js?v=3b9"></script>
-  <script defer src="/static/js/theme.js?v=3b9"></script>
-  <script defer src="/static/js/api_client.js?v=3b9"></script>
-  <script defer src="/static/js/layout_store.js?v=3b9"></script>
-  <script defer src="/static/js/player.js?v=3b9"></script>
-  <script defer src="/static/js/auth.js?v=3b9"></script>
-  <script defer src="/static/js/recordings_ctrl.js?v=3b9"></script>
-  <script defer src="/static/js/charts.js?v=3b9"></script>
-  <script defer src="/static/js/settings_ctrl.js?v=3b9"></script>
-  <script defer src="/static/js/app.js?v=3b9"></script>
-  <script defer src="/static/js/vendor/alpine.min.js?v=3b9"></script>
+  <link rel="stylesheet" href="/static/css/app.css?v=3b14">
+  <script defer src="/static/js/constants.js?v=3b14"></script>
+  <script defer src="/static/js/theme.js?v=3b14"></script>
+  <script defer src="/static/js/api_client.js?v=3b14"></script>
+  <script defer src="/static/js/layout_store.js?v=3b14"></script>
+  <script defer src="/static/js/player.js?v=3b14"></script>
+  <script defer src="/static/js/auth.js?v=3b14"></script>
+  <script defer src="/static/js/recordings_ctrl.js?v=3b14"></script>
+  <script defer src="/static/js/charts.js?v=3b14"></script>
+  <script defer src="/static/js/settings_ctrl.js?v=3b14"></script>
+  <script defer src="/static/js/app.js?v=3b14"></script>
+  <script defer src="/static/js/vendor/alpine.min.js?v=3b14"></script>
 </head>
 <body class="min-h-[100dvh] bg-canvas text-text-primary">
   <div id="nvr-root" x-data="nvrApp()" class="min-h-[100dvh]">
@@ -634,6 +634,21 @@
                             @click.stop="setCameraZoom(cam.id, zl)"
                             x-text="zl + 'x'"
                           ></button>
+                        </template>
+                      </div>
+                    </template>
+
+                    <!-- Manually Disabled State + 1-Tap Re-Enable -->
+                    <template x-if="cameraVisualState(cam) === 'disabled'">
+                      <div class="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-3 p-4 text-center">
+                        <span class="ui-tag ui-status-muted">Recording Disabled</span>
+                        <template x-if="isAdmin">
+                          <button
+                            type="button"
+                            class="ui-btn-secondary"
+                            :disabled="cameraNvrForm.busy"
+                            @click.stop="toggleCameraEnabled(cam)"
+                          >Enable Recording</button>
                         </template>
                       </div>
                     </template>
@@ -1562,16 +1577,16 @@
                 <div class="ui-row">
                   <div class="min-w-0">
                     <div class="text-xs font-medium">Camera Recording Enabled</div>
-                    <div class="text-xs text-text-secondary">Keep background recorder pipeline running</div>
+                    <div class="text-xs text-text-secondary">Applies immediately — disable to stop 24/7 recording</div>
                   </div>
                   <button
                     type="button"
                     role="switch"
                     class="ui-switch"
-                    :disabled="!isAdmin"
+                    :disabled="!isAdmin || cameraNvrForm.busy"
                     :aria-checked="cameraNvrForm.enabled"
                     :data-checked="cameraNvrForm.enabled"
-                    @click="cameraNvrForm.enabled = !cameraNvrForm.enabled"
+                    @click="toggleCameraEnabled(activeCameraSheetRecord)"
                   ><span class="ui-switch-thumb"></span></button>
                 </div>
 

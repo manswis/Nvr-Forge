@@ -145,6 +145,8 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "animate-spin",
         "Play All Audio Simultaneously",
         "lastFrames[cam.id]",
+        "Recording Disabled",
+        "toggleCameraEnabled(",
     ):
         assert marker in index_html, f"Missing required Batch 3B UI marker: {marker}"
 
@@ -157,6 +159,8 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
     assert "NVR_CHARTS" in charts_js and "buildStorageDonut" in charts_js
     assert "NVR_SETTINGS" in cfg_js and "buildIpcamPatchPayload" in cfg_js
     assert "new MediaStream()" in player_js and "onAudioBlocked" in player_js
+    assert "answerSdpHasActiveAudio" in player_js
+    assert "entry.hasAudioTrack = answerSdpHasActiveAudio(answerSdp)" in player_js
 
 
 @pytest.mark.integration

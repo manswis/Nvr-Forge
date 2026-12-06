@@ -475,8 +475,14 @@
           const [authSt, healthSt] = await Promise.all([API.getAuthStatus(), API.getHealth()]);
           this.authStatus = authSt;
           this.health = healthSt;
+          console.info("[NVR-AUTH]", {
+            authenticated: authSt.authenticated,
+            role: authSt.role,
+            isAdmin: this.isAdmin,
+            auth_mode: authSt.auth_mode,
+          });
           if (authSt.authenticated) {
-            await this.loadFleetData();
+            await this.loadFleetData(false);
             this.startRealtime();
             await this.onRouteEntered(this.route);
           }
@@ -485,7 +491,7 @@
         }
       },
 
-      async loadFleetData() {
+      async loadFleetData(connectStreams = true) {
         const [cams, catalog, settingsSnap] = await Promise.all([
           API.listCameras(),
           API.listProviderCatalog().catch(() => []),
@@ -493,12 +499,19 @@
         ]);
         this.cameras = cams;
         const nextLightStates = Object.assign({}, this.lightStates);
+        const nextStreamStates = Object.assign({}, this.streamStates);
         for (const cam of cams) {
           if (cam.capabilities && typeof cam.capabilities.led_enabled === "boolean") {
             nextLightStates[cam.id] = cam.capabilities.led_enabled;
           }
+          if (!cam.enabled) {
+            nextStreamStates[cam.id] = "offline";
+          } else if (!nextStreamStates[cam.id] && !this.isCameraPaused(cam)) {
+            nextStreamStates[cam.id] = "connecting";
+          }
         }
         this.lightStates = nextLightStates;
+        this.streamStates = nextStreamStates;
         this.providerCatalog = catalog;
         if (settingsSnap) {
           this.applyGlobalSettingsSnapshot(settingsSnap);
@@ -508,7 +521,9 @@
         if (!this.rangeForm.cameraId && cams.length > 0) {
           this.rangeForm.cameraId = cams[0].id;
         }
-        this.$nextTick(() => this.syncVisibleStreams());
+        if (connectStreams) {
+          this.$nextTick(() => this.syncVisibleStreams());
+        }
       },
 
       applyGlobalSettingsSnapshot(snap) {
@@ -552,6 +567,7 @@
               const w = this.workerFor(cam.id);
               const st = this.streamStates[cam.id];
               if (
+                cam.enabled &&
                 w &&
                 w.state === "streaming" &&
                 !this.isCameraPaused(cam) &&
@@ -621,15 +637,24 @@
 
       async onRouteEntered(nextRoute) {
         if (nextRoute === C.ROUTES.LIVE) {
-          this.$nextTick(() => this.syncVisibleStreams());
+          const nextStates = Object.assign({}, this.streamStates);
+          for (const cam of this.visibleCameras) {
+            if (cam.enabled && !this.isCameraPaused(cam) && nextStates[cam.id] !== "playing") {
+              nextStates[cam.id] = "connecting";
+            }
+          }
+          this.streamStates = nextStates;
+          this.$nextTick(() => this.syncVisibleStreams(true));
           return;
         }
         this.captureVisibleLastFrames();
+        const leavingStates = Object.assign({}, this.streamStates);
         for (const cam of this.cameras) {
-          if (this.streamStates[cam.id] === "playing") {
-            this.streamStates[cam.id] = "connecting";
+          if (cam.enabled && !this.isCameraPaused(cam)) {
+            leavingStates[cam.id] = "connecting";
           }
         }
+        this.streamStates = leavingStates;
         playerPool.disconnectAll();
         if (nextRoute === C.ROUTES.RECORDINGS) {
           await this.loadRecordings(this.recClips.length > 0);
@@ -841,12 +866,15 @@
         return this.streamStates[camera.id] === "playing";
       },
       /**
-       * Resolve honest 4-state tile UI status: "paused" | "live" | "loading" | "offline".
+       * Resolve honest 5-state tile UI status: "disabled" | "paused" | "live" | "loading" | "offline".
        * Never shows "offline" while initial health/WHEP handshake is still in flight.
-       * @param {{id: string, paused_until_utc?: string|null}} camera
-       * @returns {"paused"|"live"|"loading"|"offline"}
+       * @param {{id: string, enabled?: boolean, paused_until_utc?: string|null}} camera
+       * @returns {"disabled"|"paused"|"live"|"loading"|"offline"}
        */
       cameraVisualState(camera) {
+        if (camera && camera.enabled === false) {
+          return "disabled";
+        }
         if (this.isCameraPaused(camera)) {
           return "paused";
         }
@@ -857,12 +885,8 @@
         if (!this.health.storage_healthy) {
           return "offline";
         }
-        if (st === "connecting") {
+        if (!st || st === "connecting") {
           return "loading";
-        }
-        const w = this.workerFor(camera.id);
-        if (!w || w.state === "starting" || w.state === "streaming" || w.state === "connecting") {
-          return st === "offline" || st === "error" ? "offline" : "loading";
         }
         return "offline";
       },
@@ -933,13 +957,15 @@
         window.addEventListener("pointerup", onUp);
       },
       captureVisibleLastFrames() {
+        const nextFrames = Object.assign({}, this.lastFrames);
         for (const cam of this.visibleCameras) {
           const el = document.getElementById(`nvr-video-${cam.id}`);
           const dataUrl = PLAYER.captureVideoFrameDataUrl(el);
           if (dataUrl) {
-            this.lastFrames[cam.id] = dataUrl;
+            nextFrames[cam.id] = dataUrl;
           }
         }
+        this.lastFrames = nextFrames;
       },
       async toggleCameraLight(camera) {
         console.info("[NVR-LIGHT] click", {
@@ -987,24 +1013,42 @@
         if (w && w.state === "starting") return "Connecting to camera...";
         return "Stream Offline";
       },
-      syncVisibleStreams() {
+      syncVisibleStreams(forceReconnect = false) {
         if (this.route !== C.ROUTES.LIVE) return;
         for (const cam of this.visibleCameras) {
-          if (!this.isCameraPaused(cam)) {
-            this.connectCameraStream(cam.id);
+          if (!cam.enabled) {
+            playerPool.disconnect(cam.id);
+            this.streamStates = Object.assign({}, this.streamStates, { [cam.id]: "offline" });
+            continue;
           }
+          if (this.isCameraPaused(cam)) {
+            continue;
+          }
+          if (!forceReconnect && playerPool.hasSession(cam.id)) {
+            continue;
+          }
+          this.connectCameraStream(cam.id);
         }
       },
-      connectCameraStream(cameraId, forceAudioCompat = false, startUnmuted = false) {
+      connectCameraStream(cameraId, preferOpusAudio = null, startUnmuted = false) {
         const videoEl = document.getElementById(`nvr-video-${cameraId}`);
         if (!videoEl) return;
-        const useCompat = forceAudioCompat || this.preferH264Compat || !this.hevcSupported;
+        const cam = this.cameras.find((c) => c.id === cameraId) || null;
+        const worker = this.workerFor(cameraId);
+        const streamIsOnline = Boolean(
+          (worker && worker.state === "streaming") || (cam && cam.driver === "rtsp")
+        );
+        const useOpus =
+          preferOpusAudio !== null
+            ? Boolean(preferOpusAudio)
+            : Boolean(streamIsOnline && (!cam || cam.record_audio !== false));
+        const useCompat = this.preferH264Compat || !this.hevcSupported;
         playerPool.connect(
           cameraId,
           videoEl,
           useCompat,
           (state) => {
-            this.streamStates[cameraId] = state;
+            this.streamStates = Object.assign({}, this.streamStates, { [cameraId]: state });
             if (state === "offline" || state === "error") {
               this.unmutedCameraIds = playerPool.unmutedCameraIds;
             }
@@ -1012,7 +1056,9 @@
               this.unmutedCameraIds = playerPool.unmutedCameraIds;
               setTimeout(() => {
                 const snap = PLAYER.captureVideoFrameDataUrl(videoEl);
-                if (snap) this.lastFrames[cameraId] = snap;
+                if (snap) {
+                  this.lastFrames = Object.assign({}, this.lastFrames, { [cameraId]: snap });
+                }
               }, C.TIMINGS_MS.FRAME_CAPTURE_DELAY);
             }
           },
@@ -1021,19 +1067,20 @@
           () => {
             this.unmutedCameraIds = playerPool.unmutedCameraIds;
             this.pushToast("Live audio ready — tap speaker once to play", "info");
-          }
+          },
+          useOpus
         );
       },
       enableH264Compat() {
         this.preferH264Compat = true;
         writeBoolPref(C.STORAGE_KEYS.COMPAT_H264_PREF, true);
-        this.syncVisibleStreams();
+        this.syncVisibleStreams(true);
         this.pushToast("Switched live player to H.264 Compat mode", "info");
       },
       togglePreferH264Compat() {
         this.preferH264Compat = !this.preferH264Compat;
         writeBoolPref(C.STORAGE_KEYS.COMPAT_H264_PREF, this.preferH264Compat);
-        this.syncVisibleStreams();
+        this.syncVisibleStreams(true);
       },
       toggleAllowMultiAudio() {
         this.allowMultiAudio = !this.allowMultiAudio;
@@ -1484,6 +1531,41 @@
         const cam = this.activeCameraSheetRecord;
         if (tabId === "hardware" && cam) {
           this.loadCameraHardware(cam);
+        }
+      },
+
+      async toggleCameraEnabled(camera) {
+        if (!camera || !this.isAdmin || this.cameraNvrForm.busy) return;
+        const nextEnabled = !Boolean(camera.enabled);
+        this.cameraNvrForm.error = "";
+        this.cameraNvrForm.busy = true;
+        this.cameraNvrForm.enabled = nextEnabled;
+        console.info("[NVR-CAMERA] toggleCameraEnabled", {
+          cameraId: camera.id,
+          nextEnabled,
+        });
+        try {
+          await API.updateCamera(camera.id, { enabled: nextEnabled });
+          if (!nextEnabled) {
+            await playerPool.disconnect(camera.id);
+          }
+          this.streamStates = Object.assign({}, this.streamStates, {
+            [camera.id]: nextEnabled ? "connecting" : "offline",
+          });
+          await Promise.all([this.loadFleetData(), this.refreshHealth()]);
+          this.pushToast(
+            nextEnabled
+              ? `${camera.name} recording enabled`
+              : `${camera.name} recording disabled`,
+            "info"
+          );
+        } catch (err) {
+          this.cameraNvrForm.enabled = Boolean(camera.enabled);
+          const msg = err.detail || "Failed to toggle camera recording";
+          this.cameraNvrForm.error = msg;
+          this.pushToast(msg, "error");
+        } finally {
+          this.cameraNvrForm.busy = false;
         }
       },
 

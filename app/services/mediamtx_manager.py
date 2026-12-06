@@ -126,6 +126,29 @@ def generate_internal_secret() -> str:
     return secrets.token_urlsafe(24)
 
 
+def _camera_audio_run_on_demand(
+    raw_path: str,
+    audio_path: str,
+    internal_user: str,
+    internal_password: str,
+) -> str:
+    """Build zero-video-transcode FFmpeg command (video copy + 48 kHz Opus) for HEVC WebRTC audio."""
+    src_url = build_rtsp_url(raw_path, internal_user, internal_password)
+    dst_url = build_rtsp_url(audio_path, internal_user, internal_password)
+    return (
+        f"ffmpeg -hide_banner -loglevel error -rtsp_transport tcp "
+        f"-analyzeduration {AppConstants.MEDIAMTX_FFMPEG_PROBE_US} "
+        f"-probesize {AppConstants.MEDIAMTX_FFMPEG_PROBESIZE_BYTES} "
+        f"-i {src_url} "
+        f"-c:v copy "
+        f"-af {AppConstants.MEDIAMTX_AUDIO_RESAMPLE_FILTER} "
+        f"-c:a libopus -ar {AppConstants.MEDIAMTX_OPUS_SAMPLE_RATE} "
+        f"-ac {AppConstants.MEDIAMTX_OPUS_CHANNELS} "
+        f"-b:a {AppConstants.MEDIAMTX_OPUS_BITRATE} "
+        f"-f rtsp -rtsp_transport tcp {dst_url}"
+    )
+
+
 def _camera_live_run_on_demand(
     raw_path: str,
     live_path: str,
@@ -136,9 +159,13 @@ def _camera_live_run_on_demand(
     src_url = build_rtsp_url(raw_path, internal_user, internal_password)
     dst_url = build_rtsp_url(live_path, internal_user, internal_password)
     return (
-        f"ffmpeg -hide_banner -loglevel error -rtsp_transport tcp -i {src_url} "
+        f"ffmpeg -hide_banner -loglevel error -rtsp_transport tcp "
+        f"-analyzeduration {AppConstants.MEDIAMTX_FFMPEG_PROBE_US} "
+        f"-probesize {AppConstants.MEDIAMTX_FFMPEG_PROBESIZE_BYTES} "
+        f"-i {src_url} "
         f"-c:v libx264 -preset ultrafast -tune zerolatency "
         f"-pix_fmt {AppConstants.MEDIAMTX_VIDEO_PIX_FMT} "
+        f"-af {AppConstants.MEDIAMTX_AUDIO_RESAMPLE_FILTER} "
         f"-c:a libopus -ar {AppConstants.MEDIAMTX_OPUS_SAMPLE_RATE} "
         f"-ac {AppConstants.MEDIAMTX_OPUS_CHANNELS} "
         f"-b:a {AppConstants.MEDIAMTX_OPUS_BITRATE} "
@@ -163,11 +190,13 @@ def _render_single_camera_paths(
     pull_rtsp_url: str | None = None,
     segment_sec_override: int | None = None,
 ) -> list[str]:
-    """Render ``cam_<id>`` (publisher or direct RTSP pull) and ``cam_<id>_live`` YAML lines."""
+    """Render ``cam_<id>``, ``cam_<id>_audio`` (copy+Opus), and ``cam_<id>_live`` YAML lines."""
     slug = validate_camera_slug(camera_id)
     raw_path = f"{AppConstants.MEDIAMTX_PATH_PREFIX}{slug}"
+    audio_path = f"{raw_path}{AppConstants.MEDIAMTX_AUDIO_SUFFIX}"
     live_path = f"{raw_path}{AppConstants.MEDIAMTX_LIVE_SUFFIX}"
-    cmd = _camera_live_run_on_demand(raw_path, live_path, internal_user, internal_password)
+    audio_cmd = _camera_audio_run_on_demand(raw_path, audio_path, internal_user, internal_password)
+    live_cmd = _camera_live_run_on_demand(raw_path, live_path, internal_user, internal_password)
     if pull_rtsp_url is not None:
         clean_url = validate_rtsp_url(pull_rtsp_url)
         raw_lines = [
@@ -186,10 +215,16 @@ def _render_single_camera_paths(
         raw_lines.append(f"    recordSegmentDuration: {valid_override}s")
     return [
         *raw_lines,
+        f"  {audio_path}:",
+        "    source: publisher",
+        "    record: no",
+        f"    runOnDemand: {json.dumps(audio_cmd)}",
+        "    runOnDemandRestart: yes",
+        f"    runOnDemandCloseAfter: {AppConstants.MEDIAMTX_RUN_ON_DEMAND_CLOSE_AFTER}",
         f"  {live_path}:",
         "    source: publisher",
         "    record: no",
-        f"    runOnDemand: {json.dumps(cmd)}",
+        f"    runOnDemand: {json.dumps(live_cmd)}",
         "    runOnDemandRestart: yes",
         f"    runOnDemandCloseAfter: {AppConstants.MEDIAMTX_RUN_ON_DEMAND_CLOSE_AFTER}",
     ]
@@ -302,11 +337,13 @@ class MediaMtxControlClient:
         pull_rtsp_url: str | None = None,
         segment_sec_override: int | None = None,
     ) -> None:
-        """Register or update both raw recording (publisher or RTSP pull) and live compat paths."""
+        """Register or update raw recording, zero-video-transcode audio, and live compat paths."""
         slug = validate_camera_slug(camera_id)
         raw_path = f"{AppConstants.MEDIAMTX_PATH_PREFIX}{slug}"
+        audio_path = f"{raw_path}{AppConstants.MEDIAMTX_AUDIO_SUFFIX}"
         live_path = f"{raw_path}{AppConstants.MEDIAMTX_LIVE_SUFFIX}"
-        cmd = _camera_live_run_on_demand(raw_path, live_path, self._user, self._password)
+        audio_cmd = _camera_audio_run_on_demand(raw_path, audio_path, self._user, self._password)
+        live_cmd = _camera_live_run_on_demand(raw_path, live_path, self._user, self._password)
 
         if pull_rtsp_url is not None:
             raw_body: dict[str, object] = {
@@ -322,11 +359,21 @@ class MediaMtxControlClient:
 
         await self._upsert_path(raw_path, raw_body)
         await self._upsert_path(
+            audio_path,
+            {
+                "source": "publisher",
+                "record": False,
+                "runOnDemand": audio_cmd,
+                "runOnDemandRestart": True,
+                "runOnDemandCloseAfter": AppConstants.MEDIAMTX_RUN_ON_DEMAND_CLOSE_AFTER,
+            },
+        )
+        await self._upsert_path(
             live_path,
             {
                 "source": "publisher",
                 "record": False,
-                "runOnDemand": cmd,
+                "runOnDemand": live_cmd,
                 "runOnDemandRestart": True,
                 "runOnDemandCloseAfter": AppConstants.MEDIAMTX_RUN_ON_DEMAND_CLOSE_AFTER,
             },
@@ -363,12 +410,13 @@ class MediaMtxControlClient:
         )
 
     async def delete_camera_paths(self, camera_id: str) -> None:
-        """Remove raw and live compat MediaMTX paths, ignoring 404 absence."""
+        """Remove raw, audio-opus, and live compat MediaMTX paths, ignoring 404 absence."""
         slug = validate_camera_slug(camera_id)
         raw_path = f"{AppConstants.MEDIAMTX_PATH_PREFIX}{slug}"
+        audio_path = f"{raw_path}{AppConstants.MEDIAMTX_AUDIO_SUFFIX}"
         live_path = f"{raw_path}{AppConstants.MEDIAMTX_LIVE_SUFFIX}"
         headers = self._auth_headers()
-        for path_name in (live_path, raw_path):
+        for path_name in (live_path, audio_path, raw_path):
             url = f"{self._base_url}/v3/config/paths/delete/{path_name}"
             try:
                 status, text = await self._http.request_json(
