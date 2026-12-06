@@ -18,6 +18,7 @@ from app.db.event_repo import SqliteEventRepository
 from app.db.recording_repo import SqliteRecordingRepository
 from app.domain.enums import CameraDriver
 from app.domain.models import ProcessSpec, RetentionPolicy
+from app.segment_hook import build_segment_complete_command
 from app.services.kp2p.srt_publisher import reap_orphan_ffmpeg_processes
 from app.services.mediamtx_manager import (
     MediaMtxControlClient,
@@ -126,12 +127,14 @@ def prepare_mediamtx_config(settings: RuntimeSettings) -> Path:
             pull_sources[cam.id] = rtsp_cfg.main_rtsp_url
 
     ice_hosts = detect_webrtc_ice_hosts(extra_hosts_csv=settings.webrtc_extra_hosts)
+    hook_cmd = build_segment_complete_command(settings.ipc_socket_path)
     yaml_text = render_mediamtx_config(
         camera_ids=[c.id for c in enabled],
         internal_password=settings.mediamtx_internal_password,
         storage_dir=settings.storage_dir,
         segment_sec=settings.segment_sec,
         webrtc_ice_hosts=ice_hosts,
+        segment_complete_cmd=hook_cmd,
         pull_sources=pull_sources,
         camera_segment_overrides=seg_overrides,
     )

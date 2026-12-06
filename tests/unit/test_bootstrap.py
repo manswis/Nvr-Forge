@@ -102,6 +102,8 @@ def test_bootstrap_settings_mediamtx_config_and_wiring(tmp_path: Path) -> None:
     assert "recordSegmentDuration: 300s" in rendered
     assert "recordSegmentDuration: 600s" in rendered
     assert "rtsp://admin:pw@192.168.1.50:554/s1" in rendered
+    assert "runOnRecordSegmentComplete:" in rendered
+    assert "-m app.segment_hook --socket" in rendered
 
     mgr = build_recorder_manager(settings)
     assert mgr.storage_healthy is True

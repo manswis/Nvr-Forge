@@ -153,6 +153,7 @@ def test_render_mediamtx_config_security_invariants_and_errors(tmp_path: Path) -
     assert "recordDeleteAfter: 0s" in cfg
     assert "runOnRecordSegmentComplete:" in cfg
     assert "cam_1:" in cfg and "cam_1_live:" in cfg and "cam_2_live:" in cfg
+    assert "    record: no" in cfg
     assert '"rtsp://admin:pw@192.168.1.50:554/stream1"' in cfg
     assert "sourceOnDemand: no" in cfg
     assert "rtspTransport: tcp" in cfg
@@ -180,15 +181,15 @@ def test_render_mediamtx_config_security_invariants_and_errors(tmp_path: Path) -
 
 @pytest.mark.unit
 async def test_mediamtx_control_client_upsert_patch_delete_list_and_errors() -> None:
-    """Covers POST add, 400/409->PATCH fallback, DELETE 200/404, list_paths, and error branches."""
+    """Covers PATCH-first upsert, 404->POST fallback, DELETE 200/404, list_paths, and errors."""
     with pytest.raises(ValidationError):
         MediaMtxControlClient(internal_password="")
 
-    # Successful upsert (publisher + RTSP direct pull) + delete + list
+    # Successful upsert (PATCH existing + 404->POST add + RTSP direct pull) + delete + list
     http_ok = FakeMediaMtxHttp(
         [
             (200, "{}"),
-            (409, "exists"),
+            (404, "not found"),
             (200, "{}"),
             (200, "{}"),
             (200, "{}"),
@@ -208,7 +209,7 @@ async def test_mediamtx_control_client_upsert_patch_delete_list_and_errors() -> 
     listed = await client.list_paths()
     assert listed == {"items": [{"name": "cam_1"}]}
     assert all("Basic " in c[3]["Authorization"] for c in http_ok.calls)
-    pull_call = next(c for c in http_ok.calls if c[1].endswith("/paths/add/cam_2"))
+    pull_call = next(c for c in http_ok.calls if c[1].endswith("/paths/patch/cam_2"))
     assert pull_call[2] == {
         "source": "rtsp://admin:pw@192.168.1.50:554/s1",
         "sourceOnDemand": False,
@@ -216,12 +217,12 @@ async def test_mediamtx_control_client_upsert_patch_delete_list_and_errors() -> 
         "recordSegmentDuration": "600s",
     }
 
-    # Error matrix across add, patch, delete, and list_paths
+    # Error matrix across patch, 404->add, delete, and list_paths
     upsert_errors: tuple[Sequence[tuple[int, str] | Exception], ...] = (
         [HttpTransportError("down")],
         [(500, "boom")],
-        [(400, "exists"), HttpTransportError("patch net err")],
-        [(400, "exists"), (500, "patch bad")],
+        [(404, "missing"), HttpTransportError("add net err")],
+        [(404, "missing"), (500, "add bad")],
     )
     for responses in upsert_errors:
         bad_upsert = MediaMtxControlClient("pw", http_client=FakeMediaMtxHttp(responses))

@@ -185,6 +185,7 @@ def _render_single_camera_paths(
         *raw_lines,
         f"  {live_path}:",
         "    source: publisher",
+        "    record: no",
         f"    runOnDemand: {json.dumps(cmd)}",
         "    runOnDemandRestart: yes",
         f"    runOnDemandCloseAfter: {AppConstants.MEDIAMTX_RUN_ON_DEMAND_CLOSE_AFTER}",
@@ -315,43 +316,47 @@ class MediaMtxControlClient:
             valid_sec = validate_segment_duration_sec(segment_sec_override)
             raw_body["recordSegmentDuration"] = f"{valid_sec}s"
 
-        await self._add_or_patch_path(raw_path, raw_body)
-        await self._add_or_patch_path(
+        await self._upsert_path(raw_path, raw_body)
+        await self._upsert_path(
             live_path,
             {
                 "source": "publisher",
+                "record": False,
                 "runOnDemand": cmd,
                 "runOnDemandRestart": True,
                 "runOnDemandCloseAfter": AppConstants.MEDIAMTX_RUN_ON_DEMAND_CLOSE_AFTER,
             },
         )
 
-    async def _add_or_patch_path(self, path_name: str, body: dict[str, object]) -> None:
+    async def _upsert_path(self, path_name: str, body: dict[str, object]) -> None:
+        """PATCH existing MediaMTX path first (zero boot-log errors), falling back to POST add."""
         headers = self._auth_headers()
-        add_url = f"{self._base_url}/v3/config/paths/add/{path_name}"
+        patch_url = f"{self._base_url}/v3/config/paths/patch/{path_name}"
         try:
             status, text = await self._http.request_json(
-                "POST", add_url, body, headers, AppConstants.MEDIAMTX_HTTP_TIMEOUT_SEC
+                "PATCH", patch_url, body, headers, AppConstants.MEDIAMTX_HTTP_TIMEOUT_SEC
             )
         except HttpTransportError as exc:
-            raise MediaServerError(f"MediaMTX API add failed for {path_name}: {exc}") from exc
+            raise MediaServerError(f"MediaMTX API patch failed for {path_name}: {exc}") from exc
 
         if status in (HTTPStatus.OK, HTTPStatus.CREATED):
             return
-        if status in (HTTPStatus.BAD_REQUEST, HTTPStatus.CONFLICT):
-            patch_url = f"{self._base_url}/v3/config/paths/patch/{path_name}"
+        if status in (HTTPStatus.NOT_FOUND, HTTPStatus.BAD_REQUEST):
+            add_url = f"{self._base_url}/v3/config/paths/add/{path_name}"
             try:
-                p_status, p_text = await self._http.request_json(
-                    "PATCH", patch_url, body, headers, AppConstants.MEDIAMTX_HTTP_TIMEOUT_SEC
+                a_status, a_text = await self._http.request_json(
+                    "POST", add_url, body, headers, AppConstants.MEDIAMTX_HTTP_TIMEOUT_SEC
                 )
             except HttpTransportError as exc:
-                raise MediaServerError(f"MediaMTX API patch failed for {path_name}: {exc}") from exc
-            if p_status in (HTTPStatus.OK, HTTPStatus.CREATED):
+                raise MediaServerError(f"MediaMTX API add failed for {path_name}: {exc}") from exc
+            if a_status in (HTTPStatus.OK, HTTPStatus.CREATED):
                 return
             raise MediaServerError(
-                f"MediaMTX API patch rejected {path_name}: HTTP {p_status} {p_text[:120]}"
+                f"MediaMTX API add rejected {path_name}: HTTP {a_status} {a_text[:120]}"
             )
-        raise MediaServerError(f"MediaMTX API add rejected {path_name}: HTTP {status} {text[:120]}")
+        raise MediaServerError(
+            f"MediaMTX API patch rejected {path_name}: HTTP {status} {text[:120]}"
+        )
 
     async def delete_camera_paths(self, camera_id: str) -> None:
         """Remove raw and live compat MediaMTX paths, ignoring 404 absence."""
