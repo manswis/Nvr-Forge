@@ -10,6 +10,8 @@ from http import HTTPStatus
 from fastapi import APIRouter, Request, Response
 
 from app.config import AppConstants
+from app.domain.enums import UserRole
+from app.domain.models import AuthPrincipal
 from app.schemas.auth import (
     ApiKeyCreatedResponse,
     ApiKeyCreateRequest,
@@ -20,6 +22,7 @@ from app.schemas.auth import (
     UserCreateRequest,
     UserResponse,
 )
+from app.services.settings_service import GlobalSettingsUpdate
 from app.web.dependencies import (
     AdminDep,
     ContainerDep,
@@ -31,12 +34,42 @@ from app.web.dependencies import (
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
+def _set_session_cookie(response: Response, request: Request, token: str) -> None:
+    """Attach a 30-day sliding HttpOnly SameSite=Lax session cookie to ``response``."""
+    response.set_cookie(
+        key=AppConstants.AUTH_COOKIE_NAME,
+        value=token,
+        max_age=AppConstants.AUTH_SESSION_TTL_SEC,
+        httponly=True,
+        samesite="lax",
+        secure=is_https_request(request),
+        path="/",
+    )
+
+
+def _refresh_sliding_cookie(
+    response: Response,
+    request: Request,
+    container: ContainerDep,
+    principal: AuthPrincipal | None,
+) -> None:
+    """Renew sliding 30-day cookie for cookie-authenticated PWA sessions."""
+    if principal is None or principal.auth_method != "cookie":
+        return
+    refreshed = container.auth_service.issue_session_for_principal(principal)
+    if refreshed is not None:
+        _set_session_cookie(response, request, refreshed)
+
+
 @router.get("/status", response_model=AuthStatusResponse)
 async def auth_status(
+    request: Request,
+    response: Response,
     container: ContainerDep,
     principal: OptionalPrincipalDep,
 ) -> AuthStatusResponse:
     """Return onboarding/auth mode state and active caller identity if signed in."""
+    _refresh_sliding_cookie(response, request, container, principal)
     svc = container.auth_service
     return AuthStatusResponse(
         auth_mode=svc.auth_mode,
@@ -55,18 +88,16 @@ async def bootstrap_admin(
     response: Response,
     container: ContainerDep,
 ) -> UserResponse:
-    """Create the initial local admin account on first boot and set session cookie."""
+    """Create initial admin account, save browser timezone, and set 30-day cookie."""
     user = container.auth_service.bootstrap_admin(payload.username, payload.password)
+    if payload.timezone.strip() and payload.timezone.strip() != "UTC":
+        actor = AuthPrincipal(user.id, user.username, UserRole.ADMIN, "cookie")
+        container.settings_service.update_settings(
+            actor,
+            GlobalSettingsUpdate(timezone=payload.timezone.strip()),
+        )
     _, token = container.auth_service.authenticate_password(payload.username, payload.password)
-    response.set_cookie(
-        key=AppConstants.AUTH_COOKIE_NAME,
-        value=token,
-        max_age=AppConstants.AUTH_SESSION_TTL_SEC,
-        httponly=True,
-        samesite="lax",
-        secure=is_https_request(request),
-        path="/",
-    )
+    _set_session_cookie(response, request, token)
     return UserResponse.from_record(user)
 
 
@@ -77,17 +108,9 @@ async def login(
     response: Response,
     container: ContainerDep,
 ) -> UserResponse:
-    """Authenticate local credentials and issue signed HTTP-only session cookie."""
+    """Authenticate local credentials and issue 30-day sliding HTTP-only cookie."""
     user, token = container.auth_service.authenticate_password(payload.username, payload.password)
-    response.set_cookie(
-        key=AppConstants.AUTH_COOKIE_NAME,
-        value=token,
-        max_age=AppConstants.AUTH_SESSION_TTL_SEC,
-        httponly=True,
-        samesite="lax",
-        secure=is_https_request(request),
-        path="/",
-    )
+    _set_session_cookie(response, request, token)
     return UserResponse.from_record(user)
 
 
@@ -99,10 +122,13 @@ async def logout(response: Response) -> None:
 
 @router.get("/me", response_model=AuthStatusResponse)
 async def get_me(
+    request: Request,
+    response: Response,
     container: ContainerDep,
     principal: PrincipalDep,
 ) -> AuthStatusResponse:
-    """Return authenticated principal identity."""
+    """Return authenticated principal identity and slide session cookie expiry."""
+    _refresh_sliding_cookie(response, request, container, principal)
     svc = container.auth_service
     return AuthStatusResponse(
         auth_mode=svc.auth_mode,

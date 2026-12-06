@@ -6,13 +6,27 @@ Architectural Layer: Interface / Application Factory.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
+from fastapi.staticfiles import StaticFiles
 
 from app.config import AppConstants
 from app.web.container import WebAppContainer
 from app.web.dependencies import register_exception_handlers
-from app.web.routers import auth, cameras, events, health, providers, recordings, settings, streams
+from app.web.routers import (
+    auth,
+    cameras,
+    events,
+    health,
+    providers,
+    recordings,
+    settings,
+    streams,
+    ui,
+)
+
+_STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
 
 _SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
     ("X-Content-Type-Options", "nosniff"),
@@ -48,4 +62,6 @@ def create_web_app(container: WebAppContainer) -> FastAPI:
     app.include_router(recordings.router)
     app.include_router(settings.router)
     app.include_router(events.router)
+    app.include_router(ui.router)
+    app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
     return app

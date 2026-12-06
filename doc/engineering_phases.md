@@ -15,7 +15,7 @@
 | **Phase 0b** | Live Walking-Skeleton Spike & Foundation | Protocol, Media, QA | **LIVE-VERIFIED** (KP2P SD/HD + keepalive + Stage 1 TLS + SRT→`fMP4` + TrueCloud `list_v3` + Vault/DB @ 99.96% cov); 72h soak pending. |
 | **Phase 1** | Core Recorder Daemon, MediaMTX & Storage Safety | Protocol, Media, Storage, QA | **DONE & LIVE-VERIFIED** — All Phase 1 modules (`usb_guard`, `recording_indexer`, `retention_reaper`, `webhook_notifier`, `frame_queue`, `stream_worker`, `srt_publisher`, `recorder_ipc`, `recorder_manager`, `process_supervisor`, `bootstrap`, `segment_hook`, PID-1 entrypoints) verified @ 99.98% coverage (`ruff` + `mypy --strict` green) + live multi-cam & `SIGTERM` zero-corrupt-segment gate passed on `lab`. |
 | **Phase 2** | Hardened Backend (`nvr-web`), Auth & Export API | Backend, Security, QA | **DONE & LIVE-VERIFIED** — Full `nvr-web` FastAPI backend (`auth_service`, `provider_service`, `camera_service`, `stream_proxy`, `vod_service`, `zip_streamer`, `netsdk_client`, `settings_service`, `event_bus`, frozen schemas, all routers) verified @ **99.99% coverage** (`159 passed`, `ruff` + `mypy --strict` across 122 files) + live VOD (`206` Range, streaming ZIP, FFmpeg `-c copy` concat) & `SIGKILL(nvr-web)` crash-isolation gate passed on `lab`. |
-| **Phase 3** | MKV-Forge-Matched UI (`nvr-web`) | Frontend/UI-UX, QA | Responsive SPA (`1440px` & `390px`, Dark/Light, 6 accents, 85–125% scale) wired end-to-end with live WebRTC/HLS & settings. |
+| **Phase 3** | MKV-Forge-Matched UI (`nvr-web`) | Frontend/UI-UX, QA | **IN PROGRESS (Batch 3A Implemented)** — Cupertino design system (`frontend/input.css`, `tailwind.config.js`, `scripts/build_css.sh`), standalone PWA shell, 30-day sliding session & timezone onboarding, and Resizable/Maximizable/Closeable Live Widgets implemented; Batch 3B (Recordings Timeline/VOD, Telemetry Charts, Full Split Settings & Unified Per-Camera Sheet) next. |
 | **Phase 4** | Container Hardening, CI & Production Soak | DevOps, Security, QA | Non-root `read_only` container, pinned checksums, log rotation, GitHub Actions CI, 72h multi-cam production sign-off. |
 
 ---
@@ -171,10 +171,14 @@ Build the responsive, single-page **MKV-Forge-inspired UI** (`Alpine.js` + stati
 
 ### 2. Team Assignments & Deliverables
 
-#### A. Design System & Chrome (`frontend/input.css`, `tailwind.config.js`, `app/static/`)
-- Port exact MKV-Forge CSS variables (`--rgb-canvas/surface/elevated/inset`, 3-level `--rgb-text-*`, `--color-border-*`, `--shadow-*`, `--radius-*`), Dark/Light/System modes, 6 WCAG-AA accents, `85%–125%` font scale, Zero-FOUC inline `<script>` in `<head>`, `tabular-nums`, and component primitives (`.ui-panel`, `.ui-list-group`, `.ui-btn-*`, `.ui-segmented`, `.ui-tag`, `.ui-status-*`, `.ui-input`, `.ui-select`, `.ui-sheet`, `.ui-nav-item`).
-- Compile offline via `scripts/build_css.sh` (zero runtime CDN).
-- **Navigation Shell:**
+#### A. Design System & Chrome (`frontend/input.css`, `tailwind.config.js`, `app/static/`) — **BATCH 3A IMPLEMENTED**
+- Ported exact MKV-Forge semantic CSS variables (`--rgb-canvas/surface/elevated/inset`, 3-level `--rgb-text-*`, `--color-border-*`, `--shadow-sheet`, `--radius-*`), Dark `#09090B` / Light `#F4F4F5` / `System` modes, 6 WCAG-AA accents, `85%–125%` font scale, Zero-FOUC inline `<script>` in `<head>`, `tabular-nums`, `100dvh`, `overscroll-behavior-y: none`, `pb-safe`, `prefers-reduced-motion`, and canonical primitives (`.ui-panel`, `.ui-list-group`, `.ui-row`, `.ui-btn-*`, `.ui-segmented`, `.ui-tag`, `.ui-status-*`, `.ui-input`, `.ui-select`, `.ui-sheet`, `.ui-nav-item`).
+- Added offline asset build script `scripts/build_css.sh` (pinned Tailwind CSS `v3.4.17` + vendored Alpine.js `v3.14.8`, zero runtime CDN) plus standalone PWA `app/static/manifest.json` & vector `icon.svg`.
+- **Navigation Shell & View 0 / View 1 (`app/static/index.html`, `app/static/js/{constants,theme,api_client,layout_store,player,auth,app}.js`, `app/web/routers/ui.py`):**
+  - Desktop `220px` left rail + docked live recording/USB card + pinned user role & Sign Out footer; Mobile sticky translucent header (`44×44px` gear + `⋮` menu), top-docked SSE reconnect strip, and `pb-safe` bottom tab bar.
+  - First-run Onboarding (auto-detected browser timezone + Theme selector) & Sign-In with `autocomplete` hints and 30-day sliding `HttpOnly` cookie.
+  - Resizable (`compact`/`standard`/`wide` via `[↔]` or corner drag grip), `0 ms` in-place CSS Maximizable (`[⛶]` / double-click / `Esc`), Closeable (`[✕]` with `RTCPeerConnection` teardown & `[Undo]` toast), and `[Widgets (X/Y)]` Manager persisted in `localStorage["nvr_live_layout_v1"]`, plus default-muted single-focus audio, HEVC probe + `Switch to H.264 Compat`, `Paused for Mobile App (MM:SS)` full-width bar, and Add Camera `.ui-sheet`.
+  - Automated contract & integration tests added in `tests/ui/test_phase3_batch3a_ui.py`.
   - Desktop (`>= 768px`): `220px` fixed sidebar (**Live**, **Recordings**, **Telemetry**, docked active recording/disk widget, footer with version, user role badge, Sign-Out).
   - Mobile (`< 768px`): Sticky header (Brand + Settings gear + 3-dot quick actions) + fixed bottom tab bar (`44×44px` touch targets, `pb-safe`).
 

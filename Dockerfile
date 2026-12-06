@@ -52,6 +52,7 @@ RUN pip install --no-cache-dir --upgrade pip \
 
 COPY app/ ./app/
 COPY spike/ ./spike/
+RUN test -s app/static/css/app.css && test -s app/static/js/vendor/alpine.min.js
 
 # ---------------------------------------------------------------------------
 # Test / Verification stage (Phase 0b+ pytest, coverage, ruff, mypy)

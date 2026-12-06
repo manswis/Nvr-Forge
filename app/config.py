@@ -297,7 +297,8 @@ class AppConstants:
     WEB_LOOPBACK_HOSTS: tuple[str, ...] = ("127.0.0.1", "::1", "localhost")
     WEB_RECORDER_IPC_TIMEOUT_SEC: float = 3.0
     AUTH_COOKIE_NAME: str = "nvr_session"
-    AUTH_SESSION_TTL_SEC: int = 7 * 86400
+    AUTH_SESSION_TTL_SEC: int = 30 * 86400
+    AUTH_SESSION_SLIDING_WINDOW_SEC: int = 15 * 86400
     AUTH_MIN_PASSWORD_LEN: int = 8
     AUTH_MAX_PASSWORD_LEN: int = 128
     AUTH_USERNAME_MIN_LEN: int = 3

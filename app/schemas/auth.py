@@ -26,12 +26,13 @@ class AuthStatusResponse(BaseModel):
 
 
 class BootstrapAdminRequest(BaseModel):
-    """Initial first-run administrator creation payload."""
+    """Initial first-run administrator creation payload with optional auto-detected timezone."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     username: str
     password: str
+    timezone: str = "UTC"
 
 
 class LoginRequest(BaseModel):

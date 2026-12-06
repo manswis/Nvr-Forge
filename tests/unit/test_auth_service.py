@@ -145,6 +145,11 @@ def test_auth_service_bootstrap_rbac_users_api_keys_and_no_auth_policy(tmp_path:
     assert authed_user.id == admin.id
     admin_principal = svc.authenticate_session_cookie(cookie)
     assert admin_principal.role == UserRole.ADMIN
+    refreshed = svc.issue_session_for_principal(admin_principal)
+    assert refreshed is not None
+    assert svc.authenticate_session_cookie(refreshed).user_id == admin.id
+    ghost_principal = AuthPrincipal("deleted_id", "ghost", UserRole.VIEWER, "cookie")
+    assert svc.issue_session_for_principal(ghost_principal) is None
     bad_creds = (
         ("", "AdminPass123"),
         ("admin", ""),

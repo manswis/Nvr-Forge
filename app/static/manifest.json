@@ -1,0 +1,19 @@
+{
+  "name": "NVR Forge",
+  "short_name": "NVR Forge",
+  "description": "Self-hosted local NVR for TrueCloud, KP2P, and LAN RTSP cameras.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#09090B",
+  "theme_color": "#09090B",
+  "icons": [
+    {
+      "src": "/static/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

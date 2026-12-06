@@ -52,6 +52,7 @@ services:
       PYTHONDONTWRITEBYTECODE: "1"
     volumes:
       - ./app:/app/app:ro
+      - ./frontend:/app/frontend:ro
       - ./spike:/app/spike:ro
       - ./tests:/app/tests:ro
       - ./pyproject.toml:/app/pyproject.toml:ro

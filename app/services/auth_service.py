@@ -298,6 +298,13 @@ class AuthService:
             auth_method="cookie",
         )
 
+    def issue_session_for_principal(self, principal: AuthPrincipal) -> str | None:
+        """Issue a refreshed sliding session cookie token for an existing authenticated user."""
+        live_user = self._auth_repo.get_user_by_id(principal.user_id)
+        if live_user is None:
+            return None
+        return self._signer.issue_token(live_user, self._clock.now_epoch_sec())
+
     def authenticate_api_key(self, raw_key: str) -> AuthPrincipal:
         """Verify ``nvr_...`` Bearer API key against SHA-256 hash store and revocation state."""
         cleaned = raw_key.strip()
