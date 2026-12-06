@@ -222,7 +222,39 @@ async def test_mediamtx_control_client_upsert_patch_delete_list_and_errors() -> 
         "source": "rtsp://admin:pw@192.168.1.50:554/s1",
         "sourceOnDemand": False,
         "rtspTransport": "tcp",
+        "record": True,
         "recordSegmentDuration": "600s",
+    }
+
+    # Phase R3: record_enabled=False & source_on_demand=True on both YAML render and upsert API
+    r3_yaml = render_mediamtx_config(
+        ["c1", "c2"],
+        "boot-secret",
+        pull_sources={"c2": "rtsp://admin:pw@192.168.1.50:554/s1"},
+        camera_record_enabled={"c1": False, "c2": False},
+        camera_source_on_demand={"c2": True},
+    )
+    assert "    record: no\n" in r3_yaml
+    assert "    sourceOnDemand: yes\n" in r3_yaml
+    assert (
+        f"    sourceOnDemandCloseAfter: {AppConstants.MEDIAMTX_SOURCE_ON_DEMAND_CLOSE_AFTER}\n"
+        in r3_yaml
+    )
+
+    http_r3 = FakeMediaMtxHttp([(200, "{}")] * 3)
+    client_r3 = MediaMtxControlClient("boot-secret", http_client=http_r3)
+    await client_r3.upsert_camera_paths(
+        "c2",
+        pull_rtsp_url="rtsp://admin:pw@192.168.1.50:554/s1",
+        record_enabled=False,
+        source_on_demand=True,
+    )
+    assert http_r3.calls[0][2] == {
+        "source": "rtsp://admin:pw@192.168.1.50:554/s1",
+        "sourceOnDemand": True,
+        "rtspTransport": "tcp",
+        "record": False,
+        "sourceOnDemandCloseAfter": AppConstants.MEDIAMTX_SOURCE_ON_DEMAND_CLOSE_AFTER,
     }
 
     # Error matrix across patch, 404->add, delete, and list_paths

@@ -17,7 +17,9 @@ from app.domain.enums import (
     CameraDriver,
     CameraEventType,
     CameraSessionOutcome,
+    RecordingMode,
     StreamProfile,
+    WorkerState,
 )
 from app.domain.errors import (
     MediaServerError,
@@ -36,11 +38,13 @@ from app.domain.interfaces import (
 from app.domain.models import (
     AlertMessage,
     CameraRecord,
+    EffectiveCameraState,
     ReconcileSummary,
     RetentionPolicy,
     RetentionRunSummary,
     WebhookTarget,
 )
+from app.domain.schedule import compute_effective_state
 from app.services.kp2p.ngw_locator import NgwRelayLocator
 from app.services.kp2p.srt_publisher import FfmpegSrtPublisher
 from app.services.kp2p.stream_worker import CameraStreamWorker, compute_startup_jitter_sec
@@ -64,6 +68,53 @@ _DEFAULT_RECONCILE_INTERVAL_SEC = 300.0
 _DEFAULT_RETENTION_INTERVAL_SEC = 60.0
 _DEFAULT_RTSP_POLL_INTERVAL_SEC = 10.0
 logger = logging.getLogger(__name__)
+
+
+def _is_in_preroll(camera: CameraRecord, eff: EffectiveCameraState, now_utc: datetime) -> bool:
+    """Return True when a scheduled camera is within ``SCHEDULE_PREROLL_SEC`` of window start."""
+    if camera.recording_mode != RecordingMode.SCHEDULED.value or eff.should_record:
+        return False
+    if eff.next_transition_utc is None:
+        return False
+    delta_sec = (eff.next_transition_utc - now_utc).total_seconds()
+    return 0.0 <= delta_sec <= AppConstants.SCHEDULE_PREROLL_SEC
+
+
+def _count_path_readers(paths_payload: dict[str, object], camera_id: str) -> int:
+    """Sum external viewer readers across ``cam_<id>``, ``_audio``, and ``_live`` paths.
+
+    Ignores internal ``rtspSession`` readers on the raw ``cam_<id>`` path (loopback FFmpeg
+    republishers for ``_audio``/``_live`` and snapshot captures) so closing a browser tab
+    does not self-extend the on-demand lease during ``runOnDemandCloseAfter``.
+    """
+    raw = f"{AppConstants.MEDIAMTX_PATH_PREFIX}{camera_id}"
+    watched = {
+        raw,
+        f"{raw}{AppConstants.MEDIAMTX_AUDIO_SUFFIX}",
+        f"{raw}{AppConstants.MEDIAMTX_LIVE_SUFFIX}",
+    }
+    items = paths_payload.get("items")
+    if not isinstance(items, list):
+        return 0
+    total = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        if name not in watched:
+            continue
+        readers = item.get("readers")
+        if not isinstance(readers, list):
+            continue
+        for reader in readers:
+            if (
+                name == raw
+                and isinstance(reader, dict)
+                and str(reader.get("type", "")) == "rtspSession"
+            ):
+                continue
+            total += 1
+    return total
 
 
 class _WorkerTelemetrySink:
@@ -176,6 +227,7 @@ class RecorderManager:
         reconcile_interval_sec: float = _DEFAULT_RECONCILE_INTERVAL_SEC,
         retention_interval_sec: float = _DEFAULT_RETENTION_INTERVAL_SEC,
         rtsp_poll_interval_sec: float = _DEFAULT_RTSP_POLL_INTERVAL_SEC,
+        scheduler_interval_sec: float = AppConstants.LIVE_ON_DEMAND_KEEPALIVE_POLL_SEC,
         rpc_channels: dict[str, InBandRpcChannel] | None = None,
     ) -> None:
         self._camera_repo = camera_repo
@@ -193,13 +245,21 @@ class RecorderManager:
         self._deadman_url = deadman_url
         self._ipc_socket_path = ipc_socket_path
         self._sleep = sleep_fn or asyncio.sleep
+        self._custom_sleep = sleep_fn is not None
         self._watchdog_interval_sec = watchdog_interval_sec
         self._reconcile_interval_sec = reconcile_interval_sec
         self._retention_interval_sec = retention_interval_sec
         self._rtsp_poll_interval_sec = rtsp_poll_interval_sec
+        self._scheduler_interval_sec = scheduler_interval_sec
 
         self._workers: dict[str, CameraStreamWorker] = {}
         self._camera_tasks: dict[str, asyncio.Task[None]] = {}
+        self._camera_stop_events: dict[str, asyncio.Event] = {}
+        self._camera_wake_events: dict[str, asyncio.Event] = {}
+        self._last_should_record: dict[str, bool] = {}
+        self._applied_record: dict[str, bool] = {}
+        self._applied_source_on_demand: dict[str, bool] = {}
+        self._last_alert_mono: dict[tuple[str, str], float] = {}
         self._tasks: list[asyncio.Task[None]] = []
         self._rpc_channels: dict[str, InBandRpcChannel] = (
             rpc_channels if rpc_channels is not None else {}
@@ -230,6 +290,39 @@ class RecorderManager:
             return cfg.sub_rtsp_url
         return cfg.main_rtsp_url
 
+    def _now_utc(self) -> datetime:
+        """Return current UTC datetime derived from injected monotonic/epoch Clock."""
+        return datetime.fromtimestamp(self._clock.now_epoch_sec(), tz=UTC)
+
+    def _emit_rate_limited_event(
+        self,
+        camera_id: str,
+        event_type: str,
+        detail: str,
+        *,
+        audit: bool = False,
+    ) -> bool:
+        """Emit deduplicated event (and optional audit entry) bounded by cooldown."""
+        now_mono = self._clock.monotonic()
+        key = (camera_id, event_type)
+        last = self._last_alert_mono.get(key)
+        if last is not None and (now_mono - last) < AppConstants.DEGRADED_AUDIT_COOLDOWN_SEC:
+            return False
+        self._last_alert_mono[key] = now_mono
+        ts = self._now_utc().strftime("%Y-%m-%dT%H:%M:%SZ")
+        self._event_repo.append_event(
+            ts_utc=ts, camera_id=camera_id, event_type=event_type, detail=detail
+        )
+        if audit:
+            self._event_repo.append_audit(
+                ts_utc=ts,
+                actor="nvr-recorder",
+                action=f"scheduler.{event_type}",
+                target=f"camera:{camera_id}",
+                detail=detail,
+            )
+        return True
+
     async def sync_cameras_from_db(self) -> list[str]:
         """Load enabled cameras, configure MediaMTX paths, and synchronize worker registry."""
         enabled_cams = [cam for cam in self._camera_repo.list_all() if cam.enabled]
@@ -237,28 +330,65 @@ class RecorderManager:
 
         for stale_id in list(self._workers):
             if stale_id not in active_ids:
+                self._camera_stop_events.pop(stale_id, asyncio.Event()).set()
+                self._camera_wake_events.pop(stale_id, asyncio.Event()).set()
+                self._last_should_record.pop(stale_id, None)
+                self._applied_record.pop(stale_id, None)
+                self._applied_source_on_demand.pop(stale_id, None)
                 self._workers[stale_id].stop()
                 del self._workers[stale_id]
 
+        now_utc = self._now_utc()
+        now_mono = self._clock.monotonic()
         for cam in enabled_cams:
             pull_url: str | None = None
             if cam.driver == CameraDriver.RTSP.value:
                 pull_url = self._decrypt_rtsp_pull_url(cam, StreamProfile(cam.default_stream))
+            existing = self._workers.get(cam.id)
+            eff = compute_effective_state(
+                cam,
+                existing.telemetry() if existing is not None else None,
+                self._storage_healthy,
+                now_utc,
+                now_mono,
+            )
+            want_record = eff.should_record and self._storage_healthy
+            # Defer RTSP sourceOnDemand=True on existing paths until readers == 0 (Phase R0).
+            if cam.driver == CameraDriver.RTSP.value:
+                init_sod = (
+                    (not want_record)
+                    if existing is None
+                    else self._applied_source_on_demand.get(cam.id, False)
+                )
+            else:
+                init_sod = False
             try:
                 await self._mediamtx.upsert_camera_paths(
                     cam.id,
                     pull_rtsp_url=pull_url,
                     segment_sec_override=cam.segment_sec_override,
+                    record_enabled=want_record,
+                    source_on_demand=init_sod,
                 )
             except MediaServerError:
                 pass
-            if cam.id not in self._workers:
-                self._workers[cam.id] = CameraStreamWorker(
+            if existing is None:
+                worker = CameraStreamWorker(
                     camera=cam,
                     camera_repo=self._camera_repo,
                     event_repo=self._event_repo,
                     clock=self._clock,
                 )
+                self._workers[cam.id] = worker
+                self._camera_stop_events[cam.id] = asyncio.Event()
+                self._camera_wake_events[cam.id] = asyncio.Event()
+            else:
+                worker = existing
+                worker.update_camera(cam)
+            self._applied_record[cam.id] = want_record
+            self._applied_source_on_demand[cam.id] = init_sod
+            self._last_should_record[cam.id] = eff.should_record
+            worker.mark_recording_enabled(want_record)
 
         return [cam.id for cam in enabled_cams]
 
@@ -281,7 +411,117 @@ class RecorderManager:
                 existing = self._camera_tasks.get(cid)
                 if existing is None or existing.done():
                     self._camera_tasks[cid] = asyncio.create_task(self._camera_loop(cid, 0.0))
+        await self.run_scheduler_tick_once()
         return cam_ids
+
+    async def _reconcile_camera_policy(
+        self,
+        camera_id: str,
+        worker: CameraStreamWorker,
+        paths_payload: dict[str, object],
+        now_utc: datetime,
+        now_mono: float,
+    ) -> bool:
+        """Apply schedule, pre-roll, on-demand keepalive, and Phase R0 hot-patch for one camera."""
+        eff = compute_effective_state(
+            worker.camera, worker.telemetry(), self._storage_healthy, now_utc, now_mono
+        )
+        if eff.degraded_reason is not None:
+            self._emit_rate_limited_event(
+                camera_id,
+                f"degraded_{eff.degraded_reason}",
+                f"Fail-safe continuous recording active ({eff.degraded_reason})",
+                audit=True,
+            )
+
+        prev_rec = self._last_should_record.get(camera_id)
+        self._last_should_record[camera_id] = eff.should_record
+        if (
+            prev_rec is True
+            and not eff.should_record
+            and worker.camera.recording_mode == RecordingMode.SCHEDULED.value
+            and worker.camera.enabled
+            and not worker.is_paused()
+        ):
+            self._event_repo.append_event(
+                ts_utc=now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                camera_id=camera_id,
+                event_type=CameraEventType.SCHEDULE_WINDOW_END.value,
+                detail="Scheduled recording window ended",
+            )
+
+        readers = _count_path_readers(paths_payload, camera_id)
+        if readers > 0:
+            worker.grant_live_lease(AppConstants.LIVE_ON_DEMAND_GRACE_SEC)
+
+        want_record = eff.should_record and self._storage_healthy
+        in_preroll = _is_in_preroll(worker.camera, eff, now_utc)
+        want_stream = (
+            worker.camera.enabled
+            and not worker.is_paused()
+            and (want_record or in_preroll or worker.has_active_live_lease())
+        )
+
+        if worker.camera.driver == CameraDriver.RTSP.value:
+            # Phase R0 Verified Rule: never flip sourceOnDemand=True while viewers are attached.
+            want_sod = (not want_record) and (readers == 0)
+            if (
+                self._applied_record.get(camera_id) != want_record
+                or self._applied_source_on_demand.get(camera_id) != want_sod
+            ):
+                try:
+                    await self._mediamtx.patch_path_recording(
+                        camera_id,
+                        record=want_record,
+                        source_on_demand=want_sod,
+                        source_on_demand_close_after=(
+                            AppConstants.MEDIAMTX_SOURCE_ON_DEMAND_CLOSE_AFTER
+                            if want_sod
+                            else None
+                        ),
+                    )
+                    self._applied_record[camera_id] = want_record
+                    self._applied_source_on_demand[camera_id] = want_sod
+                    worker.mark_recording_enabled(want_record)
+                except MediaServerError:
+                    pass
+            return want_stream
+
+        if self._applied_record.get(camera_id) != want_record:
+            try:
+                await self._mediamtx.patch_path_recording(camera_id, record=want_record)
+                self._applied_record[camera_id] = want_record
+                worker.mark_recording_enabled(want_record)
+            except MediaServerError:
+                pass
+
+        stop_ev = self._camera_stop_events.setdefault(camera_id, asyncio.Event())
+        wake_ev = self._camera_wake_events.setdefault(camera_id, asyncio.Event())
+        if want_stream:
+            stop_ev.clear()
+            wake_ev.set()
+        else:
+            stop_ev.set()
+        return want_stream
+
+    async def run_scheduler_tick_once(self) -> dict[str, bool]:
+        """Run one isolated scheduler + shared `/v3/paths/list` reader-keepalive tick."""
+        try:
+            paths_payload = await self._mediamtx.list_paths()
+        except MediaServerError:
+            paths_payload = {}
+
+        now_utc = self._now_utc()
+        now_mono = self._clock.monotonic()
+        decisions: dict[str, bool] = {}
+        for cid, worker in list(self._workers.items()):
+            try:
+                decisions[cid] = await self._reconcile_camera_policy(
+                    cid, worker, paths_payload, now_utc, now_mono
+                )
+            except Exception as exc:  # noqa: BLE001  # isolate per-camera failures (§3.3)
+                logger.warning("Scheduler tick isolated error for camera=%s: %s", cid, exc)
+        return decisions
 
     async def run_storage_watchdog_once(self) -> bool:
         """Check USB storage health, alerting and pausing ingest on failure."""
@@ -310,23 +550,60 @@ class RecorderManager:
     async def run_camera_cycle(self, camera_id: str) -> float | None:
         """Execute one ingest/health step for ``camera_id`` returning next wait seconds or None."""
         worker = self.worker_for(camera_id)
-        if not self._storage_healthy or worker.is_paused() or worker.is_monthly_cap_exceeded():
+        if worker.is_paused() or worker.is_monthly_cap_exceeded():
+            return _PAUSED_POLL_SEC
+        if not self._storage_healthy and not worker.has_active_live_lease():
             return _PAUSED_POLL_SEC
 
         worker.check_hd_auto_revert()
         cam = worker.camera
+        now_utc = self._now_utc()
+        eff = compute_effective_state(
+            cam, worker.telemetry(), self._storage_healthy, now_utc, self._clock.monotonic()
+        )
+        want_record = eff.should_record and self._storage_healthy
+        in_preroll = _is_in_preroll(cam, eff, now_utc)
+        want_stream = cam.enabled and (want_record or in_preroll or worker.has_active_live_lease())
+
         if cam.driver == CameraDriver.RTSP.value:
             try:
                 paths_payload = await self._mediamtx.list_paths()
-                worker.evaluate_rtsp_path_health(paths_payload)
+                worker.evaluate_rtsp_path_health(paths_payload, allow_idle=not want_record)
             except MediaServerError:
-                worker.evaluate_rtsp_path_health({})
+                worker.evaluate_rtsp_path_health({}, allow_idle=not want_record)
             return self._rtsp_poll_interval_sec
 
+        if not want_stream:
+            worker.mark_idle()
+            return AppConstants.SCHEDULE_IDLE_POLL_SEC
+
+        cam_stop = self._camera_stop_events.setdefault(camera_id, asyncio.Event())
+        cam_stop.clear()
+        worker.set_connecting()
         password = self._vault.decrypt(cam.password_enc)
         profile = StreamProfile(worker.telemetry().active_stream)
-        outcome = await self._session_runner(cam, password, profile, worker, self._stop_event)
-        return worker.handle_session_outcome(outcome)
+        outcome = await self._session_runner(cam, password, profile, worker, cam_stop)
+        delay = worker.handle_session_outcome(outcome)
+        if cam.recording_mode == RecordingMode.SCHEDULED.value and (
+            eff.should_record or in_preroll
+        ):
+            if outcome in (CameraSessionOutcome.SLOT_BUSY, CameraSessionOutcome.PLACEHOLDER_BUSY):
+                self._emit_rate_limited_event(
+                    camera_id,
+                    CameraEventType.SCHEDULE_MISSED_BUSY.value,
+                    "Scheduled recording delayed: camera slot busy (mobile app active)",
+                )
+            elif outcome in (
+                CameraSessionOutcome.CAMERA_OFFLINE,
+                CameraSessionOutcome.STREAM_STALLED,
+                CameraSessionOutcome.PROTOCOL_ERROR,
+            ):
+                self._emit_rate_limited_event(
+                    camera_id,
+                    CameraEventType.SCHEDULE_MISSED_OFFLINE.value,
+                    f"Scheduled recording missed: {outcome.value}",
+                )
+        return delay
 
     def run_reconcile_once(self) -> ReconcileSummary:
         """Run one RecordingIndexer orphan/sidecar reconciliation across all configured cameras."""
@@ -337,9 +614,9 @@ class RecorderManager:
         return self._reaper.run_once(self._camera_repo.list_all(), self._retention_policy)
 
     async def run_maintenance_once(self) -> tuple[ReconcileSummary, RetentionRunSummary, bool]:
-        """Run reconciliation, retention, and optional dead-man ping."""
-        reconcile = self.run_reconcile_once()
-        reap = self.run_retention_once()
+        """Run reconciliation, retention (off event loop), and optional dead-man ping."""
+        reconcile = await asyncio.to_thread(self.run_reconcile_once)
+        reap = await asyncio.to_thread(self.run_retention_once)
         deadman_ok = (
             await self._notifier.ping_deadman(self._deadman_url)
             if self._deadman_url is not None
@@ -353,6 +630,7 @@ class RecorderManager:
         async def _health(_params: dict[str, object]) -> dict[str, object]:
             return {
                 "storage_healthy": self._storage_healthy,
+                "now_mono": self._clock.monotonic(),
                 "workers": {cid: asdict(w.telemetry()) for cid, w in self._workers.items()},
             }
 
@@ -381,6 +659,8 @@ class RecorderManager:
                     cid,
                     pull_rtsp_url=pull_url,
                     segment_sec_override=worker.camera.segment_sec_override,
+                    record_enabled=self._applied_record.get(cid, True),
+                    source_on_demand=self._applied_source_on_demand.get(cid, False),
                 )
             return {"camera_id": cid, "active_stream": int(profile)}
 
@@ -393,19 +673,49 @@ class RecorderManager:
             expected_sec = (
                 worker.camera.segment_sec_override or AppConstants.DEFAULT_SEGMENT_SEC
             )
-            res = self._indexer.index_segment(
+            res = await asyncio.to_thread(
+                self._indexer.index_segment,
                 camera_id=cid,
                 file_path=Path(file_path),
                 stream_type=worker.telemetry().active_stream,
                 expected_segment_sec=expected_sec,
             )
+            if res.clip is not None:
+                worker.mark_segment_written()
             return {"action": res.action, "clip_id": res.clip.id if res.clip else None}
 
+        async def _request_live(params: dict[str, object]) -> dict[str, object]:
+            cid = str(params.get("camera_id", "")).strip()
+            worker = self.worker_for(cid)
+            if worker.is_paused():
+                return {
+                    "camera_id": cid,
+                    "status": "paused",
+                    "lease_until_mono": worker.live_lease_until_mono,
+                }
+            if worker.telemetry().state == WorkerState.SLOT_BUSY:
+                return {
+                    "camera_id": cid,
+                    "status": "busy",
+                    "lease_until_mono": worker.live_lease_until_mono,
+                }
+            deadline = worker.grant_live_lease(AppConstants.LIVE_ON_DEMAND_INITIAL_LEASE_SEC)
+            self._camera_stop_events.setdefault(cid, asyncio.Event()).clear()
+            self._camera_wake_events.setdefault(cid, asyncio.Event()).set()
+            status = "live" if worker.telemetry().state == WorkerState.STREAMING else "waking"
+            return {"camera_id": cid, "status": status, "lease_until_mono": deadline}
+
+        async def _release_live(params: dict[str, object]) -> dict[str, object]:
+            cid = str(params.get("camera_id", "")).strip()
+            worker = self.worker_for(cid)
+            deadline = worker.clamp_live_lease(AppConstants.LIVE_ON_DEMAND_GRACE_SEC)
+            return {"camera_id": cid, "lease_until_mono": deadline}
+
         async def _reconcile_now(_params: dict[str, object]) -> dict[str, object]:
-            return asdict(self.run_reconcile_once())
+            return asdict(await asyncio.to_thread(self.run_reconcile_once))
 
         async def _reap_now(_params: dict[str, object]) -> dict[str, object]:
-            return asdict(self.run_retention_once())
+            return asdict(await asyncio.to_thread(self.run_retention_once))
 
         async def _reload_cameras(_params: dict[str, object]) -> dict[str, object]:
             return {"active_camera_ids": await self.reload_cameras()}
@@ -440,7 +750,21 @@ class RecorderManager:
             "reap_now": _reap_now,
             "reload_cameras": _reload_cameras,
             "setup_rpc": _setup_rpc,
+            "request_live": _request_live,
+            "release_live": _release_live,
         }
+
+    async def _wait_camera_delay(self, camera_id: str, delay: float) -> None:
+        """Sleep up to ``delay`` seconds, waking immediately if ``request_live`` triggers."""
+        wake_ev = self._camera_wake_events.get(camera_id)
+        if self._custom_sleep or wake_ev is None:
+            await self._sleep(delay)
+            return
+        try:
+            await asyncio.wait_for(wake_ev.wait(), timeout=delay)
+        except TimeoutError:
+            return
+        wake_ev.clear()
 
     async def _camera_loop(self, camera_id: str, startup_delay: float) -> None:
         if startup_delay > 0.0:
@@ -453,13 +777,17 @@ class RecorderManager:
             if delay is None:
                 return
             if delay > 0.0 and not self._stop_event.is_set():
-                await self._sleep(delay)
+                await self._wait_camera_delay(camera_id, delay)
 
     async def _periodic_loop(
         self,
         interval_sec: float,
         action: Callable[[], Awaitable[object]],
+        *,
+        initial_delay: bool = False,
     ) -> None:
+        if initial_delay and not self._stop_event.is_set():
+            await self._sleep(interval_sec)
         while not self._stop_event.is_set():
             await action()
             if not self._stop_event.is_set():
@@ -475,7 +803,7 @@ class RecorderManager:
 
         await self.run_storage_watchdog_once()
         if self._storage_healthy:
-            self.run_reconcile_once()
+            await asyncio.to_thread(self.run_reconcile_once)
         cam_ids = await self.sync_cameras_from_db()
 
         total = max(1, len(cam_ids))
@@ -490,7 +818,16 @@ class RecorderManager:
         )
         self._tasks.append(
             asyncio.create_task(
-                self._periodic_loop(self._retention_interval_sec, self.run_maintenance_once)
+                self._periodic_loop(
+                    self._retention_interval_sec,
+                    self.run_maintenance_once,
+                    initial_delay=True,
+                )
+            )
+        )
+        self._tasks.append(
+            asyncio.create_task(
+                self._periodic_loop(self._scheduler_interval_sec, self.run_scheduler_tick_once)
             )
         )
 
@@ -498,6 +835,10 @@ class RecorderManager:
         """Signal graceful stop, cancel background tasks, drain workers, and close UDS IPC."""
         self._running = False
         self._stop_event.set()
+        for stop_ev in self._camera_stop_events.values():
+            stop_ev.set()
+        for wake_ev in self._camera_wake_events.values():
+            wake_ev.set()
         all_tasks = list(self._tasks) + list(self._camera_tasks.values())
         for task in all_tasks:
             task.cancel()

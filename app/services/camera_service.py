@@ -41,6 +41,7 @@ from app.domain.models import AuthPrincipal, CameraRecord, RtspSourceConfig
 from app.domain.schedule import (
     ScheduleInterval,
     WeeklySchedule,
+    compute_effective_state,
     parse_schedule_json,
     serialize_schedule_json,
 )
@@ -667,10 +668,18 @@ class CameraService:
             return
         try:
             if camera.enabled:
+                now_utc = datetime.fromtimestamp(self._clock.now_epoch_sec(), tz=UTC)
+                eff = compute_effective_state(
+                    camera, None, True, now_utc, self._clock.monotonic()
+                )
                 await self._mediamtx.upsert_camera_paths(
                     camera.id,
                     pull_rtsp_url=pull_url,
                     segment_sec_override=camera.segment_sec_override,
+                    record_enabled=eff.should_record,
+                    source_on_demand=(
+                        camera.driver == CameraDriver.RTSP.value and not eff.should_record
+                    ),
                 )
             else:
                 await self._mediamtx.delete_camera_paths(camera.id)

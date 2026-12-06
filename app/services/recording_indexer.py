@@ -205,12 +205,21 @@ class RecordingIndexer:
             raise ValidationError(f"Clip path escapes recordings root: {file_path}")
         return candidate
 
+    def _clip_id_for_resolved(self, resolved: Path) -> str:
+        """Compute deterministic SHA-256 clip ID from canonical path under recordings root."""
+        rel_posix = resolved.relative_to(self._recordings_root.resolve()).as_posix()
+        return hashlib.sha256(rel_posix.encode("utf-8")).hexdigest()[
+            : AppConstants.CLIP_ID_HASH_HEX_LEN
+        ]
+
     def index_segment(
         self,
         camera_id: str,
         file_path: Path,
         stream_type: int = int(StreamProfile.SUB_SD),
         expected_segment_sec: int = AppConstants.DEFAULT_SEGMENT_SEC,
+        *,
+        skip_if_unchanged: bool = False,
     ) -> IndexResult:
         """Inspect and register one finished segment, deleting 0B or sub-1s corrupt artifacts."""
         clean_cam_id = camera_id.strip()
@@ -230,6 +239,17 @@ class RecordingIndexer:
             resolved.unlink(missing_ok=True)
             return IndexResult(None, "deleted_empty", f"Deleted 0B artifact: {resolved.name}")
 
+        clip_id = self._clip_id_for_resolved(resolved)
+        is_locked = sidecar_path_for_clip(resolved).is_file()
+        if skip_if_unchanged:
+            existing = self._repo.get_by_id(clip_id)
+            if (
+                existing is not None
+                and existing.size_bytes == size_bytes
+                and existing.is_locked == is_locked
+            ):
+                return IndexResult(existing, "already_indexed", f"Unchanged {resolved.name}")
+
         probed = self._prober.probe(resolved)
         if probed is None or probed.duration_sec < AppConstants.CLIP_MIN_VALID_DURATION_SEC:
             resolved.unlink(missing_ok=True)
@@ -241,17 +261,12 @@ class RecordingIndexer:
 
         start_dt = parse_segment_start_utc(resolved)
         end_dt = start_dt + timedelta(seconds=probed.duration_sec)
-        is_locked = sidecar_path_for_clip(resolved).is_file()
         complete_threshold = expected_segment_sec * AppConstants.CLIP_COMPLETE_DURATION_RATIO
         status = (
             RecordingStatus.COMPLETE.value
             if probed.duration_sec >= complete_threshold
             else RecordingStatus.PARTIAL.value
         )
-        rel_posix = resolved.relative_to(self._recordings_root.resolve()).as_posix()
-        clip_id = hashlib.sha256(rel_posix.encode("utf-8")).hexdigest()[
-            : AppConstants.CLIP_ID_HASH_HEX_LEN
-        ]
         clip = RecordingClip(
             id=clip_id,
             camera_id=clean_cam_id,
@@ -293,6 +308,7 @@ class RecordingIndexer:
                     file_path=mp4_file,
                     stream_type=cam.default_stream,
                     expected_segment_sec=expected_sec,
+                    skip_if_unchanged=True,
                 )
                 if result.clip is not None:
                     indexed += 1

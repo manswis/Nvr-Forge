@@ -98,11 +98,70 @@ class CameraStreamWorker:
         self._hd_revert_deadline_mono: float | None = None
         self._pause_deadline_mono: float | None = None
         self._persisted_paused_until_utc: str | None = camera.paused_until_utc
+        self._live_lease_until_mono: float = 0.0
+        self._recording_started_mono: float | None = None
+        self._last_segment_write_mono: float | None = None
+        self._mediamtx_recording: bool = False
 
     @property
     def camera(self) -> CameraRecord:
         """Return associated CameraRecord."""
         return self._camera
+
+    def update_camera(self, camera: CameraRecord) -> None:
+        """Hot-refresh immutable CameraRecord fields while preserving live worker telemetry."""
+        self._camera = camera
+
+    @property
+    def live_lease_until_mono(self) -> float:
+        """Return monotonic deadline keeping an on-demand viewer stream alive."""
+        return self._live_lease_until_mono
+
+    def grant_live_lease(
+        self,
+        duration_sec: float = AppConstants.LIVE_ON_DEMAND_INITIAL_LEASE_SEC,
+    ) -> float:
+        """Extend monotonic on-demand live lease monotonically and return new deadline."""
+        target = self._clock.monotonic() + max(0.0, duration_sec)
+        self._live_lease_until_mono = max(self._live_lease_until_mono, target)
+        return self._live_lease_until_mono
+
+    def clamp_live_lease(
+        self,
+        grace_sec: float = AppConstants.LIVE_ON_DEMAND_GRACE_SEC,
+    ) -> float:
+        """Clamp active on-demand live lease to at most ``now + grace_sec`` on teardown."""
+        ceiling = self._clock.monotonic() + max(0.0, grace_sec)
+        self._live_lease_until_mono = min(self._live_lease_until_mono, ceiling)
+        return self._live_lease_until_mono
+
+    def has_active_live_lease(self) -> bool:
+        """Return True while an active viewer lease keeps this camera awake."""
+        return self._clock.monotonic() < self._live_lease_until_mono
+
+    def set_connecting(self) -> None:
+        """Mark worker as CONNECTING while establishing a new KP2P/SRT stream."""
+        self._state = WorkerState.CONNECTING
+
+    def mark_idle(self) -> None:
+        """Transition worker to sleeping IDLE (on-demand or outside recording schedule)."""
+        self._state = WorkerState.IDLE
+        self._recording_started_mono = None
+        self._mediamtx_recording = False
+
+    def mark_recording_enabled(self, enabled: bool) -> None:
+        """Record observed MediaMTX path ``record: yes/no`` state for truthful REC reporting."""
+        if enabled:
+            if self._recording_started_mono is None:
+                self._recording_started_mono = self._clock.monotonic()
+            self._mediamtx_recording = True
+        else:
+            self._recording_started_mono = None
+            self._mediamtx_recording = False
+
+    def mark_segment_written(self) -> None:
+        """Record monotonic timestamp of a freshly indexed fMP4 segment write."""
+        self._last_segment_write_mono = self._clock.monotonic()
 
     @property
     def frame_queue(self) -> BoundedIdrFrameQueue:
@@ -306,24 +365,32 @@ class CameraStreamWorker:
         )
         return delay
 
-    def evaluate_rtsp_path_health(self, mediamtx_paths_payload: dict[str, object]) -> bool:
+    def evaluate_rtsp_path_health(
+        self,
+        mediamtx_paths_payload: dict[str, object],
+        *,
+        allow_idle: bool = False,
+    ) -> bool:
         """Inspect MediaMTX ``/v3/paths/list`` JSON for native RTSP pull path readiness."""
         expected_name = f"{AppConstants.MEDIAMTX_PATH_PREFIX}{self._camera.id}"
+        fallback_state = WorkerState.IDLE if allow_idle else WorkerState.OFFLINE_BACKOFF
         items = mediamtx_paths_payload.get("items")
         if not isinstance(items, list):
-            self._state = WorkerState.OFFLINE_BACKOFF
+            self._state = fallback_state
             return False
         for item in items:
             if isinstance(item, dict) and item.get("name") == expected_name:
                 is_ready = bool(item.get("ready"))
-                self._state = WorkerState.STREAMING if is_ready else WorkerState.OFFLINE_BACKOFF
+                self._state = WorkerState.STREAMING if is_ready else fallback_state
                 return is_ready
-        self._state = WorkerState.OFFLINE_BACKOFF
+        self._state = fallback_state
         return False
 
     def stop(self) -> None:
         """Transition worker to STOPPED and flush buffered frames."""
         self._state = WorkerState.STOPPED
+        self._recording_started_mono = None
+        self._mediamtx_recording = False
         self._queue.clear()
 
     def telemetry(self) -> WorkerTelemetry:
@@ -337,4 +404,7 @@ class CameraStreamWorker:
             reconnect_attempts=self._reconnect_attempts,
             pts_drift_warnings=self._pts_drift_warnings,
             last_error=self._last_error,
+            recording_started_mono=self._recording_started_mono,
+            last_segment_write_mono=self._last_segment_write_mono,
+            mediamtx_recording=self._mediamtx_recording,
         )

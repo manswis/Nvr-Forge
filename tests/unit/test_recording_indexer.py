@@ -253,5 +253,14 @@ def test_recording_indexer_single_and_reconcile_stress(tmp_path: Path) -> None:
     assert by_path[partial_f.name].status == RecordingStatus.PARTIAL.value
     assert by_path[locked_f.name].is_locked is True
 
+    # Second reconcile_storage skips ffprobe completely for already-indexed unchanged clips
+    class _NeverProbe:
+        def probe(self, _file_path: Path) -> ProbedMediaInfo | None:  # pragma: no cover
+            raise AssertionError("ffprobe must be skipped for unchanged indexed clips")
+
+    fast_indexer = RecordingIndexer(rec_root, rec_repo, prober=_NeverProbe())
+    second = fast_indexer.reconcile_storage(cams)
+    assert second.indexed == 3 and second.locks_restored == 1
+
     # Default FfprobeMediaProber construction path works without error
     assert RecordingIndexer(rec_root, rec_repo) is not None

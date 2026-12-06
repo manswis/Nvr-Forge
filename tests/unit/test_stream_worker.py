@@ -255,14 +255,48 @@ def test_camera_stream_worker_4g_policies_pause_outcomes_and_rtsp(tmp_path: Path
     assert w_4g.handle_session_outcome(CameraSessionOutcome.AUTH_FAILED, "result=-20") is None
     assert w_4g.telemetry().state == WorkerState.AUTH_LOCKED
 
-    # 6. RTSP pull path health inspection
-    assert w_lan.evaluate_rtsp_path_health(
-        {"items": ["junk", {"name": "cam_2", "ready": True}]}
-    ) is True
+    # 6. RTSP pull path health inspection (continuous vs allow_idle on-demand)
+    assert (
+        w_lan.evaluate_rtsp_path_health(
+            {"items": ["junk", {"name": "cam_2", "ready": True}]}
+        )
+        is True
+    )
     assert w_lan.telemetry().state == WorkerState.STREAMING
     assert w_lan.evaluate_rtsp_path_health({"items": [{"name": "cam_2", "ready": False}]}) is False
     assert w_lan.evaluate_rtsp_path_health({"items": [{"name": "other", "ready": True}]}) is False
     assert w_lan.evaluate_rtsp_path_health({"items": "bad"}) is False
+    assert w_lan.evaluate_rtsp_path_health({"items": []}, allow_idle=True) is False
+    assert w_lan.telemetry().state == WorkerState.IDLE
+    assert w_lan.evaluate_rtsp_path_health({}, allow_idle=True) is False
+    assert w_lan.telemetry().state == WorkerState.IDLE
+
+    # 7. Phase R3 worker helpers: live lease, observed-write tracking, update_camera, idle/waking
+    w_4g.update_camera(w_4g.camera)
+    assert w_4g.has_active_live_lease() is False
+    deadline = w_4g.grant_live_lease(30.0)
+    assert deadline == w_4g.live_lease_until_mono
+    assert w_4g.has_active_live_lease() is True
+    clamped = w_4g.clamp_live_lease(10.0)
+    assert clamped < deadline
+    w_4g.set_connecting()
+    assert w_4g.telemetry().state == WorkerState.CONNECTING
+    w_4g.mark_recording_enabled(True)
+    started_at = w_4g.telemetry().recording_started_mono
+    assert started_at is not None and w_4g.telemetry().mediamtx_recording is True
+    w_4g.mark_recording_enabled(True)  # Keeps original recording_started_mono
+    assert w_4g.telemetry().recording_started_mono == started_at
+    w_4g.mark_segment_written()
+    assert w_4g.telemetry().last_segment_write_mono is not None
+    w_4g.mark_recording_enabled(False)
+    assert w_4g.telemetry().recording_started_mono is None
+    assert w_4g.telemetry().mediamtx_recording is False
+    # Trailing flushed segment after recording disabled must NOT re-enable mediamtx_recording
+    w_4g.mark_segment_written()
+    assert w_4g.telemetry().recording_started_mono is None
+    assert w_4g.telemetry().mediamtx_recording is False
+    w_4g.mark_idle()
+    assert w_4g.telemetry().state == WorkerState.IDLE
 
     w_4g.stop()
     assert w_4g.telemetry().state == WorkerState.STOPPED

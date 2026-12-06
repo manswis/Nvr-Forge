@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Self
 
@@ -11,8 +12,11 @@ import pytest
 from app.config import AppConstants
 from app.db.camera_repo import SqliteCameraRepository
 from app.db.database import SqliteDatabase
+from app.domain.enums import CameraDriver
 from app.domain.errors import MediaServerError, ResourceNotFoundError, ValidationError
 from app.domain.models import CameraRecord
+from app.services.http_client import HttpTransportError
+from app.services.mediamtx_manager import MediaMtxControlClient
 from app.services.stream_proxy import (
     HttpxProxyClient,
     StreamProxyService,
@@ -166,3 +170,159 @@ async def test_stream_proxy_service_whep_hls_auth_and_errors(tmp_path: Path) -> 
         await svc.proxy_whep_session(
             "PATCH", "1", "sess-42", b"x" * (AppConstants.STREAM_PROXY_MAX_BODY_BYTES + 1)
         )
+
+
+@pytest.mark.unit
+async def test_stream_proxy_on_demand_wake_busy_timeout_disabled_and_release(
+    tmp_path: Path,
+) -> None:
+    """Covers Phase R3 WHEP wake/poll/busy/paused/disabled/timeout and DELETE release_live."""
+    db = SqliteDatabase(tmp_path / "r3_proxy.db")
+    db.initialize()
+    cam_repo = SqliteCameraRepository(db)
+    kp2p_cam = CameraRecord("k1", "50ft", "6233744713", 0, "admin", "v1:pw")
+    rtsp_cam = CameraRecord(
+        "r1", "LAN", "rtsp:abc", 0, "admin", "v1:pw", driver=CameraDriver.RTSP.value
+    )
+    dis_cam = CameraRecord("d1", "Off", "6116915405", 0, "admin", "v1:pw", enabled=False)
+    for c in (kp2p_cam, rtsp_cam, dis_cam):
+        cam_repo.upsert(c)
+
+    class _Clock:
+        def __init__(self) -> None:
+            self.mono = 100.0
+
+        def now_epoch_sec(self) -> int:  # pragma: no cover
+            return 1_800_000_000
+
+        def monotonic(self) -> float:
+            return self.mono
+
+    class _FakeIpc:
+        def __init__(self, responses: list[dict[str, object] | Exception]) -> None:
+            self._responses = list(responses)
+            self.calls: list[tuple[str, dict[str, object] | None]] = []
+
+        async def call(
+            self, action: str, params: dict[str, object] | None = None
+        ) -> dict[str, object]:
+            self.calls.append((action, params))
+            nxt = self._responses.pop(0)
+            if isinstance(nxt, Exception):
+                raise nxt
+            return nxt
+
+    class _FakeMtxHttp:
+        def __init__(self, responses: list[tuple[int, str] | Exception]) -> None:
+            self._responses = list(responses)
+
+        async def get_json(
+            self, _url: str, _headers: dict[str, str], _timeout: float
+        ) -> tuple[int, str]:
+            nxt = self._responses.pop(0)
+            if isinstance(nxt, Exception):
+                raise nxt
+            return nxt
+
+        async def post_form(
+            self, _u: str, _f: dict[str, str], _h: dict[str, str], _t: float
+        ) -> tuple[int, str]:  # pragma: no cover
+            raise NotImplementedError
+
+        async def request_json(
+            self, _m: str, _u: str, _b: dict[str, object] | None, _h: dict[str, str], _t: float
+        ) -> tuple[int, str]:  # pragma: no cover
+            raise NotImplementedError
+
+    clock = _Clock()
+
+    async def _advance_sleep(sec: float) -> None:
+        clock.mono += sec
+
+    http = _StubProxyHttp(201, {"content-type": "application/sdp"}, b"v=0\r\n")
+
+    # 1. Disabled camera -> 409 disabled; RTSP bypasses KP2P wake; already-ready KP2P -> 0 sleeps
+    ipc_ok = _FakeIpc(
+        [
+            {"ok": True, "data": {"status": "live"}},
+            {"ok": True, "data": {"lease_until_mono": 115.0}},
+            ConnectionRefusedError("ipc down on delete"),
+        ]
+    )
+    mtx_ready = MediaMtxControlClient(
+        "pw", http_client=_FakeMtxHttp([(200, '{"ready":true}')])
+    )
+    svc = StreamProxyService(
+        cam_repo,
+        "pw",
+        http_client=http,
+        ipc_client=ipc_ok,
+        mediamtx=mtx_ready,
+        sleep_fn=_advance_sleep,
+        clock=clock,
+    )
+    r_dis = await svc.proxy_whep_offer("d1", b"v=0\r\n")
+    assert r_dis.status_code == 409 and r_dis.headers["x-nvr-wake-status"] == "disabled"
+    r_rtsp = await svc.proxy_whep_offer("r1", b"v=0\r\n")
+    assert r_rtsp.status_code == 201
+    r_ready = await svc.proxy_whep_offer("k1", b"v=0\r\n")
+    assert r_ready.status_code == 201 and clock.mono == 100.0
+    # DELETE calls best-effort release_live (success + OSError tolerated)
+    assert (await svc.proxy_whep_session("DELETE", "k1", "s1")).status_code == 201
+    assert (await svc.proxy_whep_session("DELETE", "k1", "s2")).status_code == 201
+    assert [c[0] for c in ipc_ok.calls] == ["request_live", "release_live", "release_live"]
+
+    # 2. Paused & upfront busy -> 409 paused / 409 busy
+    ipc_pb = _FakeIpc(
+        [
+            {"ok": True, "data": {"status": "paused"}},
+            {"ok": True, "data": {"status": "busy"}},
+        ]
+    )
+    mtx_idle = MediaMtxControlClient("pw", http_client=_FakeMtxHttp([(404, ""), (404, "")]))
+    svc_pb = StreamProxyService(
+        cam_repo, "pw", http_client=http, ipc_client=ipc_pb, mediamtx=mtx_idle,
+        sleep_fn=_advance_sleep, clock=clock,
+    )
+    r_paused = await svc_pb.proxy_whep_offer("k1", b"v=0\r\n")
+    assert r_paused.status_code == 409 and r_paused.headers["x-nvr-wake-status"] == "paused"
+    r_busy = await svc_pb.proxy_whep_offer("k1", b"v=0\r\n")
+    assert r_busy.status_code == 409 and r_busy.headers["x-nvr-wake-status"] == "busy"
+
+    # 3. Sleeping KP2P wakes after 2 polls (tolerating transient MediaServerError on get_path)
+    ipc_wake = _FakeIpc([{"ok": True, "data": {"status": "waking"}}])
+    mtx_wake = MediaMtxControlClient(
+        "pw",
+        http_client=_FakeMtxHttp(
+            [HttpTransportError("transient"), (200, '{"ready":false}'), (200, '{"ready":true}')]
+        ),
+    )
+    svc_wake = StreamProxyService(
+        cam_repo, "pw", http_client=http, ipc_client=ipc_wake, mediamtx=mtx_wake,
+        sleep_fn=_advance_sleep, clock=clock,
+    )
+    assert (await svc_wake.proxy_whep_offer("k1", b"v=0\r\n")).status_code == 201
+
+    # 4. Wake timeout -> final check sees busy (409 busy) vs IPC failure/non-ok (504 timeout)
+    clock.mono = 200.0
+    ipc_late_busy = _FakeIpc(
+        [{"ok": True, "data": {"status": "waking"}}, {"ok": True, "data": {"status": "busy"}}]
+    )
+    mtx_never = MediaMtxControlClient("pw", http_client=_FakeMtxHttp([(404, "")] * 60))
+    svc_lb = StreamProxyService(
+        cam_repo, "pw", http_client=http, ipc_client=ipc_late_busy, mediamtx=mtx_never,
+        sleep_fn=_advance_sleep, clock=clock,
+    )
+    r_lb = await svc_lb.proxy_whep_offer("k1", b"v=0\r\n")
+    assert r_lb.status_code == 409 and r_lb.headers["x-nvr-wake-status"] == "busy"
+
+    clock.mono = 300.0
+    ipc_err = _FakeIpc([OSError("sock down"), {"ok": False, "error": "nope"}])
+    mtx_never2 = MediaMtxControlClient("pw", http_client=_FakeMtxHttp([(404, "")] * 60))
+    svc_to = StreamProxyService(
+        cam_repo, "pw", http_client=http, ipc_client=ipc_err, mediamtx=mtx_never2,
+        sleep_fn=_advance_sleep, clock=clock,
+    )
+    r_to = await svc_to.proxy_whep_offer("k1", b"v=0\r\n")
+    assert r_to.status_code == 504 and r_to.headers["x-nvr-wake-status"] == "timeout"
+    assert replace(kp2p_cam, enabled=True).enabled is True

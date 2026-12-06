@@ -17,8 +17,12 @@ from app.db.provider_repo import SqliteProviderAccountRepository
 from app.db.recording_repo import SqliteRecordingRepository
 from app.domain.enums import (
     CameraDriver,
+    CameraEventType,
     CameraSessionOutcome,
+    ConnectionIndicator,
     NetworkScope,
+    RecordingIndicator,
+    RecordingMode,
     StreamProfile,
     UserRole,
     WebhookKind,
@@ -30,6 +34,7 @@ from app.domain.models import (
     AuthPrincipal,
     CameraRecord,
     DiskUsageStats,
+    EffectiveCameraState,
     MountEntry,
     ProbedMediaInfo,
     RelayEndpoint,
@@ -38,7 +43,14 @@ from app.domain.models import (
     SpikeMetrics,
     WebhookTarget,
 )
+from app.domain.schedule import (
+    ScheduleInterval,
+    WeeklySchedule,
+    compute_effective_state,
+    serialize_schedule_json,
+)
 from app.services.camera_service import CameraCreateParams, CameraService
+from app.services.http_client import HttpTransportError
 from app.services.kp2p.srt_publisher import FfmpegSrtPublisher
 from app.services.kp2p.stream_worker import CameraStreamWorker
 from app.services.kp2p.ws_client import InBandRpcChannel
@@ -47,7 +59,12 @@ from app.services.provider_service import ProviderService
 from app.services.providers.registry import build_default_provider_registry
 from app.services.providers.rtsp_provider import serialize_rtsp_source_config
 from app.services.recorder_ipc import send_recorder_ipc_command
-from app.services.recorder_manager import RecorderManager, build_live_kp2p_session_runner
+from app.services.recorder_manager import (
+    RecorderManager,
+    _count_path_readers,
+    _is_in_preroll,
+    build_live_kp2p_session_runner,
+)
 from app.services.recording_indexer import RecordingIndexer
 from app.services.retention_reaper import ClipLeaseManager, RetentionReaper
 from app.services.usb_guard import UsbStorageGuard
@@ -651,3 +668,335 @@ async def test_recorder_manager_setup_rpc_ipc_and_channel_lifecycle(
         await running
     assert session_cancelled is True
     assert "c1" not in channels
+
+
+@pytest.mark.unit
+async def test_phase_r3_scheduler_preroll_leases_rtsp_rule_and_failsafe_isolation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Covers KP2P leases, pre-roll, missed-window events, RTSP Phase R0 rule, and isolation."""
+    # Monday 2026-12-07 08:59:40 UTC -> 20s before 09:00 window start (inside 30s pre-roll!)
+    pre_epoch = int(datetime(2026, 12, 7, 8, 59, 40, tzinfo=UTC).timestamp())
+    in_epoch = int(datetime(2026, 12, 7, 9, 5, 0, tzinfo=UTC).timestamp())
+    after_epoch = int(datetime(2026, 12, 7, 17, 5, 0, tzinfo=UTC).timestamp())
+    clock = _Clock(epoch=pre_epoch, mono=100.0)
+
+    db = SqliteDatabase(tmp_path / "r3_mgr.db")
+    db.initialize()
+    cam_repo = SqliteCameraRepository(db)
+    ev_repo = SqliteEventRepository(db)
+    rec_repo = SqliteRecordingRepository(db)
+    vault = AesGcmVault(b"M" * AppConstants.VAULT_KEY_BYTES)
+    root_dir = tmp_path / "root"
+    storage_dir = tmp_path / "storage"
+    root_dir.mkdir()
+    storage_dir.mkdir()
+    (storage_dir / AppConstants.USB_SENTINEL_FILENAME).write_text("ok\n", encoding="utf-8")
+    inspector = _Inspector(storage_dir)
+    usb_guard = UsbStorageGuard(storage_dir, inspector, ev_repo, root_path=root_dir)
+    indexer = RecordingIndexer(storage_dir / "recordings", rec_repo, prober=_StubProber())
+    reaper = RetentionReaper(
+        storage_dir / "recordings", rec_repo, inspector, ClipLeaseManager(tmp_path / "leases")
+    )
+
+    work_json = serialize_schedule_json(
+        WeeklySchedule.from_intervals([ScheduleInterval("w", 540, 1020, (0,))])
+    )
+    full_json = serialize_schedule_json(
+        WeeklySchedule.from_intervals([ScheduleInterval("f", 0, 1440, (0, 1, 2, 3, 4, 5, 6))])
+    )
+    cam_live = CameraRecord(
+        "k_live",
+        "LiveOnly",
+        "1000000001",
+        0,
+        "admin",
+        vault.encrypt("pw"),
+        recording_mode=RecordingMode.LIVE_ONLY.value,
+    )
+    cam_sched = CameraRecord(
+        "k_sched",
+        "SchedCam",
+        "1000000002",
+        0,
+        "admin",
+        vault.encrypt("pw"),
+        timezone="UTC",
+        recording_mode=RecordingMode.SCHEDULED.value,
+        recording_schedule_json=work_json,
+    )
+    cam_rtsp = CameraRecord(
+        "r_sched",
+        "RtspSched",
+        "rtsp:1111",
+        0,
+        "admin",
+        vault.encrypt("pw"),
+        driver=CameraDriver.RTSP.value,
+        source_config_enc=vault.encrypt(
+            serialize_rtsp_source_config(RtspSourceConfig("rtsp://u:p@192.168.1.9:554/s1"))
+        ),
+        network_scope=NetworkScope.LAN.value,
+        timezone="UTC",
+        recording_mode=RecordingMode.SCHEDULED.value,
+        recording_schedule_json=work_json,
+    )
+    cam_bad_tz = CameraRecord(
+        "k_badtz",
+        "BadTzCam",
+        "1000000003",
+        0,
+        "admin",
+        vault.encrypt("pw"),
+        timezone="Mars/Olympus",
+        recording_mode=RecordingMode.SCHEDULED.value,
+        recording_schedule_json=work_json,
+    )
+    for c in (cam_live, cam_sched, cam_rtsp, cam_bad_tz):
+        cam_repo.upsert(c)
+
+    # Pure helper edge checks (_count_path_readers & _is_in_preroll with full week)
+    assert _count_path_readers({"items": "bad"}, "k_live") == 0
+    assert _count_path_readers(
+        {
+            "items": [
+                "junk",
+                {"name": "cam_other", "readers": [{"type": "webRTCSession", "id": "r0"}]},
+                {
+                    "name": "cam_k_live",
+                    "readers": [{"type": "rtspSession", "id": "internal_ffmpeg"}],
+                },
+                {"name": "cam_k_live_audio", "readers": [{"type": "webRTCSession", "id": "r1"}]},
+                {"name": "cam_k_live_live", "readers": "not-list"},
+            ]
+        },
+        "k_live",
+    ) == 1
+    full_cam = CameraRecord(
+        "k_full",
+        "Full",
+        "1000000009",
+        0,
+        "admin",
+        "v1:pw",
+        recording_mode=RecordingMode.SCHEDULED.value,
+        recording_schedule_json=full_json,
+    )
+    full_eff = compute_effective_state(
+        full_cam, None, True, datetime(2026, 12, 7, 9, 0, tzinfo=UTC), 100.0
+    )
+    assert _is_in_preroll(full_cam, full_eff, datetime(2026, 12, 7, 9, 0, tzinfo=UTC)) is False
+    # Also test _is_in_preroll when should_record=False and next_transition_utc is None
+    no_nxt_eff = EffectiveCameraState(
+        ConnectionIndicator.OFFLINE, RecordingIndicator.SCHEDULED_IDLE, False, None, None
+    )
+    assert _is_in_preroll(full_cam, no_nxt_eff, datetime(2026, 12, 7, 9, 0, tzinfo=UTC)) is False
+
+    class _DynamicMtxHttp:
+        def __init__(self) -> None:
+            self.paths_payload: dict[str, object] = {"items": []}
+            self.fail_list = False
+            self.fail_patch = False
+            self.patches: list[tuple[str, dict[str, object] | None]] = []
+
+        async def get_json(
+            self, _u: str, _h: dict[str, str], _t: float
+        ) -> tuple[int, str]:
+            if self.fail_list:
+                raise HttpTransportError("list down")
+            return 200, json.dumps(self.paths_payload)
+
+        async def post_form(
+            self, _u: str, _f: dict[str, str], _h: dict[str, str], _t: float
+        ) -> tuple[int, str]:  # pragma: no cover
+            raise NotImplementedError
+
+        async def request_json(
+            self,
+            method: str,
+            url: str,
+            body: dict[str, object] | None,
+            _h: dict[str, str],
+            _t: float,
+        ) -> tuple[int, str]:
+            self.patches.append((url, body))
+            if self.fail_patch and method == "PATCH":
+                raise HttpTransportError("patch down")
+            return 200, "{}"
+
+    mtx_http = _DynamicMtxHttp()
+    mtx = MediaMtxControlClient("pw", http_client=mtx_http)
+    outcomes: list[CameraSessionOutcome] = [
+        CameraSessionOutcome.SLOT_BUSY,
+        CameraSessionOutcome.SLOT_BUSY,
+        CameraSessionOutcome.CAMERA_OFFLINE,
+        CameraSessionOutcome.STREAMING_COMPLETED,
+    ]
+
+    async def _runner(
+        _cam: CameraRecord,
+        _pw: str,
+        _prof: StreamProfile,
+        _w: CameraStreamWorker,
+        _stop: asyncio.Event,
+    ) -> CameraSessionOutcome:
+        return outcomes.pop(0) if outcomes else CameraSessionOutcome.STREAMING_COMPLETED
+
+    mgr = RecorderManager(
+        camera_repo=cam_repo,
+        event_repo=ev_repo,
+        vault=vault,
+        usb_guard=usb_guard,
+        indexer=indexer,
+        reaper=reaper,
+        mediamtx=mtx,
+        notifier=WebhookNotifier(),
+        session_runner=_runner,
+        retention_policy=RetentionPolicy(default_retention_days=7),
+        clock=clock,
+        sleep_fn=lambda _s: asyncio.sleep(0.0),
+    )
+    await mgr.sync_cameras_from_db()
+    # Second sync exercises update_camera + existing RTSP sourceOnDemand preservation
+    await mgr.sync_cameras_from_db()
+
+    # 1. Pre-roll tick (08:59:40 UTC): k_sched wakes in pre-roll, k_live sleeps, k_badtz fails safe
+    decisions = await mgr.run_scheduler_tick_once()
+    assert decisions["k_sched"] is True
+    assert decisions["k_live"] is False
+    assert decisions["k_badtz"] is True
+    # Repeat tick within cooldown suppresses duplicate degraded audit
+    await mgr.run_scheduler_tick_once()
+    assert len(ev_repo.list_audit(limit=10)) == 1
+
+    # 2. KP2P live_only sleeps; request_live wakes; reader extends lease; release clamps
+    assert await mgr.run_camera_cycle("k_live") == AppConstants.SCHEDULE_IDLE_POLL_SEC
+    assert mgr.worker_for("k_live").telemetry().state == WorkerState.IDLE
+
+    handlers = mgr.ipc_handlers()
+    req_waking = await handlers["request_live"]({"camera_id": "k_live"})
+    assert req_waking["status"] == "waking"
+    assert mgr.worker_for("k_live").has_active_live_lease() is True
+
+    # Storage unhealthy still allows live view while lease is active
+    mgr._storage_healthy = False
+    assert await mgr.run_camera_cycle("k_live") == 8.0  # SLOT_BUSY popped from outcomes
+    mgr._storage_healthy = True
+
+    # Busy worker returns status="busy"; paused worker returns status="paused"; streaming -> "live"
+    assert (await handlers["request_live"]({"camera_id": "k_live"}))["status"] == "busy"
+    mgr.worker_for("k_live").pause_for_app(5)
+    assert await mgr.run_camera_cycle("k_live") == 1.0
+    assert (await handlers["request_live"]({"camera_id": "k_live"}))["status"] == "paused"
+    mgr.worker_for("k_live").resume_from_pause()
+    mgr.worker_for("k_live").record_transport_bytes(188)
+    assert (await handlers["request_live"]({"camera_id": "k_live"}))["status"] == "live"
+
+    # Shared /v3/paths/list reader extends lease; release_live clamps; expiry stops session
+    mtx_http.paths_payload = {
+        "items": [
+            {"name": "cam_k_live_audio", "ready": True, "readers": [{"id": "v1"}]},
+            {"name": "cam_r_sched", "ready": True, "readers": [{"id": "v2"}]},
+        ]
+    }
+    clock.mono = 120.0
+    await mgr.run_scheduler_tick_once()
+    assert mgr.worker_for("k_live").live_lease_until_mono >= 135.0
+    rel = await handlers["release_live"]({"camera_id": "k_live"})
+    assert rel["lease_until_mono"] == 135.0
+
+    # 3. Enter scheduled window (09:05 UTC): hot-patches record=True for KP2P & RTSP
+    clock.epoch = in_epoch
+    clock.mono = 200.0
+    mtx_http.paths_payload = {
+        "items": [{"name": "cam_r_sched", "ready": True, "readers": [{"id": "v2"}]}]
+    }
+    await mgr.run_scheduler_tick_once()
+    assert mgr.worker_for("k_sched").telemetry().mediamtx_recording is True
+    assert mgr.worker_for("r_sched").telemetry().mediamtx_recording is True
+
+    # index_segment IPC marks last_segment_write_mono cleanly (and ignores deleted_corrupt)
+    seg_file = storage_dir / "recordings" / "cam_k_sched" / "2026-12-07_09-05-00-000000.mp4"
+    seg_file.parent.mkdir(parents=True, exist_ok=True)
+    seg_file.write_bytes(b"\x00" * 1024)
+    idx_res = await handlers["index_segment"](
+        {"camera_id": "k_sched", "file_path": str(seg_file)}
+    )
+    assert idx_res["action"] == "indexed_complete"
+    assert mgr.worker_for("k_sched").telemetry().last_segment_write_mono == 200.0
+    zero_file = storage_dir / "recordings" / "cam_k_sched" / "2026-12-07_09-06-00-000000.mp4"
+    zero_file.write_bytes(b"")
+    bad_idx = await handlers["index_segment"](
+        {"camera_id": "k_sched", "file_path": str(zero_file)}
+    )
+    assert bad_idx["clip_id"] is None
+
+    # Missed-window contention during scheduled window (SLOT_BUSY + CAMERA_OFFLINE + COMPLETED)
+    await mgr.run_camera_cycle("k_sched")  # SLOT_BUSY -> schedule_missed_busy
+    await mgr.run_camera_cycle("k_sched")  # CAMERA_OFFLINE -> schedule_missed_offline
+    await mgr.run_camera_cycle("k_sched")  # STREAMING_COMPLETED -> no missed event
+    sched_ev_types = [e.event_type for e in ev_repo.list_events(camera_id="k_sched", limit=20)]
+    assert CameraEventType.SCHEDULE_MISSED_BUSY.value in sched_ev_types
+    assert CameraEventType.SCHEDULE_MISSED_OFFLINE.value in sched_ev_types
+
+    # 4. Exit scheduled window (17:05 UTC): emits schedule_window_end; RTSP keeps
+    #    sourceOnDemand=False while reader attached (Phase R0 rule), flips True at 0 readers
+    clock.epoch = after_epoch
+    clock.mono = 300.0
+    mtx_http.patches.clear()
+    await mgr.run_scheduler_tick_once()
+    rtsp_patch_with_reader = [b for u, b in mtx_http.patches if u.endswith("/cam_r_sched")]
+    assert rtsp_patch_with_reader[-1] == {"record": False, "sourceOnDemand": False}
+    assert any(
+        e.event_type == CameraEventType.SCHEDULE_WINDOW_END.value
+        for e in ev_repo.list_events(camera_id="k_sched", limit=20)
+    )
+
+    # Now reader leaves -> RTSP patches sourceOnDemand=True + 15s closeAfter
+    mtx_http.paths_payload = {"items": [{"name": "cam_r_sched", "ready": False, "readers": []}]}
+    mtx_http.patches.clear()
+    await mgr.run_scheduler_tick_once()
+    rtsp_patch_idle = [b for u, b in mtx_http.patches if u.endswith("/cam_r_sched")]
+    assert rtsp_patch_idle[-1] == {
+        "record": False,
+        "sourceOnDemand": True,
+        "sourceOnDemandCloseAfter": AppConstants.MEDIAMTX_SOURCE_ON_DEMAND_CLOSE_AFTER,
+    }
+    assert await mgr.run_camera_cycle("r_sched") == mgr._rtsp_poll_interval_sec
+    assert mgr.worker_for("r_sched").telemetry().state == WorkerState.IDLE
+
+    # 5. Failure isolation: list_paths err, patch_path_recording err, per-cam exception
+    mtx_http.fail_list = True
+    mtx_http.fail_patch = True
+    clock.epoch = in_epoch  # Force record change attempt on both KP2P and RTSP while PATCH fails
+    await mgr.run_scheduler_tick_once()
+    mtx_http.fail_list = False
+    mtx_http.fail_patch = False
+
+    orig_reconcile = mgr._reconcile_camera_policy
+
+    async def _boom_one(
+        cid: str,
+        worker: CameraStreamWorker,
+        paths: dict[str, object],
+        now_utc: datetime,
+        now_mono: float,
+    ) -> bool:
+        if cid == "k_badtz":
+            raise RuntimeError("isolated camera bug")
+        return await orig_reconcile(cid, worker, paths, now_utc, now_mono)
+
+    monkeypatch.setattr(mgr, "_reconcile_camera_policy", _boom_one)
+    isolated = await mgr.run_scheduler_tick_once()
+    assert "k_badtz" not in isolated and "k_sched" in isolated
+
+    # Verify _wait_camera_delay wakes immediately when wake event is set AND times out cleanly
+    mgr._custom_sleep = False
+    mgr._camera_wake_events["k_live"].set()
+    await mgr._wait_camera_delay("k_live", 5.0)
+    await mgr._wait_camera_delay("k_live", 0.01)
+
+    # Health IPC includes now_mono
+    health_reply = await handlers["health"]({})
+    assert health_reply["now_mono"] == clock.monotonic()

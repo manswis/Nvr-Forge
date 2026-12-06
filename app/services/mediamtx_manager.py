@@ -189,6 +189,8 @@ def _render_single_camera_paths(
     internal_password: str,
     pull_rtsp_url: str | None = None,
     segment_sec_override: int | None = None,
+    record_enabled: bool = True,
+    source_on_demand: bool = False,
 ) -> list[str]:
     """Render ``cam_<id>``, ``cam_<id>_audio`` (copy+Opus), and ``cam_<id>_live`` YAML lines."""
     slug = validate_camera_slug(camera_id)
@@ -197,18 +199,26 @@ def _render_single_camera_paths(
     live_path = f"{raw_path}{AppConstants.MEDIAMTX_LIVE_SUFFIX}"
     audio_cmd = _camera_audio_run_on_demand(raw_path, audio_path, internal_user, internal_password)
     live_cmd = _camera_live_run_on_demand(raw_path, live_path, internal_user, internal_password)
+    record_flag = "yes" if record_enabled else "no"
     if pull_rtsp_url is not None:
         clean_url = validate_rtsp_url(pull_rtsp_url)
+        sod_flag = "yes" if source_on_demand else "no"
         raw_lines = [
             f"  {raw_path}:",
             f"    source: {json.dumps(clean_url)}",
-            "    sourceOnDemand: no",
+            f"    sourceOnDemand: {sod_flag}",
             f"    rtspTransport: {AppConstants.MEDIAMTX_RTSP_PULL_TRANSPORT}",
+            f"    record: {record_flag}",
         ]
+        if source_on_demand:
+            raw_lines.append(
+                f"    sourceOnDemandCloseAfter: {AppConstants.MEDIAMTX_SOURCE_ON_DEMAND_CLOSE_AFTER}"
+            )
     else:
         raw_lines = [
             f"  {raw_path}:",
             "    source: publisher",
+            f"    record: {record_flag}",
         ]
     if segment_sec_override is not None:
         valid_override = validate_segment_duration_sec(segment_sec_override)
@@ -240,6 +250,8 @@ def render_mediamtx_config(
     internal_user: str = AppConstants.MEDIAMTX_INTERNAL_USER,
     pull_sources: dict[str, str] | None = None,
     camera_segment_overrides: dict[str, int] | None = None,
+    camera_record_enabled: dict[str, bool] | None = None,
+    camera_source_on_demand: dict[str, bool] | None = None,
 ) -> str:
     """Render locked-down MediaMTX YAML configuration enforcing 127.0.0.1 + internal auth."""
     if not internal_password or not internal_user:
@@ -288,6 +300,8 @@ def render_mediamtx_config(
 
     pull_map = pull_sources or {}
     seg_overrides = camera_segment_overrides or {}
+    rec_map = camera_record_enabled or {}
+    sod_map = camera_source_on_demand or {}
     lines.append("paths:")
     if not camera_ids:
         lines.append("  all_others:")
@@ -301,6 +315,8 @@ def render_mediamtx_config(
                     internal_password,
                     pull_rtsp_url=pull_map.get(cid),
                     segment_sec_override=seg_overrides.get(cid),
+                    record_enabled=rec_map.get(cid, True),
+                    source_on_demand=sod_map.get(cid, False),
                 )
             )
 
@@ -336,6 +352,8 @@ class MediaMtxControlClient:
         camera_id: str,
         pull_rtsp_url: str | None = None,
         segment_sec_override: int | None = None,
+        record_enabled: bool = True,
+        source_on_demand: bool = False,
     ) -> None:
         """Register or update raw recording, zero-video-transcode audio, and live compat paths."""
         slug = validate_camera_slug(camera_id)
@@ -348,11 +366,16 @@ class MediaMtxControlClient:
         if pull_rtsp_url is not None:
             raw_body: dict[str, object] = {
                 "source": validate_rtsp_url(pull_rtsp_url),
-                "sourceOnDemand": False,
+                "sourceOnDemand": bool(source_on_demand),
                 "rtspTransport": AppConstants.MEDIAMTX_RTSP_PULL_TRANSPORT,
+                "record": bool(record_enabled),
             }
+            if source_on_demand:
+                raw_body["sourceOnDemandCloseAfter"] = (
+                    AppConstants.MEDIAMTX_SOURCE_ON_DEMAND_CLOSE_AFTER
+                )
         else:
-            raw_body = {"source": "publisher"}
+            raw_body = {"source": "publisher", "record": bool(record_enabled)}
         if segment_sec_override is not None:
             valid_sec = validate_segment_duration_sec(segment_sec_override)
             raw_body["recordSegmentDuration"] = f"{valid_sec}s"

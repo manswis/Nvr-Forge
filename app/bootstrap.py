@@ -9,6 +9,7 @@ import os
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -23,6 +24,7 @@ from app.db.recording_repo import SqliteRecordingRepository
 from app.db.settings_repo import SqliteSettingsRepository
 from app.domain.enums import CameraDriver
 from app.domain.models import ProcessSpec, RetentionPolicy
+from app.domain.schedule import compute_effective_state
 from app.segment_hook import build_segment_complete_command
 from app.services.auth_service import AuthService, SessionTokenSigner
 from app.services.camera_service import CameraService
@@ -145,12 +147,20 @@ def prepare_mediamtx_config(settings: RuntimeSettings) -> Path:
     enabled = [c for c in cam_repo.list_all() if c.enabled]
     pull_sources: dict[str, str] = {}
     seg_overrides: dict[str, int] = {}
+    rec_enabled: dict[str, bool] = {}
+    sod_enabled: dict[str, bool] = {}
+    now_utc = datetime.now(tz=UTC)
     for cam in enabled:
+        eff = compute_effective_state(
+            cam, None, True, now_utc, 0.0, default_segment_sec=settings.segment_sec
+        )
+        rec_enabled[cam.id] = eff.should_record
         if cam.segment_sec_override is not None:
             seg_overrides[cam.id] = cam.segment_sec_override
         if cam.driver == CameraDriver.RTSP.value and cam.source_config_enc:
             rtsp_cfg = parse_rtsp_source_config(vault.decrypt(cam.source_config_enc))
             pull_sources[cam.id] = rtsp_cfg.main_rtsp_url
+            sod_enabled[cam.id] = not eff.should_record
 
     ice_hosts = detect_webrtc_ice_hosts(extra_hosts_csv=settings.webrtc_extra_hosts)
     hook_cmd = build_segment_complete_command(settings.ipc_socket_path)
@@ -163,6 +173,8 @@ def prepare_mediamtx_config(settings: RuntimeSettings) -> Path:
         segment_complete_cmd=hook_cmd,
         pull_sources=pull_sources,
         camera_segment_overrides=seg_overrides,
+        camera_record_enabled=rec_enabled,
+        camera_source_on_demand=sod_enabled,
     )
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     cfg_path = settings.data_dir / _MEDIAMTX_CONFIG_FILENAME
@@ -281,6 +293,8 @@ def build_web_container(settings: RuntimeSettings) -> WebAppContainer:
     stream_proxy = StreamProxyService(
         camera_repo=cam_repo,
         internal_password=settings.mediamtx_internal_password,
+        ipc_client=ipc_client,
+        mediamtx=mediamtx,
     )
     vod_service = VodService(
         recording_repo=rec_repo,
