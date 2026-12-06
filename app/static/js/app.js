@@ -2128,7 +2128,7 @@
       switchCameraSheetTab(tabId) {
         this.cameraSheetTab = tabId;
         const cam = this.activeCameraSheetRecord;
-        if (tabId === "hardware" && cam) {
+        if (tabId === "hardware" && cam && !this.cameraHwDiff.hasChanges) {
           this.loadCameraHardware(cam);
         }
       },
@@ -2211,7 +2211,9 @@
           this.initCameraRecDraft(updated);
           this.pushToast(`Saved settings for ${payload.name}`, "info");
         } catch (err) {
-          this.cameraNvrForm.error = err.detail || "Failed to update camera";
+          const msg = err.detail || "Failed to update camera";
+          this.cameraNvrForm.error = msg;
+          this.pushToast(msg, "error");
         } finally {
           this.cameraNvrForm.busy = false;
           this.cameraRecDraft.saving = false;
@@ -2281,7 +2283,9 @@
           this.cameraLteWarnAck = false;
           this.pushToast(`Hardware settings written to ${cam.name}`, "info");
         } catch (err) {
-          this.cameraHwError = err.detail || "Camera rejected hardware settings write";
+          const msg = err.detail || "Camera rejected hardware settings write";
+          this.cameraHwError = msg;
+          this.pushToast(msg, "error");
         } finally {
           this.cameraHwBusy = false;
         }

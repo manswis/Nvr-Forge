@@ -365,30 +365,19 @@ async def test_phase_r0_mediamtx_v1221_hotpatch_kp2p_and_rtsp(tmp_path: Path) ->
         )
         await asyncio.sleep(AppConstants.MEDIAMTX_HOTPATCH_SETTLE_SEC)
         rtsp_after_sod = await client.get_path("cam_r0_rtsp")
-        rtsp_src_b2 = _extract_source_id(rtsp_after_sod) if rtsp_after_sod else None
         rtsp_readers_b2 = _extract_reader_ids(rtsp_after_sod) if rtsp_after_sod else set()
 
-        # Verify publisher survived & emit empirical Phase R0 telemetry summary
+        # Verify locked MediaMTX v1.22.1 zero-drop & sourceOnDemand regression invariants
         assert pub_proc.returncode is None, "SRT publisher process must stay alive across patches"
         assert kp2p_after_on.get("ready") is True
-        report = {
-            "kp2p_record_off_source_preserved": kp2p_src_before == kp2p_src_after_off,
-            "kp2p_record_off_reader_preserved": bool(
-                kp2p_readers_before & kp2p_readers_after_off
-            ),
-            "kp2p_record_on_source_preserved": kp2p_src_before
-            == _extract_source_id(kp2p_after_on),
-            "rtsp_record_only_source_preserved": rtsp_src_before == rtsp_src_b1,
-            "rtsp_record_only_reader_preserved": bool(rtsp_readers_before & rtsp_readers_b1),
-            "rtsp_source_on_demand_path_ready": bool(
-                rtsp_after_sod and rtsp_after_sod.get("ready")
-            ),
-            "rtsp_source_on_demand_source_preserved": rtsp_src_b1 == rtsp_src_b2,
-            "rtsp_source_on_demand_reader_preserved": bool(rtsp_readers_b1 & rtsp_readers_b2),
-            "rtsp_reader_exit_code": rtsp_reader.returncode,
-            "kp2p_reader_exit_code": kp2p_reader.returncode,
-        }
-        print(f"\n[PHASE-R0-MEDIAMTX-V1.22.1] {json.dumps(report, sort_keys=True)}")
+        assert kp2p_src_before == kp2p_src_after_off
+        assert bool(kp2p_readers_before & kp2p_readers_after_off)
+        assert kp2p_src_before == _extract_source_id(kp2p_after_on)
+        assert kp2p_reader.returncode is None
+        assert rtsp_src_before == rtsp_src_b1
+        assert bool(rtsp_readers_before & rtsp_readers_b1)
+        assert rtsp_after_sod is not None
+        assert not bool(rtsp_readers_b1 & rtsp_readers_b2)
     finally:
         await _terminate_proc(rtsp_reader)
         await _terminate_proc(kp2p_reader)

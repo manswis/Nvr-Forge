@@ -207,23 +207,28 @@ Stored sorted by `(start_min, end_min)` in `recording_schedule_json`:
 
 ### 5.1 Camera Settings → `NVR & Stream`
 
-- **`Show Widget on Live Home`:** Instant toggle (browser `localStorage` only).
-- **`Enable Camera`:** Instant master toggle with descriptive subtitle (*"Master switch — turning off stops live view and all background recording while preserving your recording mode and schedule"*).
-- **`Recording Mode` (`[ Live Only | 24/7 | Scheduled ]`):** Disabled (preserving selection) when `Enable Camera = OFF`. Shares one unified draft + **`Save Recording Settings` / `Discard`** bar with the schedule panel below.
-- **`Recording Schedule` Panel** (visible when `Scheduled` is selected):
-  - Header shows camera timezone, **`Copy Recording Config...`** button, and **`+ Add Interval`** button.
-  - 24h visual coverage bar (renders overnight split spans cleanly; highlights backend-reported conflicts in red).
-  - Interval rows (`[ 09:00 AM ] to [ 05:00 PM ]` + `+1d` badge for overnight) with compact `M T W T F S S` pills and delete button.
-  - **`Copy Recording Config...` Modal:** Multi-select checklist of target cameras + diff summary (*mode + interval count*), with an explicit **amber timezone mismatch warning** whenever a target camera uses a different `timezone` than the source. Atomic via `POST /api/cameras/{id}/copy-recording-config` (admin-only, audited).
+- **Quick Controls *(Applies Immediately — zero floating save bar)*:**
+  - **`Show Widget on Live Home`:** Instant toggle (browser `localStorage` only).
+  - **`Enable Camera`:** Instant master toggle with descriptive subtitle (*"Master switch — turning off stops live view and all background recording while preserving your recording mode and schedule."*).
+- **Recording:**
+  - **`Recording Mode` (`[ Live Only | 24/7 | Scheduled ]`):** Disabled (preserving selection) when `Enable Camera = OFF`, with **`Copy Recording Config...`** in the section header.
+  - **`Record Audio Track`:** Part of the `Recording` section; automatically grayed out and disabled in `Live Only` mode (or when camera is disabled) while preserving its saved preference.
+  - **`Recording Schedule` Panel** (visible when `Scheduled` is selected):
+    - Read-only 7-day **Weekly Overview** matrix (Phase R4b; replaces single-day preview tabs) + clearly separated editable **Schedule Rules** (`[ 09:00 AM ] to [ 05:00 PM ]` + `+1d` badge for overnight, `M T W T F S S` pills, day presets, delete button).
+    - **`Copy Recording Config...` Modal:** Multi-select checklist of target cameras + diff summary (*mode + interval count*), with an explicit **amber timezone mismatch warning** whenever a target camera uses a different `timezone` than the source. Atomic via `POST /api/cameras/{id}/copy-recording-config` (admin-only, audited).
+- **Zero Permanent Footer + Floating Extended Action Pill (`[ Discard ] [ Save ]`):**
+  - Eliminated static bottom footer across both `NVR & Stream` and `Camera Hardware` tabs (`Delete Camera...` moved to `Danger Zone` at the end of scroll; top-right `×`, backdrop, and `Esc` handle dismissal).
+  - Editing any draft field on the active tab reveals a single floating frosted extended pill (`[ Discard ] [ Save ]`) submitting one atomic `PATCH`. Attempting to dismiss while dirty opens a custom Cupertino **`Unsaved Changes`** alert dialog (`Cancel` / `Discard Changes`).
 
-### 5.2 Custom Cupertino 5-Minute Time Picker (Sub-Phase R4b)
+### 5.2 Custom Zero-Scroll 5-Minute Time Picker & Weekly Overview (Sub-Phase R4b)
 
-- Zero native `<input type="time">` (also avoids iOS Safari ignoring `step=300` on native time inputs).
-- Anchored frosted popover on desktop / bottom sheet on mobile (`< 768px`), focus-trapped, full `role="listbox"` / `aria-selected` + keyboard (`↑`/`↓`/`Tab`/`Enter`/`Esc`), `>= 44px` tap targets:
-  - **Hour Column:** `01–12` (12h) or `00–23` (24h, auto-detected via `Intl.DateTimeFormat`, with optional toggle).
-  - **Minute Column:** **12 clean 5-minute stops** (`00, 05, 10, ..., 55`).
-  - **Period Column (12h):** `[ AM | PM ]`.
-  - **Quick Presets:** `Work (9A–5P)` · `Daytime (6A–6P)` · `Evening (6P–12A)` · `Night Shift (10P–6A +1d)`.
+- Zero native `<input type="time">` (also avoids iOS Safari ignoring `step=300` on native time inputs) and zero 288-item scrolling `<select>` dropdowns.
+- **Read-Only 7-Row Weekly Overview Matrix:** Displays all 7 days (`Mon–Sun`) simultaneously so overnight `+1d` spillovers are visible at a glance and never confused with the editable `M T W T F S S` rule pills below.
+- **Option C — Zero-Scroll Compact Grid Popover (`.ui-time-picker`):** Anchored frosted popover on desktop / bottom sheet on mobile (`< 768px`), focus-trapped, ARIA `dialog`/`listbox`-compliant + keyboard (`↑`/`↓`/`Tab`/`Enter`/`Esc`), `>= 44px` tap targets:
+  - **Period Toggle (12h):** `[ AM | PM ]` + `12h / 24h` auto-detected via `Intl.DateTimeFormat`.
+  - **Hour Grid:** Zero-scroll `4×3` (`12, 01..11` in 12h) or `6×4` (`00..23` in 24h), plus 1-tap `End of Day (24:00)` shortcut when picking an end time.
+  - **Minute Grid:** Zero-scroll `4×3` covering all **12 clean 5-minute stops** (`00, 05, 10, ..., 55`).
+  - **Quick Presets:** `Work (9A–5P)` · `Daytime (6A–6P)` · `Evening (6P–12A)` · `Night Shift (10P–6A +1d)` + smart non-overlapping default on `+ Add Interval` and 1-tap day presets (`Every Day` · `Weekdays` · `Weekends`).
 
 ---
 
@@ -263,18 +268,19 @@ Every phase must pass `pytest --cov=app --cov-branch --cov-fail-under=95 && ruff
 - [x] Update [app/services/stream_proxy.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/services/stream_proxy.py): invoke `request_live` + poll `get_path` (250 ms, max 8 s) on WHEP `POST` for idle KP2P cameras (returning typed `409`/`504` `X-NVR-Wake-Status` responses) and best-effort `release_live` on WHEP `DELETE`.
 - [x] Add exhaustive unit/integration tests ([test_mediamtx_manager.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/tests/unit/test_mediamtx_manager.py), [test_stream_worker.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/tests/unit/test_stream_worker.py), [test_stream_proxy.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/tests/unit/test_stream_proxy.py), [test_recorder_manager.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/tests/unit/test_recorder_manager.py), [test_recording_indexer.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/tests/unit/test_recording_indexer.py)) — **verified on `lab`**: `189 passed`, `99.99%` branch coverage (`100%` on all Phase R3 modules), `ruff` + `mypy --strict` green across 129 files, plus live 4G hardware verification (`continuous → live_only idle → on-demand browser wake with 0 disk writes → continuous`).
 
-### Phase R4a — Frontend Settings, Unified Draft Form, Live Indicators & Timeline Gap Rendering
-- [ ] Create lean `app/static/js/schedule_ctrl.js`: pure 12h/24h locale formatter, `+1d` overnight labeler, and 24h bar geometry projector (calls backend `POST /api/cameras/validate-schedule` for validation — zero duplicated overlap logic).
-- [ ] Update [app/static/js/api_client.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/api_client.js), [app/static/js/app.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/app.js), and [app/static/index.html](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/index.html):
-  - Camera Settings: `Enable Camera` (instant switch + descriptive subtitle), 3-way `Recording Mode` segmented control (`Live Only | 24/7 | Scheduled`), unified `Save Recording Settings` / `Discard` bar, weekday pills, live 24h coverage preview, and `Copy Recording Config...` modal with diff & timezone mismatch warning.
-  - Live View Tiles: independent Connection dot + explicit observed-write **`REC`** / **`REC Fault`** / **`Live Only`** / **`Scheduled (Next: ...)`** badge; explicit **`Camera Disabled`** (+ `Enable Camera`), **`Waking camera...`**, **`Camera Busy (Mobile App Active)`**, and **`Couldn't Wake Camera — Retry`** overlays.
-  - View 2 Recordings Timeline: render expected-gap event tooltips (`Paused`, `Disabled`, `Scheduled Idle`, `Live Only`) vs unmarked unexpected-gap caution indicator.
-  - Telemetry / Settings: surface any camera with `degraded_reason != null`.
+### Phase R4a — Frontend Settings, Unified Draft Form, Live Indicators & Timeline Gap Rendering — **COMPLETED**
+- [x] Created pure [app/static/js/schedule_ctrl.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/schedule_ctrl.js): locale 12h/24h formatter, `+1d` overnight labeler, 5-minute aligned time options, and 24h coverage bar geometry projector (calls backend `POST /api/cameras/validate-schedule` for validation — zero duplicated overlap logic).
+- [x] Updated [app/static/js/constants.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/constants.js), [app/static/js/api_client.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/api_client.js), [app/static/js/player.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/player.js), [app/static/js/recordings_ctrl.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/recordings_ctrl.js), [app/static/js/app.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/app.js), and [app/static/index.html](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/index.html):
+  - Camera Settings: instant `Show Widget on Live Home` & `Enable Camera` switches, `Recording` section with 3-way `Recording Mode` (`Live Only | 24/7 | Scheduled`), `Record Audio Track` (grayed/disabled in `Live Only`), `Copy Recording Config...` modal with diff & amber timezone mismatch warning, zero fixed footer (`Delete Camera...` in scroll-bottom `Danger Zone`), unified floating extended `[ Discard ] [ Save ]` pill across both `NVR & Stream` and `Camera Hardware` tabs, and custom Cupertino `Unsaved Changes` close-guard alert dialog.
+  - Live View Tiles: independent Connection dot + explicit observed-write **`REC`** / **`REC Starting`** / **`REC Fault`** / **`Live Only`** / **`Scheduled (Next: ...)`** / **`Stopped`** badge; typed `X-NVR-Wake-Status` handling with **`Camera Disabled`** (+ `Enable Camera`), **`Waking camera...`**, **`Camera Busy (Mobile App Active)`**, and **`Couldn't Wake Camera`** (+ `Retry`) overlays.
+  - View 2 Recordings Timeline: attributed expected-gap bands/tooltips (`Paused (App)`, `Camera Disabled`, `Scheduled Idle`, `Live Only Mode`) vs unmarked amber **`Unexpected recording gap`** caution indicator.
+  - Telemetry & Settings: prominent amber `Fail-Safe Schedule Alert` banner and per-camera degraded callout surfacing any camera with `degraded_reason != null`.
+- [x] Updated [tests/ui/test_phase3_batch3b_ui.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/tests/ui/test_phase3_batch3b_ui.py) & [tests/integration/test_mediamtx_r0_hotpatch.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/tests/integration/test_mediamtx_r0_hotpatch.py) (removed probe print, promoted invariants to asserts) — **verified on `lab`**: `189 passed`, `99.99%` branch coverage, `ruff check .` green, `mypy --strict` green across 129 files, `10/10` integration tests.
 
-### Phase R4b — Custom Cupertino 5-Minute Time Picker Component
-- [ ] Add `.ui-time-picker` frosted popover (desktop) & bottom-sheet (mobile `< 768px`) primitives to [frontend/input.css](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/frontend/input.css) and compile `app/static/css/app.css`.
-- [ ] Implement focus-trapped, ARIA `listbox`-compliant 5-minute Cupertino Time Picker (`00, 05, ..., 55` stops, auto 12h/24h locale, keyboard `↑`/`↓`/`Tab`/`Enter`/`Esc`, quick presets) in [app/static/index.html](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/index.html) & [app/static/js/app.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/app.js).
-- [ ] Add UI contract tests in [tests/ui/test_phase3_batch3b_ui.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/tests/ui/test_phase3_batch3b_ui.py) verifying zero `<input type="time">`, zero emojis, Cupertino picker ARIA markers, independent `REC` / `REC Fault` indicators, and `validate-schedule` + `copy-recording-config` integration.
+### Phase R4b — Zero-Scroll 5-Minute Time Picker & Read-Only Weekly Overview Matrix
+- [ ] Add `.ui-time-picker`, `.ui-time-grid`, `.ui-time-cell`, and `.ui-week-matrix` frosted popover (desktop) & bottom-sheet (mobile `< 768px`) primitives to [frontend/input.css](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/frontend/input.css) and compile `app/static/css/app.css`.
+- [ ] Replace single-day preview tabs with the read-only 7-row Weekly Overview matrix and replace 288-item `<select>` dropdowns with the zero-scroll Option C 5-minute grid Time Picker (`00, 05, ..., 55` stops, auto 12h/24h locale, keyboard `↑`/`↓`/`Tab`/`Enter`/`Esc`, quick presets, smart non-overlapping `+ Add Interval`, and 1-tap day presets) in [app/static/index.html](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/index.html), [app/static/js/schedule_ctrl.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/schedule_ctrl.js), & [app/static/js/app.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/app.js).
+- [ ] Add UI contract tests in [tests/ui/test_phase3_batch3b_ui.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/tests/ui/test_phase3_batch3b_ui.py) verifying zero `<input type="time">`, zero emojis, Option C `.ui-time-picker` ARIA/grid markers, `.ui-week-matrix` read-only overview, independent `REC` / `REC Fault` indicators, and `validate-schedule` + `copy-recording-config` integration.
 
 ### Phase R5 — Full Automated Gate & Live Hardware Sign-Off on `lab`
 - [ ] `docker compose --profile test run --rm nvr-test` passes 100% (`pytest --cov=app --cov-branch --cov-fail-under=95`, `ruff check .`, `mypy app tests spike` green).

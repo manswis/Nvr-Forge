@@ -31,19 +31,19 @@
       } catch (_e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/css/app.css?v=r4a1">
-  <script defer src="/static/js/constants.js?v=r4a1"></script>
-  <script defer src="/static/js/theme.js?v=r4a1"></script>
-  <script defer src="/static/js/api_client.js?v=r4a1"></script>
-  <script defer src="/static/js/layout_store.js?v=r4a1"></script>
-  <script defer src="/static/js/player.js?v=r4a1"></script>
-  <script defer src="/static/js/auth.js?v=r4a1"></script>
-  <script defer src="/static/js/recordings_ctrl.js?v=r4a1"></script>
-  <script defer src="/static/js/charts.js?v=r4a1"></script>
-  <script defer src="/static/js/settings_ctrl.js?v=r4a1"></script>
-  <script defer src="/static/js/schedule_ctrl.js?v=r4a1"></script>
-  <script defer src="/static/js/app.js?v=r4a1"></script>
-  <script defer src="/static/js/vendor/alpine.min.js?v=r4a1"></script>
+  <link rel="stylesheet" href="/static/css/app.css?v=r4a3">
+  <script defer src="/static/js/constants.js?v=r4a3"></script>
+  <script defer src="/static/js/theme.js?v=r4a3"></script>
+  <script defer src="/static/js/api_client.js?v=r4a3"></script>
+  <script defer src="/static/js/layout_store.js?v=r4a3"></script>
+  <script defer src="/static/js/player.js?v=r4a3"></script>
+  <script defer src="/static/js/auth.js?v=r4a3"></script>
+  <script defer src="/static/js/recordings_ctrl.js?v=r4a3"></script>
+  <script defer src="/static/js/charts.js?v=r4a3"></script>
+  <script defer src="/static/js/settings_ctrl.js?v=r4a3"></script>
+  <script defer src="/static/js/schedule_ctrl.js?v=r4a3"></script>
+  <script defer src="/static/js/app.js?v=r4a3"></script>
+  <script defer src="/static/js/vendor/alpine.min.js?v=r4a3"></script>
 </head>
 <body class="min-h-[100dvh] bg-canvas text-text-primary">
   <div id="nvr-root" x-data="nvrApp()" class="min-h-[100dvh]">
@@ -1577,8 +1577,8 @@
   <!-- VIEW 4: UNIFIED PER-CAMERA SETTINGS MODAL (CUPERTINO CENTERED DIALOG)  -->
   <!-- ====================================================================== -->
   <template x-if="cameraSheetOpen && activeCameraSheetRecord">
-    <div class="ui-modal-backdrop" @click.self="cameraSheetOpen = false">
-      <div class="ui-modal-panel ui-modal-md" role="dialog" aria-modal="true" aria-label="Camera Settings">
+    <div class="ui-modal-backdrop" @click.self="requestCloseCameraSheet()">
+      <div class="ui-modal-panel ui-modal-md relative" role="dialog" aria-modal="true" aria-label="Camera Settings">
         <div class="md:hidden py-2 flex justify-center shrink-0"><span class="w-9 h-1 rounded-full bg-text-muted/40"></span></div>
 
         <!-- Sticky Modal Header -->
@@ -1605,7 +1605,7 @@
                 <p class="text-xs text-text-muted font-mono ui-selectable truncate" x-text="activeCameraSheetRecord.device_id + ' · ' + activeCameraSheetRecord.driver"></p>
               </div>
             </div>
-            <button type="button" class="ui-btn-ghost shrink-0" aria-label="Close camera settings" @click="cameraSheetOpen = false">
+            <button type="button" class="ui-btn-ghost shrink-0" aria-label="Close camera settings" @click="requestCloseCameraSheet()">
               <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
             </button>
           </div>
@@ -1636,7 +1636,10 @@
         </div>
 
         <!-- Scrollable Modal Body -->
-        <div class="flex-1 min-h-0 overflow-y-auto p-5 md:p-6 space-y-5 bg-canvas/40">
+        <div
+          class="flex-1 min-h-0 overflow-y-auto p-5 md:p-6 space-y-5 bg-canvas/40 pb-safe-modal"
+          :class="isCameraFloatingSaveVisible ? 'pb-24' : ''"
+        >
 
           <!-- TAB 1: NVR & STREAM -->
           <div x-show="cameraSheetTab === 'nvr'" class="space-y-5">
@@ -1651,8 +1654,9 @@
               </div>
             </template>
 
+            <!-- Instant Power & Visibility Switches -->
             <div class="space-y-2">
-              <div class="ui-group-label">Stream &amp; Visibility</div>
+              <div class="ui-group-label">Quick Controls (Applies Immediately)</div>
               <div class="ui-list-group">
                 <div class="ui-row">
                   <div class="min-w-0">
@@ -1684,48 +1688,19 @@
                     @click="toggleCameraEnabled(activeCameraSheetRecord)"
                   ><span class="ui-switch-thumb"></span></button>
                 </div>
-
-                <div class="ui-row">
-                  <div class="min-w-0">
-                    <div class="text-xs font-medium">Record Audio Track</div>
-                    <div class="text-xs text-text-secondary">Mux camera AAC audio into fMP4 clips</div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    class="ui-switch"
-                    :disabled="!isAdmin"
-                    :aria-checked="cameraNvrForm.record_audio"
-                    :data-checked="cameraNvrForm.record_audio"
-                    @click="cameraNvrForm.record_audio = !cameraNvrForm.record_audio"
-                  ><span class="ui-switch-thumb"></span></button>
-                </div>
-
-                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
-                  <label class="text-xs font-medium shrink-0">Display Name</label>
-                  <input type="text" class="ui-input ui-row-control" x-model="cameraNvrForm.name" :disabled="!isAdmin">
-                </div>
-
-                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
-                  <label class="text-xs font-medium shrink-0">Default Stream Profile</label>
-                  <select class="ui-select ui-row-control" x-model.number="cameraNvrForm.default_stream" :disabled="!isAdmin">
-                    <option :value="1">Sub SD (Low 4G Data)</option>
-                    <option :value="0">Main HD (High Quality)</option>
-                  </select>
-                </div>
               </div>
             </div>
 
-            <!-- RECORDING MODE & SCHEDULE (UNIFIED DRAFT + ATOMIC SAVE/DISCARD) -->
+            <!-- RECORDING MODE, AUDIO & SCHEDULE -->
             <div id="nvr-schedule-section" class="space-y-2">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="ui-group-label">Recording Mode &amp; Schedule</div>
+                <div class="ui-group-label">Recording</div>
                 <template x-if="isAdmin && cameras.length > 1">
                   <button
                     type="button"
                     class="ui-btn-secondary"
-                    :disabled="isCameraRecDraftDirty"
-                    :title="isCameraRecDraftDirty ? 'Save recording settings first' : 'Copy saved recording mode and schedule to other cameras'"
+                    :disabled="isCameraNvrTabDirty"
+                    :title="isCameraNvrTabDirty ? 'Save pending changes first' : 'Copy saved recording mode and schedule to other cameras'"
                     @click="openCopyRecordingConfigModal(activeCameraSheetRecord)"
                   >Copy Recording Config...</button>
                 </template>
@@ -1766,9 +1741,29 @@
                   </template>
                 </div>
 
+                <!-- Record Audio Track (disabled & grayed in Live Only or when Camera Disabled) -->
+                <div class="ui-row" :class="(!cameraNvrForm.enabled || cameraRecDraft.mode === 'live_only') ? 'opacity-60' : ''">
+                  <div class="min-w-0">
+                    <div class="text-xs font-medium">Record Audio Track</div>
+                    <div
+                      class="text-xs text-text-secondary"
+                      x-text="cameraRecDraft.mode === 'live_only' ? 'Not used in Live Only mode (live audio remains available via speaker button)' : 'Mux camera AAC audio into recorded fMP4 clips'"
+                    ></div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    class="ui-switch"
+                    :disabled="!isAdmin || !cameraNvrForm.enabled || cameraRecDraft.mode === 'live_only'"
+                    :aria-checked="cameraNvrForm.record_audio"
+                    :data-checked="cameraNvrForm.record_audio"
+                    @click="cameraNvrForm.record_audio = !cameraNvrForm.record_audio"
+                  ><span class="ui-switch-thumb"></span></button>
+                </div>
+
                 <!-- Weekly Schedule Editor (Visible when Scheduled mode selected) -->
                 <template x-if="cameraRecDraft.mode === 'scheduled'">
-                  <div class="p-4 space-y-4 border-b border-subtle" :class="!cameraNvrForm.enabled ? 'opacity-60' : ''">
+                  <div class="p-4 space-y-4 border-t border-subtle" :class="!cameraNvrForm.enabled ? 'opacity-60' : ''">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                       <div class="flex items-center gap-2 flex-wrap">
                         <span class="text-xs font-semibold">Recording Schedule</span>
@@ -1919,35 +1914,34 @@
                     </div>
                   </div>
                 </template>
-
-                <!-- Unified Save Recording Settings / Discard Bar -->
-                <template x-if="isAdmin">
-                  <div class="px-4 py-3 bg-inset flex flex-wrap items-center justify-between gap-2">
-                    <span
-                      class="text-xs"
-                      :class="isCameraRecDraftDirty ? 'text-status-warn font-medium' : 'text-text-muted'"
-                      x-text="isCameraRecDraftDirty ? 'Unsaved recording mode or schedule changes' : 'Recording settings up to date'"
-                    ></span>
-                    <div class="flex items-center gap-2">
-                      <button
-                        type="button"
-                        class="ui-btn-secondary"
-                        :disabled="!isCameraRecDraftDirty || cameraRecDraft.saving"
-                        @click="discardCameraRecDraft()"
-                      >Discard</button>
-                      <button
-                        type="button"
-                        class="ui-btn-primary"
-                        :disabled="!isCameraRecDraftDirty || cameraRecDraft.saving || cameraRecDraft.validating || !cameraRecDraft.valid"
-                        @click="saveCameraRecDraft()"
-                        x-text="cameraRecDraft.saving ? 'Saving...' : 'Save Recording Settings'"
-                      ></button>
-                    </div>
-                  </div>
-                </template>
               </div>
             </div>
 
+            <!-- Stream & Identity -->
+            <div class="space-y-2">
+              <div class="ui-group-label">Stream &amp; Identity</div>
+              <div class="ui-list-group">
+                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                  <label class="text-xs font-medium shrink-0">Display Name</label>
+                  <input type="text" class="ui-input ui-row-control" x-model="cameraNvrForm.name" :disabled="!isAdmin">
+                </div>
+
+                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                  <label class="text-xs font-medium shrink-0">Default Stream Profile</label>
+                  <select class="ui-select ui-row-control" x-model.number="cameraNvrForm.default_stream" :disabled="!isAdmin">
+                    <option :value="1">Sub SD (Low 4G Data)</option>
+                    <option :value="0">Main HD (High Quality)</option>
+                  </select>
+                </div>
+
+                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                  <label class="text-xs font-medium shrink-0">Camera Display Timezone</label>
+                  <input type="text" class="ui-input ui-row-control ui-selectable" x-model="cameraNvrForm.timezone" :disabled="!isAdmin">
+                </div>
+              </div>
+            </div>
+
+            <!-- Quotas & Retention Overrides (Always Expanded) -->
             <div class="space-y-2">
               <div class="ui-group-label">Quotas &amp; Retention Overrides</div>
               <div class="ui-list-group">
@@ -1976,13 +1970,24 @@
                   <label class="text-xs font-medium">Segment Override (Seconds)</label>
                   <input type="number" min="30" max="3600" class="ui-input ui-row-control tabular-nums" placeholder="Global default" x-model="cameraNvrForm.segment_sec_override" :disabled="!isAdmin">
                 </div>
-
-                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
-                  <label class="text-xs font-medium">Camera Display Timezone</label>
-                  <input type="text" class="ui-input ui-row-control ui-selectable" x-model="cameraNvrForm.timezone" :disabled="!isAdmin">
-                </div>
               </div>
             </div>
+
+            <!-- Danger Zone (Bottom of Scrollable NVR & Stream Tab) -->
+            <template x-if="isAdmin">
+              <div class="space-y-2">
+                <div class="ui-group-label">Danger Zone</div>
+                <div class="ui-list-group">
+                  <div class="ui-row flex-wrap">
+                    <div class="min-w-0">
+                      <div class="text-xs font-medium">Delete Camera</div>
+                      <div class="text-xs text-text-secondary">Remove this camera configuration from NVR-Forge</div>
+                    </div>
+                    <button type="button" class="ui-btn-danger shrink-0" @click="requestCameraDestructiveAction('delete')">Delete Camera...</button>
+                  </div>
+                </div>
+              </div>
+            </template>
           </div>
 
           <!-- TAB 2: CAMERA HARDWARE (DB-CACHED CAPABILITYSET + REFRESH BUTTON) -->
@@ -2206,22 +2211,55 @@
           </template>
         </div>
 
-        <!-- Sticky Modal Footer -->
-        <div class="px-5 md:px-6 py-3.5 border-t border-subtle bg-surface pb-safe-modal shrink-0 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <template x-if="isAdmin && cameraSheetTab === 'nvr'">
-              <button type="button" class="ui-btn-danger" @click="requestCameraDestructiveAction('delete')">Delete Camera...</button>
-            </template>
+        <!-- Floating Unsaved-Changes Action Pill (Extended FAB, visible only when dirty) -->
+        <template x-if="isCameraFloatingSaveVisible">
+          <div class="absolute inset-x-0 bottom-3 z-20 px-4 pointer-events-none flex justify-center pb-safe">
+            <div
+              class="pointer-events-auto inline-flex items-center gap-2 px-3 py-2 rounded-full bg-surface/95 backdrop-blur-md border border-default shadow-lg"
+              role="region"
+              aria-label="Unsaved camera settings"
+            >
+              <span class="w-2 h-2 rounded-full bg-status-warn shrink-0"></span>
+              <span class="hidden sm:inline-flex text-xs font-medium text-text-secondary">Unsaved changes</span>
+              <button
+                type="button"
+                class="ui-btn-secondary rounded-full"
+                :disabled="cameraNvrForm.busy || cameraRecDraft.saving || cameraHwBusy"
+                @click="discardActiveCameraTab()"
+              >Discard</button>
+              <button
+                type="button"
+                class="ui-btn-primary rounded-full"
+                :disabled="isCameraFloatingSaveDisabled"
+                @click="saveActiveCameraTab()"
+                x-text="cameraFloatingSaveLabel"
+              ></button>
+            </div>
           </div>
-          <div class="flex items-center gap-2">
-            <button type="button" class="ui-btn-secondary" @click="cameraSheetOpen = false">Close</button>
-            <template x-if="isAdmin && cameraSheetTab === 'nvr'">
-              <button type="button" class="ui-btn-primary" :disabled="cameraNvrForm.busy" @click="saveCameraNvrSettings()" x-text="cameraNvrForm.busy ? 'Saving...' : 'Save NVR Settings'"></button>
-            </template>
-            <template x-if="isAdmin && cameraSheetTab === 'hardware' && activeCameraSheetRecord.driver !== 'rtsp'">
-              <button type="button" class="ui-btn-primary" :disabled="cameraHwBusy || cameraHwLoading" @click="applyCameraHardwareSettings()" x-text="cameraHwBusy ? 'Applying...' : 'Apply Hardware Changes'"></button>
-            </template>
-          </div>
+        </template>
+      </div>
+    </div>
+  </template>
+
+  <!-- ====================================================================== -->
+  <!-- UNSAVED CHANGES ALERT DIALOG (CUPERTINO DISMISS GUARD)                 -->
+  <!-- ====================================================================== -->
+  <template x-if="cameraDiscardAlertOpen">
+    <div class="ui-modal-backdrop" @click.self="cancelDiscardCameraSheet()">
+      <div class="ui-modal-panel ui-modal-sm" role="alertdialog" aria-modal="true" aria-label="Unsaved Changes">
+        <div class="md:hidden py-2 flex justify-center shrink-0"><span class="w-9 h-1 rounded-full bg-text-muted/40"></span></div>
+        <div class="px-5 py-4 border-b border-subtle flex items-center justify-between gap-2">
+          <h2 class="text-sm font-semibold">Unsaved Changes</h2>
+          <button type="button" class="ui-btn-ghost shrink-0" aria-label="Cancel" @click="cancelDiscardCameraSheet()">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="p-5 text-xs text-text-secondary">
+          <p>You have unsaved changes to this camera's settings. Discard your changes or cancel to keep editing?</p>
+        </div>
+        <div class="px-5 py-3.5 border-t border-subtle bg-surface pb-safe-modal flex justify-end gap-2">
+          <button type="button" class="ui-btn-secondary" @click="cancelDiscardCameraSheet()">Cancel</button>
+          <button type="button" class="ui-btn-danger" @click="confirmDiscardAndCloseCameraSheet()">Discard Changes</button>
         </div>
       </div>
     </div>
