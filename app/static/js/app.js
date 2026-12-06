@@ -1,9 +1,10 @@
 /**
- * Root Alpine.js shell controller coordinating auth, SSE telemetry, and Live Widgets.
+ * Root Alpine.js shell controller coordinating Live Widgets, Recordings/VOD,
+ * Telemetry Analytics, Unified Per-Camera Sheet, and Full Split Settings.
  *
  * Architectural Layer: UI Application Coordinator.
  * Invariant: Zero magic numbers (reads NVR_CONSTANTS), zero runtime CDN assumptions,
- * and strict cleanup of WebRTC PeerConnections & SSE streams on disconnect/hide.
+ * strict cleanup of WebRTC PeerConnections & SSE streams, and delegated pure domain logic.
  */
 (function attachAppController(root) {
   "use strict";
@@ -14,6 +15,9 @@
   const LAYOUT = root.NVR_LAYOUT;
   const PLAYER = root.NVR_PLAYER;
   const AUTH = root.NVR_AUTH;
+  const REC = root.NVR_RECORDINGS;
+  const CHARTS = root.NVR_CHARTS;
+  const CFG = root.NVR_SETTINGS;
 
   /**
    * Format byte count into concise tabular-nums string (e.g. "312.4 GB" or "48 KB").
@@ -67,12 +71,43 @@
   }
 
   /**
+   * Read persisted boolean preference safely from localStorage.
+   * @param {string} key
+   * @param {boolean} fallback
+   * @returns {boolean}
+   */
+  function readBoolPref(key, fallback) {
+    try {
+      const val = root.localStorage.getItem(key);
+      if (val === "true") return true;
+      if (val === "false") return false;
+      return fallback;
+    } catch (_err) {
+      return fallback;
+    }
+  }
+
+  /**
+   * Persist boolean preference safely into localStorage.
+   * @param {string} key
+   * @param {boolean} value
+   */
+  function writeBoolPref(key, value) {
+    try {
+      root.localStorage.setItem(key, value ? "true" : "false");
+    } catch (_err) {
+      // Ignore storage quota/private mode failures.
+    }
+  }
+
+  /**
    * Create the Alpine.js root component state for NVR-Forge.
    * @returns {Record<string, any>}
    */
   function nvrApp() {
     const initialTheme = THEME.loadThemePreferences();
     const playerPool = new PLAYER.LivePlayerPool();
+    const browserTz = AUTH.detectBrowserTimezone();
 
     return {
       C,
@@ -104,11 +139,23 @@
         workers: {},
       },
 
+      globalSettings: {
+        segment_sec: 180,
+        retention_days: 7,
+        max_storage_gb: 500,
+        min_free_disk_gb: 10,
+        lock_quota_policy: "alert_only",
+        timezone: browserTz,
+        enable_raw_rpc: false,
+        webhook_kind: null,
+        webhook_url_masked: "",
+      },
+
       cameras: [],
       layout: { order: [], widgets: {} },
       providerCatalog: [],
 
-      // Live widget interactive states
+      // --- View 1: Live Widget States ---
       maximizedCameraId: null,
       unmutedCameraId: null,
       hevcSupported: PLAYER.supportsWebRtcHevc(),
@@ -118,14 +165,100 @@
       hudTimers: {},
       hdRevertDeadlines: {},
       nowMs: Date.now(),
-
-      // Drag-to-resize state (desktop corner grip)
       resizing: null,
 
-      // Popovers, sheets & overlays
+      // --- View 2: Recordings, Multi-Cam Timeline & Inline VOD ---
+      recFilterCameraId: "all",
+      recDate: REC.todayInTimezone(browserTz),
+      recLockedOnly: false,
+      recZoomHours: C.TIMELINE.DEFAULT_ZOOM_HOURS,
+      recFocusHour: 12,
+      recJumpTime: "",
+      recLoading: false,
+      recClips: [],
+      recEvents: [],
+      recSelectedIds: [],
+      recScrubTooltip: null,
+      vodOpen: false,
+      vodClip: null,
+      vodCompatH264: false,
+      vodSpeed: C.VOD.DEFAULT_SPEED,
+      vodAutoPlayNext: readBoolPref(C.STORAGE_KEYS.VOD_AUTOPLAY_NEXT, true),
+      rangeModalOpen: false,
+      rangeForm: {
+        cameraId: "",
+        startTime: "00:00",
+        endTime: "01:00",
+        error: "",
+      },
+
+      // --- View 3: Telemetry & System Health ---
+      telemetryTab: "events",
+      telemetryLoading: false,
+      telemetryQuery: "",
+      telemetryEvents: [],
+      telemetryAudit: [],
+      telemetryClips14d: [],
+
+      // --- View 4: Unified Per-Camera Sheet ---
+      cameraSheetOpen: false,
+      cameraSheetTab: "nvr",
+      cameraSheetId: null,
+      cameraNvrForm: {
+        name: "",
+        enabled: true,
+        default_stream: 1,
+        record_audio: true,
+        auto_revert_min: C.AUTO_REVERT_DEFAULT_MIN,
+        monthly_cap_gb: "",
+        retention_days_override: "",
+        segment_sec_override: "",
+        timezone: "UTC",
+        busy: false,
+        error: "",
+      },
+      cameraHwLoading: false,
+      cameraHwError: "",
+      cameraHwCaps: CFG.extractCapabilityFlags(null, "kp2p_cloud"),
+      cameraHwForm: CFG.mapIpcamSettingsToForm(null),
+      cameraHwBaseline: CFG.mapIpcamSettingsToForm(null),
+      cameraHwBusy: false,
+      cameraLteWarnAck: false,
+      cameraRawRpcOpen: false,
+      cameraRawRpcJson: '{\n  "IPCam": {\n    "DeviceInfo": {}\n  }\n}',
+      cameraRawRpcOutput: "",
+      cameraConfirmAction: null,
+      cameraConfirmInput: "",
+
+      // --- View 5: Full Split Settings Popup ---
+      settingsModalOpen: false,
+      settingsSection: "appearance",
+      settingsSearch: "",
+      settingsMobileDiagOpen: false,
+      settingsMobileAboutOpen: false,
+      settingsBusy: false,
+      settingsForm: {
+        timezone: browserTz,
+        segment_sec: 180,
+        retention_days: 7,
+        max_storage_gb: 500,
+        min_free_disk_gb: 10,
+        lock_quota_policy: "alert_only",
+        enable_raw_rpc: false,
+        webhook_kind: "ntfy",
+        webhook_url: "",
+      },
+      usersList: [],
+      newUserForm: { username: "", password: "", role: "viewer", busy: false, error: "" },
+      apiKeysList: [],
+      newKeyForm: { name: "", role: "viewer", busy: false, error: "", createdPlaintext: "" },
+      providerAccounts: [],
+      reconcileBusy: false,
+      webhookTestBusy: false,
+
+      // --- Popovers, Add Camera Sheet & Toasts ---
       widgetsMenuOpen: false,
       mobileMenuOpen: false,
-      settingsModalOpen: false,
       addCameraModalOpen: false,
       addCameraTab: "truecloud",
       addForm: {
@@ -143,7 +276,7 @@
         error: "",
       },
 
-      // SSE connection health & toast stack
+      // --- SSE & Timers ---
       sseState: "connecting",
       sseSource: null,
       sseRetryMs: C.TIMINGS_MS.SSE_RECONNECT_INITIAL,
@@ -155,12 +288,7 @@
       async init() {
         THEME.applyThemeToDom(this.theme.mode, this.theme.accent, this.theme.fontScale);
         THEME.attachSystemThemeListener(() => this.theme);
-        try {
-          this.preferH264Compat =
-            root.localStorage.getItem(C.STORAGE_KEYS.COMPAT_H264_PREF) === "true";
-        } catch (_err) {
-          this.preferH264Compat = false;
-        }
+        this.preferH264Compat = readBoolPref(C.STORAGE_KEYS.COMPAT_H264_PREF, false);
 
         API.setUnauthorizedHandler(() => {
           this.authStatus.authenticated = false;
@@ -170,6 +298,7 @@
         window.addEventListener("keydown", (ev) => this.handleGlobalKeydown(ev));
         window.addEventListener("popstate", () => {
           this.route = routeFromPathname();
+          this.onRouteEntered(this.route);
         });
 
         this._tickTimer = setInterval(() => {
@@ -183,8 +312,13 @@
         }
       },
 
+      // --- Core Computed Getters ---
       get isAdmin() {
         return this.authStatus.role === "admin";
+      },
+
+      get displayTimezone() {
+        return (this.globalSettings && this.globalSettings.timezone) || browserTz || "UTC";
       },
 
       get orderedCameras() {
@@ -211,7 +345,101 @@
           : this.health.storage_reason;
       },
 
-      /** Check initial auth/onboarding status and load fleet when signed in. */
+      // --- Recordings Computed Getters ---
+      get recTimelineCameras() {
+        if (this.recFilterCameraId === "all") {
+          return this.cameras;
+        }
+        return this.cameras.filter((c) => c.id === this.recFilterCameraId);
+      },
+
+      get recTimelineWindow() {
+        const bounds = REC.dayBoundsUtc(this.recDate);
+        return REC.computeTimelineWindow(bounds.dayStartMs, this.recZoomHours, this.recFocusHour);
+      },
+
+      get recTimelineTicks() {
+        const win = this.recTimelineWindow;
+        return REC.buildTimelineTicks(
+          win.windowStartMs,
+          win.windowEndMs,
+          win.zoomHours,
+          this.displayTimezone
+        );
+      },
+
+      get recTotalBytes() {
+        return this.recClips.reduce((sum, c) => sum + (Number(c.size_bytes) || 0), 0);
+      },
+
+      get recSelectedBytes() {
+        const set = new Set(this.recSelectedIds);
+        return this.recClips
+          .filter((c) => set.has(c.id))
+          .reduce((sum, c) => sum + (Number(c.size_bytes) || 0), 0);
+      },
+
+      get recAllSelected() {
+        return this.recClips.length > 0 && this.recSelectedIds.length === this.recClips.length;
+      },
+
+      // --- Telemetry Computed Getters ---
+      get telemetryStorageDonut() {
+        const map = {};
+        for (const clip of this.telemetryClips14d) {
+          map[clip.camera_id] = (map[clip.camera_id] || 0) + (Number(clip.size_bytes) || 0);
+        }
+        return CHARTS.buildStorageDonut(map, this.cameras);
+      },
+
+      get telemetryBandwidthBars() {
+        return CHARTS.buildDailyBandwidthBars(
+          this.telemetryClips14d,
+          REC.todayInTimezone(this.displayTimezone),
+          C.TELEMETRY.ANALYTICS_DAYS
+        );
+      },
+
+      get telemetry4gBudget() {
+        return CHARTS.estimateMonthly4gBudget(this.cameras, this.health.workers || {});
+      },
+
+      get telemetryGapSummary() {
+        return CHARTS.summarizeRecentGapEvents(this.telemetryEvents, this.nowMs);
+      },
+
+      get filteredTelemetryEvents() {
+        const q = this.telemetryQuery.trim().toLowerCase();
+        if (!q) return this.telemetryEvents;
+        return this.telemetryEvents.filter((ev) =>
+          `${ev.event_type} ${ev.camera_id || ""} ${ev.detail} ${ev.ts_utc}`
+            .toLowerCase()
+            .includes(q)
+        );
+      },
+
+      get filteredTelemetryAudit() {
+        const q = this.telemetryQuery.trim().toLowerCase();
+        if (!q) return this.telemetryAudit;
+        return this.telemetryAudit.filter((a) =>
+          `${a.actor} ${a.action} ${a.target} ${a.detail} ${a.ts_utc}`.toLowerCase().includes(q)
+        );
+      },
+
+      // --- Settings Computed Getters ---
+      get filteredSettingsSections() {
+        return CFG.filterSettingsSections(C.SETTINGS_SECTIONS, this.settingsSearch);
+      },
+
+      get activeCameraSheetRecord() {
+        return this.cameras.find((c) => c.id === this.cameraSheetId) || null;
+      },
+
+      get cameraHwDiff() {
+        return CFG.buildIpcamPatchPayload(this.cameraHwForm, this.cameraHwBaseline);
+      },
+
+      // --- Session & Fleet Lifecycle ---
       async bootstrapSession() {
         try {
           const [authSt, healthSt] = await Promise.all([API.getAuthStatus(), API.getHealth()]);
@@ -220,33 +448,53 @@
           if (authSt.authenticated) {
             await this.loadFleetData();
             this.startRealtime();
+            await this.onRouteEntered(this.route);
           }
         } catch (err) {
           this.pushToast(err.detail || "Unable to reach NVR-Forge backend", "error");
         }
       },
 
-      /** Load cameras, provider catalog, and reconcile persisted widget layout. */
       async loadFleetData() {
-        const [cams, catalog] = await Promise.all([
+        const [cams, catalog, settingsSnap] = await Promise.all([
           API.listCameras(),
           API.listProviderCatalog().catch(() => []),
+          API.getSettings().catch(() => null),
         ]);
         this.cameras = cams;
         this.providerCatalog = catalog;
+        if (settingsSnap) {
+          this.applyGlobalSettingsSnapshot(settingsSnap);
+        }
         this.layout = LAYOUT.reconcileLayout(LAYOUT.loadRawLayout(), cams);
         LAYOUT.saveLayout(this.layout);
+        if (!this.rangeForm.cameraId && cams.length > 0) {
+          this.rangeForm.cameraId = cams[0].id;
+        }
         this.$nextTick(() => this.syncVisibleStreams());
       },
 
-      /** Start health polling and authenticated SSE listener. */
+      applyGlobalSettingsSnapshot(snap) {
+        this.globalSettings = snap;
+        this.settingsForm = {
+          timezone: snap.timezone || browserTz,
+          segment_sec: snap.segment_sec,
+          retention_days: snap.retention_days,
+          max_storage_gb: snap.max_storage_gb,
+          min_free_disk_gb: snap.min_free_disk_gb,
+          lock_quota_policy: snap.lock_quota_policy,
+          enable_raw_rpc: Boolean(snap.enable_raw_rpc),
+          webhook_kind: snap.webhook_kind || "ntfy",
+          webhook_url: "",
+        };
+      },
+
       startRealtime() {
         this.stopRealtime();
         this._pollTimer = setInterval(() => this.refreshHealth(), C.TIMINGS_MS.HEALTH_POLL);
         this.connectSse();
       },
 
-      /** Stop health polling, SSE stream, and active WebRTC PeerConnections. */
       stopRealtime() {
         if (this._pollTimer) {
           clearInterval(this._pollTimer);
@@ -259,7 +507,6 @@
         playerPool.disconnectAll();
       },
 
-      /** Refresh /api/health snapshot and auto-connect newly streaming cameras. */
       async refreshHealth() {
         try {
           this.health = await API.getHealth();
@@ -283,7 +530,6 @@
         }
       },
 
-      /** Open bounded EventSource to /api/events/stream with backoff reconnect. */
       connectSse() {
         if (typeof EventSource === "undefined" || !this.authStatus.authenticated) {
           return;
@@ -300,6 +546,11 @@
         };
         es.addEventListener("camera_state", () => this.refreshHealth());
         es.addEventListener("storage_alert", () => this.refreshHealth());
+        es.addEventListener("recording_closed", () => {
+          if (this.route === C.ROUTES.RECORDINGS) {
+            this.loadRecordings();
+          }
+        });
         es.onerror = () => {
           es.close();
           if (this.sseSource !== es) {
@@ -316,7 +567,6 @@
         };
       },
 
-      /** Navigate cleanly between top-level SPA routes without full reload. */
       navigate(nextRoute) {
         this.route = nextRoute;
         this.mobileMenuOpen = false;
@@ -329,14 +579,23 @@
         if (typeof window !== "undefined" && window.location.pathname !== targetPath) {
           window.history.pushState({}, "", targetPath);
         }
+        this.onRouteEntered(nextRoute);
+      },
+
+      async onRouteEntered(nextRoute) {
         if (nextRoute === C.ROUTES.LIVE) {
           this.$nextTick(() => this.syncVisibleStreams());
-        } else {
-          playerPool.disconnectAll();
+          return;
+        }
+        playerPool.disconnectAll();
+        if (nextRoute === C.ROUTES.RECORDINGS) {
+          await this.loadRecordings();
+        } else if (nextRoute === C.ROUTES.TELEMETRY) {
+          await this.loadTelemetry();
         }
       },
 
-      /** Submit first-run admin setup or returning-user login form. */
+      // --- Auth Handlers ---
       async submitAuth() {
         this.authForm.error = "";
         this.authForm.busy = true;
@@ -364,9 +623,11 @@
         }
       },
 
-      /** Sign out, tear down active streams, and return to login screen. */
       async signOut() {
         this.mobileMenuOpen = false;
+        this.settingsModalOpen = false;
+        this.cameraSheetOpen = false;
+        this.closeVodPlayer();
         await API.logout().catch(() => {});
         this.stopRealtime();
         this.cameras = [];
@@ -375,7 +636,7 @@
         this.authStatus.role = null;
       },
 
-      // --- Theme & Accessibility Controls ---
+      // --- Theme & Accessibility ---
       setThemeMode(mode) {
         this.theme = THEME.saveThemePreferences(mode, this.theme.accent, this.theme.fontScale);
       },
@@ -389,7 +650,7 @@
         this.setFontScale(C.FONT_SCALE.DEFAULT_PCT);
       },
 
-      // --- Live Widget Window System ---
+      // --- View 1: Live Widget Window System ---
       widgetState(cameraId) {
         return (
           this.layout.widgets[cameraId] || {
@@ -416,9 +677,7 @@
         return C.WIDGET_SPAN_LABELS[span] || C.WIDGET_SPAN_LABELS.standard;
       },
       setWidgetSpan(cameraId, span) {
-        if (!this.layout.widgets[cameraId]) {
-          return;
-        }
+        if (!this.layout.widgets[cameraId]) return;
         this.layout.widgets[cameraId].span = span;
         LAYOUT.saveLayout(this.layout);
       },
@@ -429,16 +688,9 @@
       startResizeDrag(cameraId, event) {
         event.preventDefault();
         const startSpan = this.widgetState(cameraId).span;
-        this.resizing = {
-          cameraId,
-          startX: event.clientX,
-          startSpan,
-          previewSpan: startSpan,
-        };
+        this.resizing = { cameraId, startX: event.clientX, startSpan, previewSpan: startSpan };
         const onMove = (moveEv) => {
-          if (!this.resizing) {
-            return;
-          }
+          if (!this.resizing) return;
           const deltaX = moveEv.clientX - this.resizing.startX;
           this.resizing.previewSpan = LAYOUT.snapSpanFromDelta(this.resizing.startSpan, deltaX);
         };
@@ -460,25 +712,24 @@
         if (this.maximizedCameraId === camera.id) {
           this.maximizedCameraId = null;
         }
-        this.layout.widgets[camera.id].visible = false;
+        if (this.layout.widgets[camera.id]) {
+          this.layout.widgets[camera.id].visible = false;
+        }
         LAYOUT.saveLayout(this.layout);
         playerPool.disconnect(camera.id);
         this.pushToast(
           `${camera.name} hidden from Live view (recording continues)`,
           "info",
-          {
-            label: "Undo",
-            handler: () => this.showWidget(camera.id),
-          }
+          { label: "Undo", handler: () => this.showWidget(camera.id) }
         );
       },
       showWidget(cameraId) {
-        if (!this.layout.widgets[cameraId]) {
-          return;
-        }
+        if (!this.layout.widgets[cameraId]) return;
         this.layout.widgets[cameraId].visible = true;
         LAYOUT.saveLayout(this.layout);
-        this.$nextTick(() => this.connectCameraStream(cameraId));
+        if (this.route === C.ROUTES.LIVE) {
+          this.$nextTick(() => this.connectCameraStream(cameraId));
+        }
       },
       toggleWidgetVisibility(camera) {
         if (this.isWidgetVisible(camera.id)) {
@@ -507,30 +758,26 @@
       },
 
       // --- Per-Camera Telemetry, Pause & WebRTC Controls ---
+      cameraNameById(cameraId) {
+        const cam = this.cameras.find((c) => c.id === cameraId);
+        return cam ? cam.name : cameraId;
+      },
       workerFor(cameraId) {
         return (this.health.workers && this.health.workers[cameraId]) || null;
       },
       isCameraPaused(camera) {
-        if (!camera.paused_until_utc) {
-          return false;
-        }
+        if (!camera.paused_until_utc) return false;
         return Date.parse(camera.paused_until_utc) > this.nowMs;
       },
       pauseRemainingLabel(camera) {
-        if (!camera.paused_until_utc) {
-          return "00:00";
-        }
+        if (!camera.paused_until_utc) return "00:00";
         const remSec = (Date.parse(camera.paused_until_utc) - this.nowMs) / 1000;
         return formatCountdown(remSec);
       },
       hdRevertLabel(camera) {
-        if (camera.network_scope !== "wan_4g") {
-          return "";
-        }
+        if (camera.network_scope !== "wan_4g") return "";
         const deadline = this.hdRevertDeadlines[camera.id];
-        if (!deadline || deadline <= this.nowMs) {
-          return "";
-        }
+        if (!deadline || deadline <= this.nowMs) return "";
         const minsLeft = Math.ceil((deadline - this.nowMs) / 60000);
         return `(${minsLeft}m)`;
       },
@@ -544,75 +791,55 @@
       },
       isCameraOnline(camera) {
         const w = this.workerFor(camera.id);
-        if (w && w.state === "streaming") {
-          return true;
-        }
+        if (w && w.state === "streaming") return true;
         return this.streamStates[camera.id] === "playing";
       },
-
       cameraOfflineLabel(camera) {
         if (!this.health.storage_healthy) {
           return `Storage Offline (${this.health.storage_reason})`;
         }
         const w = this.workerFor(camera.id);
-        if (w && w.last_error) {
-          return w.last_error;
-        }
-        if (w && w.state === "starting") {
-          return "Connecting to camera...";
-        }
+        if (w && w.last_error) return w.last_error;
+        if (w && w.state === "starting") return "Connecting to camera...";
         return "Stream Offline";
       },
-
-      /** Sync WebRTC PeerConnections for all currently visible camera tiles. */
       syncVisibleStreams() {
-        if (this.route !== C.ROUTES.LIVE) {
-          return;
-        }
+        if (this.route !== C.ROUTES.LIVE) return;
         for (const cam of this.visibleCameras) {
           if (!this.isCameraPaused(cam)) {
             this.connectCameraStream(cam.id);
           }
         }
       },
-
-      /** Attach WebRTC WHEP stream to one camera tile's <video> element. */
       connectCameraStream(cameraId) {
         const videoEl = document.getElementById(`nvr-video-${cameraId}`);
-        if (!videoEl) {
-          return;
-        }
+        if (!videoEl) return;
         const useCompat = this.preferH264Compat || !this.hevcSupported;
         playerPool.connect(cameraId, videoEl, useCompat, (state) => {
           this.streamStates[cameraId] = state;
         });
       },
-
       enableH264Compat() {
         this.preferH264Compat = true;
-        try {
-          root.localStorage.setItem(C.STORAGE_KEYS.COMPAT_H264_PREF, "true");
-        } catch (_err) {
-          // Ignore storage error.
-        }
+        writeBoolPref(C.STORAGE_KEYS.COMPAT_H264_PREF, true);
         this.syncVisibleStreams();
         this.pushToast("Switched live player to H.264 Compat mode", "info");
       },
-
+      togglePreferH264Compat() {
+        this.preferH264Compat = !this.preferH264Compat;
+        writeBoolPref(C.STORAGE_KEYS.COMPAT_H264_PREF, this.preferH264Compat);
+        this.syncVisibleStreams();
+      },
       toggleMute(cameraId) {
         this.unmutedCameraId = playerPool.toggleMute(cameraId);
       },
-
       revealHud(cameraId) {
         this.hudVisible[cameraId] = true;
-        if (this.hudTimers[cameraId]) {
-          clearTimeout(this.hudTimers[cameraId]);
-        }
+        if (this.hudTimers[cameraId]) clearTimeout(this.hudTimers[cameraId]);
         this.hudTimers[cameraId] = setTimeout(() => {
           this.hudVisible[cameraId] = false;
         }, C.TIMINGS_MS.HUD_AUTO_HIDE);
       },
-
       async switchStream(camera, profile) {
         try {
           await API.switchCameraStream(camera.id, profile);
@@ -631,21 +858,17 @@
           this.pushToast(err.detail || "Failed to switch stream", "error");
         }
       },
-
       async pauseForApp(camera) {
         try {
           const resp = await API.pauseCamera(camera.id, C.PAUSE_APP_DEFAULT_MIN);
           const until = resp && resp.result && resp.result.paused_until_utc;
-          if (until) {
-            camera.paused_until_utc = until;
-          }
+          if (until) camera.paused_until_utc = until;
           await playerPool.disconnect(camera.id);
           this.pushToast(`${camera.name} paused for mobile app (15m)`, "info");
         } catch (err) {
           this.pushToast(err.detail || "Failed to pause camera", "error");
         }
       },
-
       async resumeCamera(camera) {
         try {
           await API.resumeCamera(camera.id);
@@ -656,7 +879,6 @@
           this.pushToast(err.detail || "Failed to resume camera", "error");
         }
       },
-
       async pauseAllCameras() {
         this.mobileMenuOpen = false;
         const wanCams = this.cameras.filter((c) => c.network_scope === "wan_4g");
@@ -664,7 +886,6 @@
           await this.pauseForApp(cam);
         }
       },
-
       downloadSnapshot(camera) {
         const ts = new Date().toISOString().replace(/[:.]/g, "-");
         const link = document.createElement("a");
@@ -674,6 +895,677 @@
         link.click();
         document.body.removeChild(link);
         this.pushToast(`Snapshot requested for ${camera.name}`, "info");
+      },
+
+      // --- View 2: Recordings, Timeline, VOD & Multi-Select ---
+      formatBytes,
+      formatLocalTime(isoUtc) {
+        return REC.formatLocalTime(isoUtc, this.displayTimezone);
+      },
+      formatDuration(sec) {
+        return REC.formatDurationMmSs(sec);
+      },
+
+      async loadRecordings() {
+        if (this.cameras.length === 0) {
+          this.recClips = [];
+          this.recEvents = [];
+          return;
+        }
+        this.recLoading = true;
+        this.recSelectedIds = [];
+        try {
+          const bounds = REC.dayBoundsUtc(this.recDate);
+          const targetCams = this.recTimelineCameras;
+          const [clipBatches, events] = await Promise.all([
+            Promise.all(
+              targetCams.map((cam) =>
+                API.listRecordings(cam.id, bounds.startUtc, bounds.endUtc, this.recLockedOnly)
+                  .catch(() => [])
+              )
+            ),
+            API.listEvents(
+              this.recFilterCameraId === "all" ? null : this.recFilterCameraId,
+              C.TELEMETRY.EVENTS_LIMIT
+            ).catch(() => []),
+          ]);
+          const merged = clipBatches
+            .flat()
+            .sort((a, b) => Date.parse(a.start_utc) - Date.parse(b.start_utc));
+          this.recClips = merged;
+          this.recEvents = events;
+        } catch (err) {
+          this.pushToast(err.detail || "Failed to load recordings", "error");
+        } finally {
+          this.recLoading = false;
+        }
+      },
+
+      shiftRecDate(deltaDays) {
+        this.recDate = REC.shiftDateStr(this.recDate, deltaDays);
+        this.loadRecordings();
+      },
+
+      setRecZoom(zoomHours) {
+        this.recZoomHours = zoomHours;
+      },
+
+      jumpTimelineToInput() {
+        const hour = REC.parseJumpTimeToHour(this.recJumpTime);
+        if (hour === null) {
+          this.pushToast("Enter time as HH:MM (24-hour)", "error");
+          return;
+        }
+        this.recFocusHour = hour;
+        if (this.recZoomHours === C.TIMELINE.HOURS_PER_DAY) {
+          this.recZoomHours = 6;
+        }
+      },
+
+      timelineBlocksForCamera(cameraId) {
+        const win = this.recTimelineWindow;
+        return this.recClips
+          .filter((c) => c.camera_id === cameraId)
+          .map((c) => REC.projectClipToTimeline(c, win.windowStartMs, win.windowEndMs))
+          .filter(Boolean);
+      },
+
+      timelineEventsForCamera(cameraId) {
+        const win = this.recTimelineWindow;
+        return this.recEvents
+          .filter((ev) => ev.camera_id === cameraId || ev.camera_id === null)
+          .map((ev) => REC.projectEventToTimeline(ev, win.windowStartMs, win.windowEndMs))
+          .filter(Boolean);
+      },
+
+      scrubTimeline(camera, event) {
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (!rect.width) return;
+        const frac = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+        const win = this.recTimelineWindow;
+        const camClips = this.recClips.filter((c) => c.camera_id === camera.id);
+        const hit = REC.hitTestTimeline(camClips, win.windowStartMs, win.windowEndMs, frac);
+        this.recScrubTooltip = {
+          cameraName: camera.name,
+          timeLabel: REC.formatLocalHourMin(hit.epochMs, this.displayTimezone),
+          detail: hit.clip
+            ? `${hit.clip.stream_type === 0 ? "HD" : "SD"} · ${formatBytes(hit.clip.size_bytes)}`
+            : "No recording at this time",
+          clip: hit.clip,
+        };
+      },
+
+      clickTimeline(camera, event) {
+        this.scrubTimeline(camera, event);
+        if (this.recScrubTooltip && this.recScrubTooltip.clip) {
+          this.openVodPlayer(this.recScrubTooltip.clip);
+        }
+      },
+
+      toggleSelectClip(clipId) {
+        if (this.recSelectedIds.includes(clipId)) {
+          this.recSelectedIds = this.recSelectedIds.filter((id) => id !== clipId);
+        } else {
+          this.recSelectedIds = this.recSelectedIds.concat([clipId]);
+        }
+      },
+
+      toggleSelectAllClips() {
+        if (this.recAllSelected) {
+          this.recSelectedIds = [];
+        } else {
+          this.recSelectedIds = this.recClips.map((c) => c.id);
+        }
+      },
+
+      isClipSelected(clipId) {
+        return this.recSelectedIds.includes(clipId);
+      },
+
+      openVodPlayer(clip) {
+        this.vodClip = clip;
+        this.vodCompatH264 = this.preferH264Compat;
+        this.vodSpeed = C.VOD.DEFAULT_SPEED;
+        this.vodOpen = true;
+        this.$nextTick(() => this.syncVodElement());
+      },
+
+      closeVodPlayer() {
+        const el = document.getElementById("nvr-vod-video");
+        if (el) {
+          el.pause();
+          el.removeAttribute("src");
+          el.load();
+        }
+        this.vodOpen = false;
+        this.vodClip = null;
+      },
+
+      syncVodElement() {
+        const el = document.getElementById("nvr-vod-video");
+        if (!el || !this.vodClip) return;
+        el.src = API.recordingStreamUrl(this.vodClip.id, this.vodCompatH264);
+        el.playbackRate = this.vodSpeed;
+        el.play().catch(() => {});
+      },
+
+      setVodSpeed(speed) {
+        this.vodSpeed = speed;
+        const el = document.getElementById("nvr-vod-video");
+        if (el) el.playbackRate = speed;
+      },
+
+      toggleVodAutoPlayNext() {
+        this.vodAutoPlayNext = !this.vodAutoPlayNext;
+        writeBoolPref(C.STORAGE_KEYS.VOD_AUTOPLAY_NEXT, this.vodAutoPlayNext);
+      },
+
+      toggleVodCompatH264() {
+        this.vodCompatH264 = !this.vodCompatH264;
+        this.$nextTick(() => this.syncVodElement());
+      },
+
+      onVodEnded() {
+        if (!this.vodAutoPlayNext || !this.vodClip) return;
+        const next = REC.adjacentClip(this.recClips, this.vodClip.id, 1);
+        if (next) {
+          this.openVodPlayer(next);
+        }
+      },
+
+      stepVodClip(delta) {
+        if (!this.vodClip) return;
+        const target = REC.adjacentClip(this.recClips, this.vodClip.id, delta);
+        if (target) {
+          this.openVodPlayer(target);
+        }
+      },
+
+      downloadSingleClip(clip) {
+        window.location.href = API.recordingStreamUrl(clip.id, false);
+      },
+
+      downloadSelectedZip() {
+        if (this.recSelectedIds.length === 0) return;
+        window.location.href = API.downloadZipUrl(this.recSelectedIds);
+        this.pushToast(`Streaming ZIP (${this.recSelectedIds.length} clips)`, "info");
+      },
+
+      async toggleClipLock(clip) {
+        try {
+          const updated = await API.toggleRecordingLock(clip.id, !clip.is_locked);
+          clip.is_locked = updated.is_locked;
+          if (this.vodClip && this.vodClip.id === clip.id) {
+            this.vodClip = updated;
+          }
+          this.pushToast(updated.is_locked ? "Clip locked (protected)" : "Clip unlocked", "info");
+        } catch (err) {
+          this.pushToast(err.detail || "Failed to update clip lock", "error");
+        }
+      },
+
+      async lockSelectedClips(locked) {
+        for (const id of this.recSelectedIds) {
+          const clip = this.recClips.find((c) => c.id === id);
+          if (clip && clip.is_locked !== locked) {
+            await this.toggleClipLock(clip);
+          }
+        }
+      },
+
+      async deleteClip(clip) {
+        try {
+          await API.deleteRecording(clip.id);
+          this.recClips = this.recClips.filter((c) => c.id !== clip.id);
+          this.recSelectedIds = this.recSelectedIds.filter((id) => id !== clip.id);
+          if (this.vodClip && this.vodClip.id === clip.id) {
+            this.closeVodPlayer();
+          }
+          this.pushToast("Recording deleted", "info");
+        } catch (err) {
+          this.pushToast(err.detail || "Failed to delete recording", "error");
+        }
+      },
+
+      async deleteSelectedClips() {
+        const targets = this.recClips.filter(
+          (c) => this.recSelectedIds.includes(c.id) && !c.is_locked
+        );
+        for (const clip of targets) {
+          await this.deleteClip(clip);
+        }
+      },
+
+      openRangeExportModal() {
+        this.rangeForm.error = "";
+        if (!this.rangeForm.cameraId && this.cameras.length > 0) {
+          this.rangeForm.cameraId =
+            this.recFilterCameraId !== "all" ? this.recFilterCameraId : this.cameras[0].id;
+        }
+        this.rangeModalOpen = true;
+      },
+
+      submitRangeExport() {
+        this.rangeForm.error = "";
+        if (!this.rangeForm.cameraId) {
+          this.rangeForm.error = "Select a camera to export";
+          return;
+        }
+        const startUtc = `${this.recDate}T${this.rangeForm.startTime}:00Z`;
+        const endUtc = `${this.recDate}T${this.rangeForm.endTime}:00Z`;
+        if (Date.parse(endUtc) <= Date.parse(startUtc)) {
+          this.rangeForm.error = "End time must be after start time";
+          return;
+        }
+        window.location.href = API.exportRangeUrl(this.rangeForm.cameraId, startUtc, endUtc);
+        this.rangeModalOpen = false;
+        this.pushToast("Preparing lossless MP4 range export...", "info");
+      },
+
+      // --- View 3: Telemetry & System Health ---
+      async loadTelemetry() {
+        this.telemetryLoading = true;
+        try {
+          const endDate = REC.todayInTimezone(this.displayTimezone);
+          const startDate = REC.shiftDateStr(endDate, -(C.TELEMETRY.ANALYTICS_DAYS - 1));
+          const startUtc = `${startDate}T00:00:00Z`;
+          const endUtc = `${endDate}T23:59:59Z`;
+
+          const [events, audit, clipBatches] = await Promise.all([
+            API.listEvents(null, C.TELEMETRY.EVENTS_LIMIT).catch(() => []),
+            this.isAdmin ? API.listAuditLog(C.TELEMETRY.AUDIT_LIMIT).catch(() => []) : [],
+            Promise.all(
+              this.cameras.map((cam) =>
+                API.listRecordings(cam.id, startUtc, endUtc, false).catch(() => [])
+              )
+            ),
+          ]);
+          this.telemetryEvents = events;
+          this.telemetryAudit = audit;
+          this.telemetryClips14d = clipBatches.flat();
+        } finally {
+          this.telemetryLoading = false;
+        }
+      },
+
+      // --- View 4: Unified Per-Camera Sheet ---
+      openCameraSheet(camera, initialTab = "nvr") {
+        this.cameraSheetId = camera.id;
+        this.cameraSheetTab = initialTab;
+        this.cameraConfirmAction = null;
+        this.cameraConfirmInput = "";
+        this.cameraLteWarnAck = false;
+        this.cameraRawRpcOpen = false;
+        this.cameraRawRpcOutput = "";
+        this.cameraNvrForm = {
+          name: camera.name,
+          enabled: Boolean(camera.enabled),
+          default_stream: camera.default_stream,
+          record_audio: Boolean(camera.record_audio),
+          auto_revert_min: camera.auto_revert_min,
+          monthly_cap_gb: camera.monthly_cap_gb != null ? String(camera.monthly_cap_gb) : "",
+          retention_days_override:
+            camera.retention_days_override != null ? String(camera.retention_days_override) : "",
+          segment_sec_override:
+            camera.segment_sec_override != null ? String(camera.segment_sec_override) : "",
+          timezone: camera.timezone || "UTC",
+          busy: false,
+          error: "",
+        };
+        this.cameraSheetOpen = true;
+        if (initialTab === "hardware") {
+          this.loadCameraHardware(camera);
+        }
+      },
+
+      switchCameraSheetTab(tabId) {
+        this.cameraSheetTab = tabId;
+        const cam = this.activeCameraSheetRecord;
+        if (tabId === "hardware" && cam) {
+          this.loadCameraHardware(cam);
+        }
+      },
+
+      async saveCameraNvrSettings() {
+        const cam = this.activeCameraSheetRecord;
+        if (!cam) return;
+        this.cameraNvrForm.error = "";
+        this.cameraNvrForm.busy = true;
+        try {
+          const payload = {
+            name: this.cameraNvrForm.name.trim(),
+            enabled: Boolean(this.cameraNvrForm.enabled),
+            default_stream: Number(this.cameraNvrForm.default_stream),
+            record_audio: Boolean(this.cameraNvrForm.record_audio),
+            auto_revert_min: Number(this.cameraNvrForm.auto_revert_min) || 0,
+            timezone: this.cameraNvrForm.timezone.trim() || "UTC",
+            clear_monthly_cap: !this.cameraNvrForm.monthly_cap_gb.trim(),
+            monthly_cap_gb: this.cameraNvrForm.monthly_cap_gb.trim()
+              ? Number(this.cameraNvrForm.monthly_cap_gb)
+              : null,
+            clear_retention_override: !this.cameraNvrForm.retention_days_override.trim(),
+            retention_days_override: this.cameraNvrForm.retention_days_override.trim()
+              ? Number(this.cameraNvrForm.retention_days_override)
+              : null,
+            clear_segment_override: !this.cameraNvrForm.segment_sec_override.trim(),
+            segment_sec_override: this.cameraNvrForm.segment_sec_override.trim()
+              ? Number(this.cameraNvrForm.segment_sec_override)
+              : null,
+          };
+          await API.updateCamera(cam.id, payload);
+          await this.loadFleetData();
+          this.pushToast(`Saved settings for ${payload.name}`, "info");
+        } catch (err) {
+          this.cameraNvrForm.error = err.detail || "Failed to update camera";
+        } finally {
+          this.cameraNvrForm.busy = false;
+        }
+      },
+
+      async loadCameraHardware(camera) {
+        this.cameraHwError = "";
+        if (camera.driver === "rtsp") {
+          this.cameraHwCaps = CFG.extractCapabilityFlags(null, "rtsp");
+          return;
+        }
+        this.cameraHwLoading = true;
+        try {
+          const [caps, settings] = await Promise.all([
+            API.probeCameraCapabilities(camera.id),
+            API.getCameraHardwareSettings(camera.id, C.IPCAM.DEFAULT_SECTIONS),
+          ]);
+          this.cameraHwCaps = CFG.extractCapabilityFlags(caps, camera.driver);
+          const mapped = CFG.mapIpcamSettingsToForm(settings);
+          this.cameraHwForm = Object.assign({}, mapped);
+          this.cameraHwBaseline = Object.assign({}, mapped);
+        } catch (err) {
+          this.cameraHwError = err.detail || "Unable to reach camera IPCam hardware interface";
+          this.cameraHwCaps = CFG.extractCapabilityFlags(null, camera.driver);
+        } finally {
+          this.cameraHwLoading = false;
+        }
+      },
+
+      async applyCameraHardwareSettings() {
+        const cam = this.activeCameraSheetRecord;
+        if (!cam) return;
+        const diff = this.cameraHwDiff;
+        if (!diff.hasChanges) {
+          this.pushToast("No hardware changes to apply", "info");
+          return;
+        }
+        if (diff.requiresLteWarning && !this.cameraLteWarnAck) {
+          this.cameraHwError =
+            "Confirm the LTE -> Wi-Fi warning checkbox before changing NetworkMode.";
+          return;
+        }
+        this.cameraHwBusy = true;
+        this.cameraHwError = "";
+        try {
+          await API.patchCameraHardwareSettings(cam.id, diff.patch, diff.requiresLteWarning);
+          this.cameraHwBaseline = Object.assign({}, this.cameraHwForm);
+          this.cameraLteWarnAck = false;
+          this.pushToast(`Hardware settings written to ${cam.name}`, "info");
+        } catch (err) {
+          this.cameraHwError = err.detail || "Camera rejected hardware settings write";
+        } finally {
+          this.cameraHwBusy = false;
+        }
+      },
+
+      requestCameraDestructiveAction(action) {
+        this.cameraConfirmAction = action;
+        this.cameraConfirmInput = "";
+      },
+
+      async executeConfirmedCameraAction() {
+        const cam = this.activeCameraSheetRecord;
+        const act = this.cameraConfirmAction;
+        if (!cam || !act) return;
+        this.cameraHwBusy = true;
+        this.cameraHwError = "";
+        try {
+          if (act === "delete") {
+            if (this.cameraConfirmInput.trim() !== C.IPCAM.CONFIRM_WORDS.DELETE_CAMERA) {
+              this.cameraHwError = `Type ${C.IPCAM.CONFIRM_WORDS.DELETE_CAMERA} to confirm.`;
+              return;
+            }
+            await API.deleteCamera(cam.id);
+            this.cameraSheetOpen = false;
+            await this.loadFleetData();
+            this.pushToast(`Deleted camera ${cam.name}`, "info");
+          } else if (act === "format_tf") {
+            if (this.cameraConfirmInput.trim() !== C.IPCAM.CONFIRM_WORDS.FORMAT_TF) {
+              this.cameraHwError = `Type ${C.IPCAM.CONFIRM_WORDS.FORMAT_TF} to confirm.`;
+              return;
+            }
+            await API.patchCameraHardwareSettings(
+              cam.id,
+              { TfcardManager: { Operation: "format" } },
+              true
+            );
+            this.pushToast(`TF card format command sent to ${cam.name}`, "info");
+          } else if (act === "reboot") {
+            await API.patchCameraHardwareSettings(cam.id, { SystemOperation: { Reboot: true } }, true);
+            this.pushToast(`Reboot command sent to ${cam.name}`, "info");
+          } else if (act === "factory_reset") {
+            if (this.cameraConfirmInput.trim() !== C.IPCAM.CONFIRM_WORDS.FACTORY_RESET) {
+              this.cameraHwError = `Type ${C.IPCAM.CONFIRM_WORDS.FACTORY_RESET} to confirm.`;
+              return;
+            }
+            await API.patchCameraHardwareSettings(
+              cam.id,
+              { SystemOperation: { ResetDefault: true } },
+              true
+            );
+            this.pushToast(`Factory reset command sent to ${cam.name}`, "info");
+          }
+          this.cameraConfirmAction = null;
+          this.cameraConfirmInput = "";
+        } catch (err) {
+          this.cameraHwError = err.detail || "Destructive action failed";
+        } finally {
+          this.cameraHwBusy = false;
+        }
+      },
+
+      async runCameraRawRpc() {
+        const cam = this.activeCameraSheetRecord;
+        if (!cam) return;
+        this.cameraRawRpcOutput = "";
+        let parsed = null;
+        try {
+          parsed = JSON.parse(this.cameraRawRpcJson);
+        } catch (_err) {
+          this.cameraRawRpcOutput = "Invalid JSON payload";
+          return;
+        }
+        try {
+          const resp = await API.executeCameraRawRpc(cam.id, parsed, false);
+          this.cameraRawRpcOutput = JSON.stringify(resp, null, 2);
+        } catch (err) {
+          this.cameraRawRpcOutput = err.detail || "Raw RPC request failed";
+        }
+      },
+
+      // --- View 5: Full Split Settings Popup ---
+      async openSettingsModal(sectionId = "appearance") {
+        this.settingsSection = sectionId;
+        this.settingsSearch = "";
+        this.mobileMenuOpen = false;
+        this.settingsModalOpen = true;
+        await this.loadSettingsModalData();
+      },
+
+      onSettingsSearchInput() {
+        const matches = this.filteredSettingsSections;
+        if (matches.length > 0 && !matches.some((s) => s.id === this.settingsSection)) {
+          this.settingsSection = matches[0].id;
+        }
+      },
+
+      async loadSettingsModalData() {
+        const tasks = [
+          API.getSettings().then((s) => this.applyGlobalSettingsSnapshot(s)).catch(() => {}),
+          API.listApiKeys().then((k) => { this.apiKeysList = k; }).catch(() => {}),
+        ];
+        if (this.isAdmin) {
+          tasks.push(
+            API.listUsers().then((u) => { this.usersList = u; }).catch(() => {}),
+            API.listProviderAccounts().then((a) => { this.providerAccounts = a; }).catch(() => {})
+          );
+        }
+        await Promise.all(tasks);
+      },
+
+      async saveGlobalSettings(partialOverrides = null) {
+        if (!this.isAdmin) return;
+        this.settingsBusy = true;
+        try {
+          const body = partialOverrides || {
+            timezone: this.settingsForm.timezone.trim() || "UTC",
+            segment_sec: Number(this.settingsForm.segment_sec),
+            retention_days: Number(this.settingsForm.retention_days),
+            max_storage_gb: Number(this.settingsForm.max_storage_gb),
+            min_free_disk_gb: Number(this.settingsForm.min_free_disk_gb),
+            lock_quota_policy: this.settingsForm.lock_quota_policy,
+            enable_raw_rpc: Boolean(this.settingsForm.enable_raw_rpc),
+          };
+          if (!partialOverrides && this.settingsForm.webhook_url.trim()) {
+            body.webhook_kind = this.settingsForm.webhook_kind;
+            body.webhook_url = this.settingsForm.webhook_url.trim();
+          }
+          const updated = await API.updateSettings(body);
+          this.applyGlobalSettingsSnapshot(updated);
+          this.pushToast("Settings saved", "info");
+        } catch (err) {
+          this.pushToast(err.detail || "Failed to save settings", "error");
+        } finally {
+          this.settingsBusy = false;
+        }
+      },
+
+      async clearWebhookConfig() {
+        await this.saveGlobalSettings({ clear_webhook: true });
+      },
+
+      async sendTestWebhook() {
+        this.webhookTestBusy = true;
+        try {
+          const res = await API.testWebhook();
+          this.pushToast(
+            res && res.delivered ? "Test webhook delivered" : "Webhook returned non-2xx status",
+            res && res.delivered ? "info" : "error"
+          );
+        } catch (err) {
+          this.pushToast(err.detail || "Test webhook failed", "error");
+        } finally {
+          this.webhookTestBusy = false;
+        }
+      },
+
+      async runStorageReconcile() {
+        this.reconcileBusy = true;
+        try {
+          await API.triggerReconcile();
+          await this.refreshHealth();
+          this.pushToast("Storage reconciliation completed", "info");
+        } catch (err) {
+          this.pushToast(err.detail || "Reconciliation failed", "error");
+        } finally {
+          this.reconcileBusy = false;
+        }
+      },
+
+      async submitCreateUser() {
+        this.newUserForm.error = "";
+        this.newUserForm.busy = true;
+        try {
+          await API.createUser(
+            this.newUserForm.username.trim(),
+            this.newUserForm.password,
+            this.newUserForm.role
+          );
+          this.newUserForm.username = "";
+          this.newUserForm.password = "";
+          this.usersList = await API.listUsers();
+          this.pushToast("User account created", "info");
+        } catch (err) {
+          this.newUserForm.error = err.detail || "Failed to create user";
+        } finally {
+          this.newUserForm.busy = false;
+        }
+      },
+
+      async removeUser(user) {
+        try {
+          await API.deleteUser(user.id);
+          this.usersList = this.usersList.filter((u) => u.id !== user.id);
+          this.pushToast(`Removed user ${user.username}`, "info");
+        } catch (err) {
+          this.pushToast(err.detail || "Failed to delete user", "error");
+        }
+      },
+
+      async submitCreateApiKey() {
+        this.newKeyForm.error = "";
+        this.newKeyForm.busy = true;
+        try {
+          const created = await API.createApiKey(this.newKeyForm.name.trim(), this.newKeyForm.role);
+          this.newKeyForm.name = "";
+          this.newKeyForm.createdPlaintext = created.plaintext_key || "";
+          this.apiKeysList = await API.listApiKeys();
+          this.pushToast("API key created (copy it now — shown once)", "info");
+        } catch (err) {
+          this.newKeyForm.error = err.detail || "Failed to create API key";
+        } finally {
+          this.newKeyForm.busy = false;
+        }
+      },
+
+      async revokeKey(keyItem) {
+        try {
+          await API.revokeApiKey(keyItem.id);
+          this.apiKeysList = this.apiKeysList.filter((k) => k.id !== keyItem.id);
+          this.pushToast(`Revoked API key ${keyItem.name}`, "info");
+        } catch (err) {
+          this.pushToast(err.detail || "Failed to revoke API key", "error");
+        }
+      },
+
+      async resyncProvider(account) {
+        try {
+          await API.resyncProviderAccount(account.id, null);
+          await this.loadFleetData();
+          this.providerAccounts = await API.listProviderAccounts();
+          this.pushToast(`Re-synced ${account.display_name}`, "info");
+        } catch (err) {
+          this.pushToast(err.detail || "Provider re-sync failed", "error");
+        }
+      },
+
+      async deleteProvider(account) {
+        try {
+          await API.deleteProviderAccount(account.id);
+          this.providerAccounts = this.providerAccounts.filter((a) => a.id !== account.id);
+          this.pushToast(`Removed provider account ${account.display_name}`, "info");
+        } catch (err) {
+          this.pushToast(err.detail || "Failed to remove provider account", "error");
+        }
+      },
+
+      exportConfigJson() {
+        const json = CFG.buildExportableConfigJson(this.globalSettings, this.cameras, this.layout);
+        const blob = new Blob([json], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `nvr-forge-config-${REC.todayInTimezone(this.displayTimezone)}.json`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        this.pushToast("Exported sanitized configuration JSON", "info");
       },
 
       // --- Add Camera Sheet ---
@@ -731,21 +1623,52 @@
         }
       },
 
-      // --- Keyboard & Toasts ---
+      // --- Keyboard Shortcuts & Toasts ---
       handleGlobalKeydown(ev) {
-        if (ev.key !== "Escape") {
+        const tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : "";
+        const isTyping = tag === "input" || tag === "textarea" || tag === "select";
+
+        if (ev.key === "Escape") {
+          if (this.vodOpen) {
+            this.closeVodPlayer();
+          } else if (this.rangeModalOpen) {
+            this.rangeModalOpen = false;
+          } else if (this.cameraSheetOpen) {
+            this.cameraSheetOpen = false;
+          } else if (this.maximizedCameraId) {
+            this.maximizedCameraId = null;
+          } else if (this.addCameraModalOpen) {
+            this.addCameraModalOpen = false;
+          } else if (this.settingsModalOpen) {
+            this.settingsModalOpen = false;
+          } else if (this.widgetsMenuOpen) {
+            this.widgetsMenuOpen = false;
+          } else if (this.mobileMenuOpen) {
+            this.mobileMenuOpen = false;
+          }
           return;
         }
-        if (this.maximizedCameraId) {
-          this.maximizedCameraId = null;
-        } else if (this.addCameraModalOpen) {
-          this.addCameraModalOpen = false;
-        } else if (this.settingsModalOpen) {
-          this.settingsModalOpen = false;
-        } else if (this.widgetsMenuOpen) {
-          this.widgetsMenuOpen = false;
-        } else if (this.mobileMenuOpen) {
-          this.mobileMenuOpen = false;
+
+        if (this.vodOpen && !isTyping) {
+          const video = document.getElementById("nvr-vod-video");
+          if (!video) return;
+          if (ev.code === "Space") {
+            ev.preventDefault();
+            if (video.paused) {
+              video.play().catch(() => {});
+            } else {
+              video.pause();
+            }
+          } else if (ev.key === "ArrowLeft") {
+            ev.preventDefault();
+            video.currentTime = Math.max(0, video.currentTime - C.VOD.SEEK_STEP_SEC);
+          } else if (ev.key === "ArrowRight") {
+            ev.preventDefault();
+            video.currentTime = Math.min(
+              video.duration || video.currentTime + C.VOD.SEEK_STEP_SEC,
+              video.currentTime + C.VOD.SEEK_STEP_SEC
+            );
+          }
         }
       },
 

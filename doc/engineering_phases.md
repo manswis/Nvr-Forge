@@ -164,23 +164,26 @@ Expose the **authenticated FastAPI server (`nvr-web`)** on port `7799` as a sepa
 
 ---
 
-## Phase 3: MKV-Forge-Matched Frontend UI (`nvr-web`)
+## Phase 3: MKV-Forge-Matched Frontend UI (`nvr-web`) — IN PROGRESS (Batch 3A Live-Verified + Batch 3B Implemented)
 
 ### 1. Phase Objective
 Build the responsive, single-page **MKV-Forge-inspired UI** (`Alpine.js` + statically compiled `Tailwind CSS v3.4.17`) wired cleanly to Phase 2 APIs, with **Home View = Live Streams + Settings access**, Recordings Timeline/Player/Export, Telemetry, and Sectioned Settings.
 
 ### 2. Team Assignments & Deliverables
 
-#### A. Design System & Chrome (`frontend/input.css`, `tailwind.config.js`, `app/static/`) — **BATCH 3A IMPLEMENTED**
-- Ported exact MKV-Forge semantic CSS variables (`--rgb-canvas/surface/elevated/inset`, 3-level `--rgb-text-*`, `--color-border-*`, `--shadow-sheet`, `--radius-*`), Dark `#09090B` / Light `#F4F4F5` / `System` modes, 6 WCAG-AA accents, `85%–125%` font scale, Zero-FOUC inline `<script>` in `<head>`, `tabular-nums`, `100dvh`, `overscroll-behavior-y: none`, `pb-safe`, `prefers-reduced-motion`, and canonical primitives (`.ui-panel`, `.ui-list-group`, `.ui-row`, `.ui-btn-*`, `.ui-segmented`, `.ui-tag`, `.ui-status-*`, `.ui-input`, `.ui-select`, `.ui-sheet`, `.ui-nav-item`).
-- Added offline asset build script `scripts/build_css.sh` (pinned Tailwind CSS `v3.4.17` + vendored Alpine.js `v3.14.8`, zero runtime CDN) plus standalone PWA `app/static/manifest.json` & vector `icon.svg`.
-- **Navigation Shell & View 0 / View 1 (`app/static/index.html`, `app/static/js/{constants,theme,api_client,layout_store,player,auth,app}.js`, `app/web/routers/ui.py`):**
+#### A. Design System & Chrome (`frontend/input.css`, `tailwind.config.js`, `app/static/`) — **BATCH 3A + 3B IMPLEMENTED**
+- Ported exact MKV-Forge semantic CSS variables (`--rgb-canvas/surface/elevated/inset`, 3-level `--rgb-text-*`, `--color-border-*`, `--shadow-sheet`, `--radius-*`), Dark `#09090B` / Light `#F4F4F5` / `System` modes, 6 WCAG-AA accents, `85%–125%` font scale, Zero-FOUC inline `<script>` in `<head>`, `tabular-nums`, `100dvh`, `overscroll-behavior-y: none`, `pb-safe`, `prefers-reduced-motion`, and canonical primitives (`.ui-panel`, `.ui-list-group`, `.ui-row`, `.ui-btn-*`, `.ui-segmented`, `.ui-tag`, `.ui-status-*`, `.ui-input`, `.ui-select`, `.ui-sheet`, `.ui-nav-item`, `.ui-kpi-grid`, `.ui-kpi-tile`, `.ui-timeline-track`, `.ui-split-settings`).
+- Added offline asset build script `scripts/build_css.sh` (pinned Tailwind CSS `v3.4.17` + vendored Alpine.js `v3.14.8`, zero runtime CDN) + fail-fast Docker asset check + standalone PWA `app/static/manifest.json` & vector `icon.svg`.
+- **Batch 3A Live-Verified (`app/static/js/{constants,theme,api_client,layout_store,player,auth,app}.js`, `app/web/routers/ui.py`):**
   - Desktop `220px` left rail + docked live recording/USB card + pinned user role & Sign Out footer; Mobile sticky translucent header (`44×44px` gear + `⋮` menu), top-docked SSE reconnect strip, and `pb-safe` bottom tab bar.
-  - First-run Onboarding (auto-detected browser timezone + Theme selector) & Sign-In with `autocomplete` hints and 30-day sliding `HttpOnly` cookie.
+  - First-run Onboarding (auto-detected browser timezone + Theme selector) & Sign-In with `autocomplete` hints and 30-day sliding `HttpOnly` cookie, plus hot `reload_cameras` UDS IPC bridge so newly imported cameras stream immediately without restarts.
   - Resizable (`compact`/`standard`/`wide` via `[↔]` or corner drag grip), `0 ms` in-place CSS Maximizable (`[⛶]` / double-click / `Esc`), Closeable (`[✕]` with `RTCPeerConnection` teardown & `[Undo]` toast), and `[Widgets (X/Y)]` Manager persisted in `localStorage["nvr_live_layout_v1"]`, plus default-muted single-focus audio, HEVC probe + `Switch to H.264 Compat`, `Paused for Mobile App (MM:SS)` full-width bar, and Add Camera `.ui-sheet`.
-  - Automated contract & integration tests added in `tests/ui/test_phase3_batch3a_ui.py`.
-  - Desktop (`>= 768px`): `220px` fixed sidebar (**Live**, **Recordings**, **Telemetry**, docked active recording/disk widget, footer with version, user role badge, Sign-Out).
-  - Mobile (`< 768px`): Sticky header (Brand + Settings gear + 3-dot quick actions) + fixed bottom tab bar (`44×44px` touch targets, `pb-safe`).
+- **Batch 3B Implemented (`app/static/js/{recordings_ctrl,charts,settings_ctrl}.js`, `POST /api/system/reconcile`):**
+  - **View 2 (Recordings & Timeline):** Synchronized multi-camera `24h | 6h | 1h` zoomable timeline with touch/hover scrub tooltip & gap legend, responsive desktop table & mobile clip cards, sticky multi-select bar (`Download ZIP`, `Export Range`, `Lock`, `Delete`), Inline VOD Player `.ui-sheet` (default-ON `Auto-Play Next Clip`, HTTP `206` Range + `?compat=h264`, `0.5x–4x` speed, `Space`/`←`/`→`/`Esc`), and Time-Range Continuous MP4 Export `.ui-sheet`.
+  - **View 3 (Telemetry & System Health):** 4-tile hairline `.ui-kpi-grid` KPI strip, Host Engine strip, pure inline SVG storage breakdown donut + 14-day daily volume bar chart, and searchable `[System Events | Admin Audit Log | Recorder Workers]` tabs.
+  - **View 4 (Unified Per-Camera Sheet):** Triggered from tile `⚙` & Settings with quick actions, `[NVR & Stream | Camera Hardware]` switcher, `CapabilitySet`-gated `IPCam 2.1.0` controls, `Lte → Wi-Fi` warning banner, typed destructive confirmation guards (`Format TF Card`, `Factory Reset`, `Delete Camera`), and admin-gated collapsed `▸ Advanced Raw JSON Inspector`.
+  - **View 5 (Full-Screen Split Settings Popup):** Desktop `w-72` left category rail + Mobile flat iOS inset groups + instant `Filter settings...` search covering Appearance & Player, Account & Security (Users + Bearer API Keys), Cameras & Providers (Fleet + TrueCloud Re-sync), Recording & Retention (`Run Reconcile Now`), USB Storage & Alerts (`Send Test Webhook`, Raw RPC gate), and Diagnostics & About (sanitized JSON Config Export).
+  - Automated contract & integration tests added in `tests/ui/test_phase3_batch3a_ui.py` and `tests/ui/test_phase3_batch3b_ui.py`.
 
 #### B. Views & Controllers (`app/static/js/`)
 1. **Onboarding & Login Screen (`auth.js`):** First-run Argon2id Admin setup card + clean sign-in modal (matching MKV-Forge's uniform-height onboarding shell).

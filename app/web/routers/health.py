@@ -10,8 +10,9 @@ from typing import Literal
 from fastapi import APIRouter
 
 from app.config import AppConstants
+from app.domain.errors import MediaServerError
 from app.schemas.system import SystemHealthResponse
-from app.web.dependencies import ContainerDep
+from app.web.dependencies import AdminDep, ContainerDep
 
 router = APIRouter(prefix="/api", tags=["health"])
 
@@ -50,3 +51,21 @@ async def get_health(container: ContainerDep) -> SystemHealthResponse:
         enabled_camera_count=enabled_count,
         workers=workers,
     )
+
+
+@router.post("/system/reconcile")
+async def trigger_reconcile(
+    container: ContainerDep,
+    _actor: AdminDep,
+) -> dict[str, object]:
+    """Trigger immediate storage reconciliation on ``nvr-recorder`` (admin-only)."""
+    if container.ipc_client is None:
+        raise MediaServerError("Recorder IPC bridge is not configured")
+    try:
+        reply = await container.ipc_client.call("reconcile_now")
+    except (OSError, TimeoutError) as exc:
+        raise MediaServerError(f"Recorder IPC unreachable for reconcile_now: {exc}") from exc
+    if not reply.get("ok"):
+        raise MediaServerError(str(reply.get("error", "Reconcile rejected by recorder")))
+    data = reply.get("data")
+    return dict(data) if isinstance(data, dict) else {}

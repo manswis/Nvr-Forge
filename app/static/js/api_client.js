@@ -41,7 +41,10 @@
     if (options.body && !headers["Content-Type"]) {
       headers["Content-Type"] = "application/json";
     }
-    const resp = await fetch(path, Object.assign({ credentials: "same-origin" }, options, { headers }));
+    const resp = await fetch(
+      path,
+      Object.assign({ credentials: "same-origin" }, options, { headers })
+    );
     if (resp.status === 204) {
       return null;
     }
@@ -52,7 +55,9 @@
     }
     if (!resp.ok) {
       const detail =
-        payload && typeof payload.detail === "string" ? payload.detail : `Request failed (${resp.status})`;
+        payload && typeof payload.detail === "string"
+          ? payload.detail
+          : `Request failed (${resp.status})`;
       if (resp.status === 401 && typeof onUnauthorizedCallback === "function") {
         onUnauthorizedCallback();
       }
@@ -61,10 +66,31 @@
     return payload;
   }
 
+  /**
+   * Build URL query string safely omitting null/undefined/empty values.
+   * @param {Record<string, string|number|boolean|null|undefined>} params
+   * @returns {string}
+   */
+  function buildQuery(params) {
+    const qs = new URLSearchParams();
+    for (const [key, val] of Object.entries(params)) {
+      if (val !== null && val !== undefined && val !== "") {
+        qs.set(key, String(val));
+      }
+    }
+    const encoded = qs.toString();
+    return encoded ? `?${encoded}` : "";
+  }
+
   const NVR_API = Object.freeze({
     ApiError,
     setUnauthorizedHandler,
+
+    // --- System & Health ---
     getHealth: () => requestJson("/api/health"),
+    triggerReconcile: () => requestJson("/api/system/reconcile", { method: "POST" }),
+
+    // --- Auth, Users & API Keys ---
     getAuthStatus: () => requestJson("/api/auth/status"),
     setupAdmin: (username, password, timezone) =>
       requestJson("/api/auth/setup", {
@@ -77,9 +103,34 @@
         body: JSON.stringify({ username, password }),
       }),
     logout: () => requestJson("/api/auth/logout", { method: "POST" }),
+    listUsers: () => requestJson("/api/auth/users"),
+    createUser: (username, password, role) =>
+      requestJson("/api/auth/users", {
+        method: "POST",
+        body: JSON.stringify({ username, password, role }),
+      }),
+    deleteUser: (userId) =>
+      requestJson(`/api/auth/users/${encodeURIComponent(userId)}`, { method: "DELETE" }),
+    listApiKeys: () => requestJson("/api/auth/api-keys"),
+    createApiKey: (name, role) =>
+      requestJson("/api/auth/api-keys", {
+        method: "POST",
+        body: JSON.stringify({ name, role }),
+      }),
+    revokeApiKey: (keyId) =>
+      requestJson(`/api/auth/api-keys/${encodeURIComponent(keyId)}`, { method: "DELETE" }),
+
+    // --- Cameras & Hardware IPCam RPC ---
     listCameras: () => requestJson("/api/cameras"),
     createCamera: (payload) =>
       requestJson("/api/cameras", { method: "POST", body: JSON.stringify(payload) }),
+    updateCamera: (cameraId, payload) =>
+      requestJson(`/api/cameras/${encodeURIComponent(cameraId)}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+    deleteCamera: (cameraId) =>
+      requestJson(`/api/cameras/${encodeURIComponent(cameraId)}`, { method: "DELETE" }),
     pauseCamera: (cameraId, minutes) =>
       requestJson(`/api/cameras/${encodeURIComponent(cameraId)}/pause-app`, {
         method: "POST",
@@ -92,7 +143,26 @@
         method: "POST",
         body: JSON.stringify({ stream }),
       }),
+    probeCameraCapabilities: (cameraId) =>
+      requestJson(`/api/cameras/${encodeURIComponent(cameraId)}/capabilities`),
+    getCameraHardwareSettings: (cameraId, sections) =>
+      requestJson(
+        `/api/cameras/${encodeURIComponent(cameraId)}/settings${buildQuery({ sections })}`
+      ),
+    patchCameraHardwareSettings: (cameraId, ipcam, confirmDestructive = false) =>
+      requestJson(`/api/cameras/${encodeURIComponent(cameraId)}/settings`, {
+        method: "PATCH",
+        body: JSON.stringify({ ipcam, confirm_destructive: Boolean(confirmDestructive) }),
+      }),
+    executeCameraRawRpc: (cameraId, body, confirmDestructive = false) =>
+      requestJson(`/api/cameras/${encodeURIComponent(cameraId)}/raw-rpc`, {
+        method: "POST",
+        body: JSON.stringify({ body, confirm_destructive: Boolean(confirmDestructive) }),
+      }),
+
+    // --- Providers ---
     listProviderCatalog: () => requestJson("/api/providers/catalog"),
+    listProviderAccounts: () => requestJson("/api/providers/accounts"),
     discoverProvider: (providerId, inputs) =>
       requestJson("/api/providers/discover", {
         method: "POST",
@@ -103,9 +173,52 @@
         method: "POST",
         body: JSON.stringify(payload),
       }),
+    resyncProviderAccount: (accountId, inputs = null) =>
+      requestJson(`/api/providers/accounts/${encodeURIComponent(accountId)}/resync`, {
+        method: "POST",
+        body: JSON.stringify({ inputs }),
+      }),
+    deleteProviderAccount: (accountId) =>
+      requestJson(`/api/providers/accounts/${encodeURIComponent(accountId)}`, {
+        method: "DELETE",
+      }),
+
+    // --- Recordings & VOD ---
+    listRecordings: (cameraId, startUtc, endUtc, lockedOnly = false) =>
+      requestJson(
+        `/api/recordings${buildQuery({
+          camera_id: cameraId,
+          start_utc: startUtc,
+          end_utc: endUtc,
+          locked_only: lockedOnly ? "true" : "false",
+        })}`
+      ),
+    toggleRecordingLock: (clipId, locked) =>
+      requestJson(`/api/recordings/${encodeURIComponent(clipId)}/lock`, {
+        method: "POST",
+        body: JSON.stringify({ locked: Boolean(locked) }),
+      }),
+    deleteRecording: (clipId) =>
+      requestJson(`/api/recordings/${encodeURIComponent(clipId)}`, { method: "DELETE" }),
+    recordingStreamUrl: (clipId, compatH264 = false) =>
+      `/api/recordings/${encodeURIComponent(clipId)}/stream${compatH264 ? "?compat=h264" : ""}`,
+    downloadZipUrl: (clipIds) =>
+      `/api/recordings/download-zip${buildQuery({ ids: clipIds.join(",") })}`,
+    exportRangeUrl: (cameraId, startUtc, endUtc) =>
+      `/api/recordings/export-range${buildQuery({
+        camera_id: cameraId,
+        start_utc: startUtc,
+        end_utc: endUtc,
+      })}`,
+
+    // --- Settings, Webhooks, Events & Audit ---
     getSettings: () => requestJson("/api/settings"),
     updateSettings: (payload) =>
       requestJson("/api/settings", { method: "PATCH", body: JSON.stringify(payload) }),
+    testWebhook: () => requestJson("/api/settings/webhook/test", { method: "POST" }),
+    listEvents: (cameraId = null, limit = 150) =>
+      requestJson(`/api/events${buildQuery({ camera_id: cameraId, limit })}`),
+    listAuditLog: (limit = 150) => requestJson(`/api/audit-log${buildQuery({ limit })}`),
   });
 
   root.NVR_API = NVR_API;
