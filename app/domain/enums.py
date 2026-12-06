@@ -83,6 +83,11 @@ class CameraEventType(str, Enum):
     USB_OFFLINE = "usb_offline"
     PTS_DRIFT = "pts_drift"
     STALL_2X_SEGMENT = "stall_2x_segment"
+    CAMERA_DISABLED = "camera_disabled"
+    MODE_LIVE_ONLY = "mode_live_only"
+    SCHEDULE_WINDOW_END = "schedule_window_end"
+    SCHEDULE_MISSED_BUSY = "schedule_missed_busy"
+    SCHEDULE_MISSED_OFFLINE = "schedule_missed_offline"
 
 
 class UserRole(str, Enum):
@@ -175,3 +180,34 @@ class ProcessState(str, Enum):
     DRAINING = "draining"
     STOPPED = "stopped"
     FAILED = "failed"
+
+
+class RecordingMode(str, Enum):
+    """Per-camera recording policy governing background ingest and USB persistence."""
+
+    CONTINUOUS = "continuous"
+    SCHEDULED = "scheduled"
+    LIVE_ONLY = "live_only"
+
+
+class ConnectionIndicator(str, Enum):
+    """Normalized live-stream connection state rendered on dashboard tiles and API."""
+
+    DISABLED = "disabled"
+    PAUSED = "paused"
+    WAKING = "waking"
+    LIVE = "live"
+    BUSY = "busy"
+    WAKE_TIMEOUT = "wake_timeout"
+    OFFLINE = "offline"
+
+
+class RecordingIndicator(str, Enum):
+    """Observed disk-recording indicator strictly separating intent from actual writes."""
+
+    RECORDING = "recording"
+    STARTING = "starting"
+    FAULT = "fault"
+    LIVE_ONLY = "live_only"
+    SCHEDULED_IDLE = "scheduled_idle"
+    STOPPED = "stopped"

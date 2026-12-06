@@ -219,7 +219,7 @@ class AppConstants:
     DB_FILENAME: str = "nvr.db"
     DB_BACKUP_SUFFIX: str = ".pre_migration.bak"
     DB_BUSY_TIMEOUT_MS: int = 5000
-    DB_LATEST_SCHEMA_VERSION: int = 2
+    DB_LATEST_SCHEMA_VERSION: int = 3
 
     # --- Multi-Provider & Local LAN Constants ---
     PROVIDER_ID_TRUECLOUD: str = "truecloud"
@@ -296,6 +296,25 @@ class AppConstants:
     DEADMAN_PING_INTERVAL_SEC: float = 60.0
     AUTO_REVERT_DEFAULT_MIN: int = 15
     PAUSE_APP_DEFAULT_MIN: int = 15
+
+    # --- Recording Modes, Weekly Schedule & On-Demand Live Constants ---
+    SCHEDULE_SLOT_MIN: int = 5
+    SCHEDULE_MINUTES_PER_DAY: int = 1440
+    SCHEDULE_DAYS_PER_WEEK: int = 7
+    SCHEDULE_SLOTS_PER_DAY: int = 288
+    SCHEDULE_SLOTS_PER_WEEK: int = 2016
+    SCHEDULE_MAX_INTERVALS: int = 16
+    SCHEDULE_MAX_INTERVAL_ID_LEN: int = 64
+    SCHEDULE_MAX_JSON_BYTES: int = 8192
+    SCHEDULE_DEFAULT_KIND: str = "continuous"
+    SCHEDULE_ALLOWED_KINDS: tuple[str, ...] = ("continuous",)
+    SCHEDULE_PREROLL_SEC: float = 30.0
+    SCHEDULE_TICK_INTERVAL_SEC: float = 15.0
+    RECORDING_STALE_MARGIN_SEC: float = 45.0
+    LIVE_ON_DEMAND_INITIAL_LEASE_SEC: float = 30.0
+    LIVE_ON_DEMAND_GRACE_SEC: float = 15.0
+    LIVE_WAKE_TIMEOUT_SEC: float = 8.0
+    LIVE_WAKE_POLL_SEC: float = 0.25
     RECORDER_UDS_DEFAULT_PATH: str = "/run/nvr-forge/recorder.sock"
     RECORDER_UDS_MAX_REQUEST_BYTES: int = 64 * 1024
     SUPERVISOR_DRAIN_GRACE_SEC: float = 12.0

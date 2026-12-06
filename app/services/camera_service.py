@@ -328,6 +328,8 @@ class CameraService:
             provider_account_id=current.provider_account_id,
             source_config_enc=source_enc,
             network_scope=current.network_scope,
+            recording_mode=current.recording_mode,
+            recording_schedule_json=current.recording_schedule_json,
         )
         self._camera_repo.upsert(updated)
         await self._sync_mediamtx(updated, pull_url)

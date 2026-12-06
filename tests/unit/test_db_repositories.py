@@ -11,12 +11,17 @@ import pytest
 
 from app.config import AppConstants
 from app.db.camera_repo import SqliteCameraRepository
-from app.db.database import SqliteDatabase
+from app.db.database import (
+    _SCHEMA_MIGRATIONS_DDL,
+    _V1_MIGRATION_SQL,
+    _V2_MIGRATION_SQL,
+    SqliteDatabase,
+)
 from app.db.event_repo import SqliteEventRepository
 from app.db.provider_repo import SqliteProviderAccountRepository
 from app.db.recording_repo import SqliteRecordingRepository
 from app.db.settings_repo import SqliteSettingsRepository
-from app.domain.enums import CameraDriver, NetworkScope
+from app.domain.enums import CameraDriver, NetworkScope, RecordingMode
 from app.domain.errors import DatabaseError, ValidationError
 from app.domain.models import CameraRecord, ProviderAccountRecord, RecordingClip, UserRecord
 
@@ -390,3 +395,68 @@ def test_provider_account_repository_and_camera_multi_provider_linkage(tmp_path:
     assert detached is not None
     assert detached.provider_account_id is None
     assert cam_repo.list_by_provider_account("prov_farm") == []
+
+
+@pytest.mark.unit
+def test_v2_to_v3_migration_and_recording_schedule_constraints(tmp_path: Path) -> None:
+    """Proves v2->v3 upgrade preserves rows with defaults and enforces schedule DB constraints."""
+    db_file = tmp_path / "upgrade_v2_to_v3.db"
+    conn = sqlite3.connect(db_file)
+    conn.executescript(_SCHEMA_MIGRATIONS_DDL)
+    conn.executescript(_V1_MIGRATION_SQL)
+    conn.executescript(_V2_MIGRATION_SQL)
+    conn.execute(
+        "INSERT INTO schema_migrations (version, applied_at) VALUES (1, '2026-12-01T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT INTO schema_migrations (version, applied_at) VALUES (2, '2026-12-02T00:00:00Z')"
+    )
+    conn.execute(
+        """
+        INSERT INTO cameras (
+            id, name, device_id, channel, username, password_enc
+        ) VALUES ('cam_v2', '50ft Road', '6233744713', 0, 'admin', 'v1:legacy')
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    db = SqliteDatabase(db_file, utc_now=lambda: "2026-12-06T12:00:00Z")
+    bak = db.initialize()
+    assert bak is not None and bak.exists()
+    with db.transaction() as tx:
+        versions = [r[0] for r in tx.execute("SELECT version FROM schema_migrations ORDER BY 1")]
+    assert versions == [1, 2, AppConstants.DB_LATEST_SCHEMA_VERSION]
+
+    repo = SqliteCameraRepository(db)
+    migrated = repo.get_by_id("cam_v2")
+    assert migrated is not None
+    assert migrated.recording_mode == RecordingMode.CONTINUOUS.value
+    assert migrated.recording_schedule_json == "[]"
+
+    # Updating recording_mode + recording_schedule_json via upsert persists cleanly
+    sched_json = (
+        '[{"id":"w1","start_min":540,"end_min":1020,"days":[0,1,2,3,4],"kind":"continuous"}]'
+    )
+    repo.upsert(
+        replace(
+            migrated,
+            recording_mode=RecordingMode.SCHEDULED.value,
+            recording_schedule_json=sched_json,
+        )
+    )
+    updated = repo.get_by_id("cam_v2")
+    assert updated is not None
+    assert updated.recording_mode == RecordingMode.SCHEDULED.value
+    assert updated.recording_schedule_json == sched_json
+
+    # Invalid recording_mode fails application-level ValidationError before touching SQLite
+    with pytest.raises(ValidationError, match="Unsupported recording_mode"):
+        repo.upsert(replace(updated, recording_mode="bogus_mode"))
+
+    # Malformed JSON and >8192-byte JSON are rejected by SQLite v3 CHECK constraint
+    with pytest.raises(DatabaseError):
+        repo.upsert(replace(updated, recording_schedule_json="{not-valid-json"))
+    oversized = "[" + (" " * AppConstants.SCHEDULE_MAX_JSON_BYTES) + "]"
+    with pytest.raises(DatabaseError):
+        repo.upsert(replace(updated, recording_schedule_json=oversized))

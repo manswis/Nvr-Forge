@@ -9,11 +9,14 @@ from app.domain.enums import (
     CameraDriver,
     CameraEventType,
     CameraSessionOutcome,
+    ConnectionIndicator,
     MediaCodec,
     MediaFrameType,
     NetworkScope,
     ProviderCategory,
     ProviderFieldKind,
+    RecordingIndicator,
+    RecordingMode,
     RecordingStatus,
     RelayMode,
     SetupRpcMode,
@@ -62,6 +65,9 @@ def test_app_constants_invariants() -> None:
     assert AppConstants.KEEPALIVE_INTERVAL_SEC == 10.0
     assert AppConstants.BACKOFF_STEPS_SEC == (8, 15, 30, 60)
     assert len(AppConstants.KP2P_AES_KEY) == 16
+    assert AppConstants.DB_LATEST_SCHEMA_VERSION == 3
+    assert AppConstants.SCHEDULE_SLOT_MIN == 5
+    assert AppConstants.SCHEDULE_SLOTS_PER_WEEK == 2016
 
 
 @pytest.mark.unit
@@ -164,6 +170,12 @@ def test_enums_values() -> None:
     assert NetworkScope.LAN.value == "lan"
     assert ProviderCategory.CLOUD.value == "cloud"
     assert ProviderFieldKind.URL.value == "url"
+    assert RecordingMode.CONTINUOUS.value == "continuous"
+    assert RecordingMode.SCHEDULED.value == "scheduled"
+    assert RecordingMode.LIVE_ONLY.value == "live_only"
+    assert ConnectionIndicator.WAKING.value == "waking"
+    assert RecordingIndicator.SCHEDULED_IDLE.value == "scheduled_idle"
+    assert CameraEventType.SCHEDULE_MISSED_OFFLINE.value == "schedule_missed_offline"
 
 
 @pytest.mark.unit

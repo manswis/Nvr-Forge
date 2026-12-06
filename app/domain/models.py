@@ -6,15 +6,19 @@ Architectural Layer: Domain Core (Zero side effects or I/O).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from app.domain.enums import (
     CameraDriver,
+    ConnectionIndicator,
     LockQuotaPolicy,
     MediaCodec,
     MediaFrameType,
     NetworkScope,
     ProviderCategory,
     ProviderFieldKind,
+    RecordingIndicator,
+    RecordingMode,
     StorageHealthReason,
     UserRole,
     WebhookKind,
@@ -271,6 +275,8 @@ class CameraRecord:
     provider_account_id: str | None = None
     source_config_enc: str | None = None
     network_scope: str = NetworkScope.WAN_4G.value
+    recording_mode: str = RecordingMode.CONTINUOUS.value
+    recording_schedule_json: str = "[]"
 
     def __repr__(self) -> str:
         """Return safe representation redacting encrypted secret blobs."""
@@ -278,7 +284,7 @@ class CameraRecord:
             f"CameraRecord(id={self.id!r}, name={self.name!r}, "
             f"device_id={self.device_id!r}, channel={self.channel}, "
             f"driver={self.driver!r}, network_scope={self.network_scope!r}, "
-            f"enabled={self.enabled})"
+            f"enabled={self.enabled}, recording_mode={self.recording_mode!r})"
         )
 
 
@@ -510,6 +516,20 @@ class WorkerTelemetry:
     reconnect_attempts: int
     pts_drift_warnings: int
     last_error: str | None = None
+    recording_started_mono: float | None = None
+    last_segment_write_mono: float | None = None
+    mediamtx_recording: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class EffectiveCameraState:
+    """Pure unified connection & observed-write recording state for a single camera."""
+
+    connection: ConnectionIndicator
+    recording: RecordingIndicator
+    should_record: bool
+    degraded_reason: str | None = None
+    next_transition_utc: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

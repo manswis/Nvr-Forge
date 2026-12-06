@@ -8,6 +8,8 @@ from __future__ import annotations
 import sqlite3
 
 from app.db.database import SqliteDatabase
+from app.domain.enums import RecordingMode
+from app.domain.errors import ValidationError
 from app.domain.models import CameraRecord
 
 
@@ -60,6 +62,8 @@ def _row_to_camera(row: sqlite3.Row) -> CameraRecord:
             str(row["source_config_enc"]) if row["source_config_enc"] is not None else None
         ),
         network_scope=str(row["network_scope"]),
+        recording_mode=str(row["recording_mode"]),
+        recording_schedule_json=str(row["recording_schedule_json"]),
     )
 
 
@@ -71,6 +75,10 @@ class SqliteCameraRepository:
 
     def upsert(self, camera: CameraRecord) -> None:
         """Insert or update a camera row keyed cleanly on unique (device_id, channel)."""
+        try:
+            RecordingMode(camera.recording_mode)
+        except ValueError as exc:
+            raise ValidationError(f"Unsupported recording_mode: {camera.recording_mode!r}") from exc
         sql = """
         INSERT INTO cameras (
             id, name, device_id, channel, username, password_enc,
@@ -78,8 +86,9 @@ class SqliteCameraRepository:
             monthly_cap_gb, retention_days_override, segment_sec_override,
             timezone, enabled, capabilities_json, last_seen_at,
             paused_until_utc, last_error_code, last_snapshot_path,
-            driver, provider_account_id, source_config_enc, network_scope
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            driver, provider_account_id, source_config_enc, network_scope,
+            recording_mode, recording_schedule_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(device_id, channel) DO UPDATE SET
             name = excluded.name,
             username = excluded.username,
@@ -101,7 +110,9 @@ class SqliteCameraRepository:
             driver = excluded.driver,
             provider_account_id = excluded.provider_account_id,
             source_config_enc = excluded.source_config_enc,
-            network_scope = excluded.network_scope;
+            network_scope = excluded.network_scope,
+            recording_mode = excluded.recording_mode,
+            recording_schedule_json = excluded.recording_schedule_json;
         """
         with self._db.transaction() as tx:
             tx.execute(
@@ -131,6 +142,8 @@ class SqliteCameraRepository:
                     camera.provider_account_id,
                     camera.source_config_enc,
                     camera.network_scope,
+                    camera.recording_mode,
+                    camera.recording_schedule_json,
                 ),
             )
 

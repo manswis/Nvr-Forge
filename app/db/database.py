@@ -145,9 +145,21 @@ CREATE INDEX IF NOT EXISTS idx_cameras_provider_account
     ON cameras (provider_account_id);
 """
 
+_V3_MIGRATION_SQL = f"""
+ALTER TABLE cameras
+    ADD COLUMN recording_mode TEXT NOT NULL DEFAULT 'continuous';
+ALTER TABLE cameras
+    ADD COLUMN recording_schedule_json TEXT NOT NULL DEFAULT '[]'
+    CHECK (
+        json_valid(recording_schedule_json)
+        AND length(recording_schedule_json) <= {AppConstants.SCHEDULE_MAX_JSON_BYTES}
+    );
+"""
+
 _MIGRATIONS: tuple[tuple[int, str], ...] = (
     (1, _V1_MIGRATION_SQL),
     (2, _V2_MIGRATION_SQL),
+    (3, _V3_MIGRATION_SQL),
 )
 
 
