@@ -1,0 +1,160 @@
+"""Exhaustive unit tests for MediaMTX authenticated WHEP & HLS reverse proxy."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Self
+
+import httpx
+import pytest
+
+from app.config import AppConstants
+from app.db.camera_repo import SqliteCameraRepository
+from app.db.database import SqliteDatabase
+from app.domain.errors import MediaServerError, ResourceNotFoundError, ValidationError
+from app.domain.models import CameraRecord
+from app.services.stream_proxy import (
+    HttpxProxyClient,
+    StreamProxyService,
+    parse_stream_slug,
+    rewrite_whep_location,
+    validate_hls_asset,
+    validate_whep_session_id,
+)
+
+
+class _StubProxyHttp:
+    def __init__(self, status: int, headers: dict[str, str], body: bytes) -> None:
+        self.status = status
+        self.headers = headers
+        self.body = body
+        self.calls: list[tuple[str, str, dict[str, str], bytes]] = []
+
+    async def forward(
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        content: bytes,
+        timeout_sec: float,
+    ) -> tuple[int, dict[str, str], bytes]:
+        assert timeout_sec > 0
+        self.calls.append((method, url, headers, content))
+        return self.status, self.headers, self.body
+
+
+@pytest.mark.unit
+def test_stream_slug_session_hls_validators_and_location_rewrite() -> None:
+    """Validates safe slugs, session IDs, HLS filenames, and WHEP Location rewriting."""
+    assert parse_stream_slug("cam1") == ("cam1", False)
+    assert parse_stream_slug("cam1_live") == ("cam1", True)
+    with pytest.raises(ValidationError):
+        parse_stream_slug("../evil")
+
+    assert validate_whep_session_id("abc-123_XYZ") == "abc-123_XYZ"
+    for bad_sid in ("", "../x", "a/b", "x" * 129):
+        with pytest.raises(ValidationError):
+            validate_whep_session_id(bad_sid)
+
+    assert validate_hls_asset("index.m3u8") == "index.m3u8"
+    assert validate_hls_asset("seg_001.m4s") == "seg_001.m4s"
+    for bad_asset in ("", "../index.m3u8", "sub/index.m3u8", "secret.key", "a.txt"):
+        with pytest.raises(ValidationError):
+            validate_hls_asset(bad_asset)
+
+    assert (
+        rewrite_whep_location("/cam_1_live/whep/sess-99", "cam_1_live", "1_live")
+        == "/stream/1_live/whep/sess-99"
+    )
+    assert (
+        rewrite_whep_location("http://127.0.0.1:8889/cam_1/whep/s1", "cam_1", "1")
+        == "/stream/1/whep/s1"
+    )
+    assert rewrite_whep_location("/other/path", "cam_1", "1") == "/other/path"
+
+
+@pytest.mark.unit
+async def test_httpx_proxy_client_success_and_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Covers HttpxProxyClient success forwarding and httpx.HTTPError translation."""
+
+    class _FakeResp:
+        def __init__(self) -> None:
+            self.status_code = 201
+            self.headers = {"Content-Type": "application/sdp", "Location": "/cam_1/whep/s1"}
+            self.content = b"v=0\r\n"
+
+    class _FakeAsyncClient:
+        def __init__(self, fail: bool = False) -> None:
+            self._fail = fail
+
+        async def __aenter__(self) -> Self:
+            return self
+
+        async def __aexit__(self, *_a: object) -> None:
+            return None
+
+        async def request(self, **_kwargs: object) -> _FakeResp:
+            if self._fail:
+                raise httpx.ConnectError("refused")
+            return _FakeResp()
+
+    proxy = HttpxProxyClient()
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **_kw: _FakeAsyncClient(fail=False))
+    status, headers, body = await proxy.forward("POST", "http://127.0.0.1:8889/x", {}, b"sdp", 5.0)
+    assert status == 201 and headers["content-type"] == "application/sdp" and body == b"v=0\r\n"
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **_kw: _FakeAsyncClient(fail=True))
+    with pytest.raises(MediaServerError):
+        await proxy.forward("POST", "http://127.0.0.1:8889/x", {}, b"sdp", 5.0)
+
+
+@pytest.mark.unit
+async def test_stream_proxy_service_whep_hls_auth_and_errors(tmp_path: Path) -> None:
+    """Covers WHEP offer/PATCH/DELETE, HLS proxy, header filtering, and bounds errors."""
+    db = SqliteDatabase(tmp_path / "nvr.db")
+    db.initialize()
+    cam_repo = SqliteCameraRepository(db)
+    cam_repo.upsert(CameraRecord("1", "Cam 1", "6233744713", 0, "admin", "v1:pw"))
+
+    with pytest.raises(ValidationError):
+        StreamProxyService(cam_repo, internal_password="")
+
+    http = _StubProxyHttp(
+        201,
+        {
+            "content-type": "application/sdp",
+            "location": "/cam_1_live/whep/sess-42",
+            "x-internal-debug": "strip-me",
+        },
+        b"v=0\r\n",
+    )
+    svc = StreamProxyService(cam_repo, "boot-secret", http_client=http)
+
+    offer = await svc.proxy_whep_offer("1_live", b"v=0\r\n")
+    assert offer.status_code == 201
+    assert offer.headers["Location"] == "/stream/1_live/whep/sess-42"
+    assert "x-internal-debug" not in offer.headers
+    assert http.calls[0][1] == "http://127.0.0.1:8889/cam_1_live/whep"
+    assert http.calls[0][2]["Authorization"].startswith("Basic ")
+
+    patch_r = await svc.proxy_whep_session(
+        "PATCH", "1_live", "sess-42", b"a=candidate", "application/trickle-ice-sdpfrag"
+    )
+    assert patch_r.status_code == 201
+    del_r = await svc.proxy_whep_session("DELETE", "1", "sess-42")
+    assert del_r.status_code == 201
+    hls_r = await svc.proxy_hls_asset("1", "index.m3u8")
+    assert hls_r.status_code == 201
+    assert http.calls[-1][1] == "http://127.0.0.1:8888/cam_1/index.m3u8"
+
+    # Negative & boundary error paths
+    with pytest.raises(ResourceNotFoundError):
+        await svc.proxy_whep_offer("missing", b"sdp")
+    with pytest.raises(ValidationError):
+        await svc.proxy_whep_offer("1", b"x" * (AppConstants.STREAM_PROXY_MAX_BODY_BYTES + 1))
+    with pytest.raises(ValidationError):
+        await svc.proxy_whep_session("GET", "1", "sess-42")
+    with pytest.raises(ValidationError):
+        await svc.proxy_whep_session(
+            "PATCH", "1", "sess-42", b"x" * (AppConstants.STREAM_PROXY_MAX_BODY_BYTES + 1)
+        )

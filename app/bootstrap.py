@@ -20,11 +20,14 @@ from app.db.database import SqliteDatabase
 from app.db.event_repo import SqliteEventRepository
 from app.db.provider_repo import SqliteProviderAccountRepository
 from app.db.recording_repo import SqliteRecordingRepository
+from app.db.settings_repo import SqliteSettingsRepository
 from app.domain.enums import CameraDriver
 from app.domain.models import ProcessSpec, RetentionPolicy
 from app.segment_hook import build_segment_complete_command
 from app.services.auth_service import AuthService, SessionTokenSigner
 from app.services.camera_service import CameraService
+from app.services.event_bus import EventBus
+from app.services.kp2p.netsdk_client import NetSdkClient
 from app.services.kp2p.srt_publisher import reap_orphan_ffmpeg_processes
 from app.services.mediamtx_manager import (
     MediaMtxControlClient,
@@ -39,8 +42,11 @@ from app.services.providers.rtsp_provider import parse_rtsp_source_config
 from app.services.recorder_manager import RecorderManager, build_live_kp2p_session_runner
 from app.services.recording_indexer import RecordingIndexer
 from app.services.retention_reaper import ClipLeaseManager, RetentionReaper
+from app.services.settings_service import SettingsService
+from app.services.stream_proxy import StreamProxyService
 from app.services.usb_guard import PosixMountInspector, UsbStorageGuard
 from app.services.vault import AesGcmVault, load_or_create_master_key
+from app.services.vod_service import FfmpegMediaTranscoder, VodService
 from app.services.webhook_notifier import WebhookNotifier
 from app.web.app_factory import create_web_app
 from app.web.container import UdsRecorderIpcClient, WebAppContainer
@@ -228,6 +234,8 @@ def build_web_container(settings: RuntimeSettings) -> WebAppContainer:
     cam_repo = SqliteCameraRepository(db)
     ev_repo = SqliteEventRepository(db)
     prov_repo = SqliteProviderAccountRepository(db)
+    rec_repo = SqliteRecordingRepository(db)
+    settings_repo = SqliteSettingsRepository(db)
 
     master_key = load_or_create_master_key(
         settings.data_dir, env_master_key=settings.master_key_env
@@ -264,11 +272,44 @@ def build_web_container(settings: RuntimeSettings) -> WebAppContainer:
         event_repo=ev_repo,
         require_separate_mount=settings.require_separate_usb_mount,
     )
+    transcoder = FfmpegMediaTranscoder()
+    stream_proxy = StreamProxyService(
+        camera_repo=cam_repo,
+        internal_password=settings.mediamtx_internal_password,
+    )
+    vod_service = VodService(
+        recording_repo=rec_repo,
+        camera_repo=cam_repo,
+        event_repo=ev_repo,
+        recordings_root=settings.storage_dir / AppConstants.RECORDINGS_SUBDIR,
+        lease_manager=ClipLeaseManager(leases_dir=settings.leases_dir),
+        transcoder=transcoder,
+    )
+    netsdk_client = NetSdkClient(
+        camera_repo=cam_repo,
+        event_repo=ev_repo,
+        vault=vault,
+    )
+    settings_service = SettingsService(
+        settings_repo=settings_repo,
+        event_repo=ev_repo,
+        camera_repo=cam_repo,
+        vault=vault,
+        notifier=WebhookNotifier(),
+        transcoder=transcoder,
+        snapshots_dir=settings.data_dir / AppConstants.SNAPSHOT_SUBDIR,
+        mediamtx_internal_password=settings.mediamtx_internal_password,
+    )
     return WebAppContainer(
         auth_service=auth_service,
         provider_service=provider_service,
         camera_service=camera_service,
         usb_guard=usb_guard,
+        stream_proxy=stream_proxy,
+        vod_service=vod_service,
+        netsdk_client=netsdk_client,
+        settings_service=settings_service,
+        event_bus=EventBus(),
         ipc_client=ipc_client,
     )
 

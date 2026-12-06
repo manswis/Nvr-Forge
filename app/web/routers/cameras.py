@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from http import HTTPStatus
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Query, Response
+from fastapi.responses import FileResponse
 
 from app.config import AppConstants
 from app.domain.models import CameraRecord
@@ -24,6 +25,7 @@ from app.schemas.providers import (
     ProviderImportResponse,
     TrueCloudImportRequest,
 )
+from app.schemas.settings import IpcamSettingsPatchRequest, RawRpcRequest
 from app.services.camera_service import CameraCreateParams, CameraUpdateParams
 from app.web.container import WebAppContainer
 from app.web.dependencies import AdminDep, ContainerDep, PrincipalDep
@@ -195,3 +197,70 @@ async def switch_camera_stream(
     """Toggle live stream quality between Main HD (0) and Sub SD (1) (admin-only)."""
     result = await container.camera_service.switch_stream(actor, camera_id, payload.stream)
     return CameraActionResponse(camera_id=camera_id, action="switch_stream", result=result)
+
+
+@router.get("/{camera_id}/snapshot")
+async def get_camera_snapshot(
+    camera_id: str,
+    container: ContainerDep,
+    _actor: PrincipalDep,
+) -> FileResponse:
+    """Capture and serve a cached JPEG snapshot frame from loopback MediaMTX RTSP."""
+    jpg_path = await container.settings_service.capture_snapshot(camera_id)
+    return FileResponse(path=jpg_path, media_type="image/jpeg", filename=jpg_path.name)
+
+
+@router.get("/{camera_id}/capabilities")
+async def probe_camera_capabilities(
+    camera_id: str,
+    container: ContainerDep,
+    _actor: PrincipalDep,
+) -> dict[str, object]:
+    """Query IPCam 2.1.0 ``CapabilitySet`` and persist JSON on the camera record."""
+    return await container.netsdk_client.probe_capabilities(camera_id)
+
+
+@router.get("/{camera_id}/settings")
+async def get_camera_ipcam_settings(
+    camera_id: str,
+    container: ContainerDep,
+    _actor: PrincipalDep,
+    sections: str = Query(default="DeviceInfo,VideoManager"),
+) -> dict[str, object]:
+    """Query comma-separated IPCam 2.1.0 sections tolerating firmware ``result=-70``."""
+    query: dict[str, object] = {s.strip(): {} for s in sections.split(",") if s.strip()}
+    return await container.netsdk_client.get_settings(camera_id, query)
+
+
+@router.patch("/{camera_id}/settings")
+async def patch_camera_ipcam_settings(
+    camera_id: str,
+    payload: IpcamSettingsPatchRequest,
+    container: ContainerDep,
+    actor: AdminDep,
+) -> dict[str, object]:
+    """Mutate IPCam 2.1.0 camera settings (admin-only, destructive guard + audit log)."""
+    return await container.netsdk_client.patch_settings(
+        actor=actor,
+        camera_id=camera_id,
+        ipcam_patch=payload.ipcam,
+        confirm_destructive=payload.confirm_destructive,
+    )
+
+
+@router.post("/{camera_id}/raw-rpc")
+async def execute_camera_raw_rpc(
+    camera_id: str,
+    payload: RawRpcRequest,
+    container: ContainerDep,
+    actor: AdminDep,
+) -> dict[str, object]:
+    """Execute gated raw IPCam JSON RPC (admin-only, disabled unless ``enable_raw_rpc=true``)."""
+    raw_enabled = container.settings_service.get_settings().enable_raw_rpc
+    return await container.netsdk_client.execute_raw_rpc(
+        actor=actor,
+        camera_id=camera_id,
+        body=payload.body,
+        raw_rpc_enabled=raw_enabled,
+        confirm_destructive=payload.confirm_destructive,
+    )

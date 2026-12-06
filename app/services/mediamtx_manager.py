@@ -216,6 +216,7 @@ def render_mediamtx_config(
         "rtsp: yes",
         f"rtspAddress: {AppConstants.MEDIAMTX_LOOPBACK_HOST}:{AppConstants.MEDIAMTX_RTSP_PORT}",
         "rtmp: no",
+        "moq: no",
         "srt: yes",
         f"srtAddress: {AppConstants.MEDIAMTX_LOOPBACK_HOST}:{AppConstants.MEDIAMTX_SRT_PORT}",
         "hls: yes",

@@ -12,9 +12,14 @@ from app.config import AppConstants
 from app.domain.interfaces import RecorderIpcClient
 from app.services.auth_service import AuthService
 from app.services.camera_service import CameraService
+from app.services.event_bus import EventBus
+from app.services.kp2p.netsdk_client import NetSdkClient
 from app.services.provider_service import ProviderService
 from app.services.recorder_ipc import send_recorder_ipc_command
+from app.services.settings_service import SettingsService
+from app.services.stream_proxy import StreamProxyService
 from app.services.usb_guard import UsbStorageGuard
+from app.services.vod_service import VodService
 
 
 class UdsRecorderIpcClient:
@@ -50,4 +55,9 @@ class WebAppContainer:
     provider_service: ProviderService
     camera_service: CameraService
     usb_guard: UsbStorageGuard
+    stream_proxy: StreamProxyService
+    vod_service: VodService
+    netsdk_client: NetSdkClient
+    settings_service: SettingsService
+    event_bus: EventBus
     ipc_client: RecorderIpcClient | None = None

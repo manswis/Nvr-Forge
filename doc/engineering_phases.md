@@ -14,7 +14,7 @@
 | **Phase 0a** | Offline Protocol & APK Extraction | Protocol | **DONE** — Wire offsets, `clientV2` `sign=`, `0x0a` AES, `0x1e`, offline `-1003`, & `list_v3` verified. |
 | **Phase 0b** | Live Walking-Skeleton Spike & Foundation | Protocol, Media, QA | **LIVE-VERIFIED** (KP2P SD/HD + keepalive + Stage 1 TLS + SRT→`fMP4` + TrueCloud `list_v3` + Vault/DB @ 99.96% cov); 72h soak pending. |
 | **Phase 1** | Core Recorder Daemon, MediaMTX & Storage Safety | Protocol, Media, Storage, QA | **DONE & LIVE-VERIFIED** — All Phase 1 modules (`usb_guard`, `recording_indexer`, `retention_reaper`, `webhook_notifier`, `frame_queue`, `stream_worker`, `srt_publisher`, `recorder_ipc`, `recorder_manager`, `process_supervisor`, `bootstrap`, `segment_hook`, PID-1 entrypoints) verified @ 99.98% coverage (`ruff` + `mypy --strict` green) + live multi-cam & `SIGTERM` zero-corrupt-segment gate passed on `lab`. |
-| **Phase 2** | Hardened Backend (`nvr-web`), Auth & Export API | Backend, Security, QA | **IN PROGRESS (Batch 1 Implemented)** — Phase 1.5 frozen schemas + Batch 1 (`auth_repo`, `auth_service`, `provider_service`, `camera_service`, `web/` FastAPI routers & RBAC) implemented; run `nvr-test` on `lab`, then build Batch 2 (WHEP/HLS proxy, VOD/compat/concat/ZIP, `netsdk_client`, settings/SSE). |
+| **Phase 2** | Hardened Backend (`nvr-web`), Auth & Export API | Backend, Security, QA | **CODE COMPLETE (Batch 1 Verified @ 99.98% + Live; Batch 2 Ready for `nvr-test`)** — Full `nvr-web` FastAPI backend (`auth_service`, `provider_service`, `camera_service`, `stream_proxy`, `vod_service`, `zip_streamer`, `netsdk_client`, `settings_service`, `event_bus`, all routers) implemented; run `nvr-test` + live Phase 2 exit gate on `lab`. |
 | **Phase 3** | MKV-Forge-Matched UI (`nvr-web`) | Frontend/UI-UX, QA | Responsive SPA (`1440px` & `390px`, Dark/Light, 6 accents, 85–125% scale) wired end-to-end with live WebRTC/HLS & settings. |
 | **Phase 4** | Container Hardening, CI & Production Soak | DevOps, Security, QA | Non-root `read_only` container, pinned checksums, log rotation, GitHub Actions CI, 72h multi-cam production sign-off. |
 
@@ -143,20 +143,20 @@ Expose the **authenticated FastAPI server (`nvr-web`)** on port `7799` as a sepa
    - Never persists cloud account credentials by default (`save_credentials=False`); supports explicit opt-in `AES-256-GCM` vaulting for 1-click re-sync.
 
 #### B. API, Streaming & Export Team (`app/web/` & `app/services/`)
-1. **Batch 1 Routers & Services (Implemented — Pending `nvr-test` on `lab`):**
-   - `app/services/camera_service.py`, `app/web/container.py`, `app/web/dependencies.py`, `app/web/app_factory.py`, `app/web_main.py`, `app/bootstrap.py` (`build_web_app`, `include_web=True` PID-1 drain order 30).
+1. **Batch 1 Routers & Services — Done & Live-Verified (`149 passed`, `99.98%`, `ruff` + `mypy --strict` green):**
+   - `app/services/camera_service.py`, `app/web/container.py`, `app/web/dependencies.py`, `app/web/app_factory.py`, `app/web_main.py`, `app/bootstrap.py` (`build_web_app`, 3-process PID-1 supervision: `mediamtx` + `nvr-recorder` + `nvr-web`).
    - `app/web/routers/health.py`: `GET /api/health` (USB mount health, live `0600` UDS recorder heartbeat, camera counts, security headers).
    - `app/web/routers/auth.py`: `/api/auth/{status,setup,login,logout,me}`, `/api/auth/users` CRUD, `/api/auth/api-keys` CRUD & revocation.
    - `app/web/routers/providers.py`: `/api/providers/{catalog,accounts,discover,import}`, `/api/providers/accounts/{id}/resync` & `DELETE`.
    - `app/web/routers/cameras.py`: `/api/cameras` CRUD (KP2P + Local RTSP with strictly masked secrets), `/api/cameras/import-truecloud`, and UDS-backed `/api/cameras/{id}/{pause-app,resume,stream-switch}`.
-2. **Batch 2 Routers & Services (Next):**
-   - `streams.py`: Authenticated reverse proxy to `127.0.0.1:8889` (WebRTC WHEP) and `127.0.0.1:8888` (HLS) injecting MediaMTX internal auth headers. On `POST /stream/{cam_id}_live/whep`, rewrites MediaMTX's `Location: /cam_<id>_live/whep/<session-uuid>` header to `/stream/{cam_id}_live/whep/<session-uuid>` and proxies `PATCH` (trickle ICE) and `DELETE` (teardown) on `/stream/{cam_id}_live/whep/{session_id}`.
-   - `recordings.py` + `vod_service.py`: HTTP `206` Range MP4 streaming, `.lease` creation, single-flight `?compat=h264` cache with LRU eviction, `.locked` pin/unpin, `download-zip` async streaming ZIP, and `export-range` FFmpeg `-c copy` concatenation.
-   - `netsdk_client.py`, `settings.py` & `events.py`: `IPCam 2.1.0` camera settings + `CapabilitySet` probe + destructive-op confirmation + `audit_log`, snapshot endpoint, global/per-cam settings, webhooks test button, and SSE `/api/events/stream`.
+2. **Batch 2 Routers & Services — Implemented (Ready for `nvr-test` on `lab`):**
+   - `app/services/stream_proxy.py` & `app/web/routers/streams.py`: Authenticated reverse proxy to `127.0.0.1:8889` (WebRTC WHEP `POST`/`PATCH`/`DELETE` rewriting `Location: /cam_<id>.../whep/<sid>` → `/stream/<slug>/whep/<sid>`) and `127.0.0.1:8888` (HLS `.m3u8`/`.m4s`/`.ts`) injecting loopback internal auth headers; disabled unused MediaMTX `moq: no`.
+   - `app/services/zip_streamer.py`, `app/services/vod_service.py` & `app/web/routers/recordings.py`: RFC 9110 HTTP `206` Range streaming (`416` on invalid range), `.lease` download guard, single-flight per-clip `?compat=h264` transcode cache with LRU eviction, `.locked` sidecar + SQLite pin/unpin, `409` locked/leased delete guard, zero-temp-bloat streaming ZIP (`download-zip`), and FFmpeg `-c copy` range merge (`export-range`).
+   - `app/services/kp2p/netsdk_client.py`, `app/services/settings_service.py`, `app/services/event_bus.py`, `app/schemas/settings.py`, `app/web/routers/{settings,events,cameras}.py`: `IPCam 2.1.0` capabilities/settings (`-70` tolerance, destructive-op confirmation, gated `raw-rpc`, `audit_log`), snapshot endpoint, global settings & masked encrypted webhook + test button, and bounded-queue SSE `/api/events/stream`.
 
 #### C. QA & Security Testing (`tests/unit/` & `tests/integration/`)
-- **Batch 1 Added:** `tests/unit/test_auth_service.py`, `tests/unit/test_provider_and_camera_services.py`, `tests/integration/test_web_api_batch1.py`, plus `test_bootstrap.py` web wiring checks.
-- **Batch 2 Next:** `test_streams_proxy.py`, `test_recordings_api.py`, `test_netsdk_client.py`.
+- **Batch 1 Verified (`100%` module coverage):** `tests/unit/test_auth_service.py`, `tests/unit/test_provider_and_camera_services.py`, `tests/integration/test_web_api_batch1.py`, `test_bootstrap.py`.
+- **Batch 2 Added (Ready for `nvr-test`):** `tests/unit/test_stream_proxy.py`, `tests/unit/test_vod_and_zip.py`, `tests/unit/test_netsdk_settings_and_sse.py`, `tests/integration/test_web_api_batch2.py`.
 
 ### 3. Phase 2 Exit Gate
 - [ ] All backend unit + FastAPI integration tests pass (`pytest`).

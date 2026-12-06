@@ -462,3 +462,47 @@ class RecorderIpcClient(Protocol):
     ) -> dict[str, object]:
         """Invoke one recorder IPC action and return decoded JSON envelope."""
         ...
+
+
+class ProxyHttpClient(Protocol):
+    """Async HTTP proxy transport forwarding raw payloads to loopback MediaMTX."""
+
+    async def forward(
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        content: bytes,
+        timeout_sec: float,
+    ) -> tuple[int, dict[str, str], bytes]:
+        """Forward HTTP request and return ``(status_code, response_headers, body_bytes)``."""
+        ...
+
+
+class MediaTranscoder(Protocol):
+    """FFmpeg media transform contract for compat H.264 cache, concat, and snapshots."""
+
+    async def transcode_compat_h264(self, src_path: Path, dst_path: Path) -> None:
+        """Transcode an H.265 fMP4 clip into browser-universal H.264/AAC MP4 atomically."""
+        ...
+
+    async def concat_clips(self, source_paths: list[Path], dst_path: Path) -> None:
+        """Losslessly concatenate ordered MP4 clips via FFmpeg ``-c copy``."""
+        ...
+
+    async def capture_snapshot(self, rtsp_url: str, dst_path: Path) -> None:
+        """Capture one JPEG frame from loopback RTSP path atomically."""
+        ...
+
+
+class NetSdkTransport(Protocol):
+    """Async IPCam 2.1.0 CMD_SETUP (P2PK 0x50) transport contract."""
+
+    async def send_setup_rpc(
+        self,
+        camera: CameraRecord,
+        password: str,
+        request_body: dict[str, object],
+    ) -> dict[str, object]:
+        """Execute one IPCam 2.1.0 JSON setup request and return parsed JSON reply."""
+        ...

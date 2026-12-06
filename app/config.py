@@ -310,6 +310,27 @@ class AppConstants:
     AUTH_DEFAULT_MODE: str = "local"
     AUTH_NO_AUTH_MODE: str = "none"
 
+    # --- Authenticated MediaMTX Proxy, VOD, Compat Cache, RPC & SSE ---
+    STREAM_PROXY_TIMEOUT_SEC: float = 10.0
+    STREAM_PROXY_MAX_BODY_BYTES: int = 128 * 1024
+    STREAM_ALLOWED_HLS_EXTS: tuple[str, ...] = (".m3u8", ".ts", ".m4s", ".mp4")
+    STREAM_SESSION_ID_MAX_LEN: int = 128
+    VOD_STREAM_CHUNK_BYTES: int = 64 * 1024
+    VOD_COMPAT_CACHE_DIR_DEFAULT: str = "/tmp/compat_cache"
+    VOD_COMPAT_CACHE_MAX_BYTES: int = 10 * 1024 * 1024 * 1024
+    VOD_FFMPEG_TIMEOUT_SEC: float = 300.0
+    VOD_ZIP_MAX_CLIPS: int = 200
+    VOD_CONCAT_MAX_CLIPS: int = 100
+    SNAPSHOT_SUBDIR: str = "snapshots"
+    SNAPSHOT_FFMPEG_TIMEOUT_SEC: float = 10.0
+    NETSDK_DESTRUCTIVE_KEYS: tuple[str, ...] = ("Format", "Reboot", "ResetDefault", "NetworkMode")
+    SSE_HEARTBEAT_SEC: float = 15.0
+    SSE_QUEUE_MAX_EVENTS: int = 100
+    SETTINGS_KEY_GLOBAL: str = "global_config"
+    SETTINGS_KEY_WEBHOOK_URL: str = "webhook_url_enc"
+    SETTINGS_KEY_WEBHOOK_KIND: str = "webhook_kind"
+    SETTINGS_KEY_RAW_RPC_ENABLED: str = "enable_raw_rpc"
+
 
 @dataclass(frozen=True, slots=True)
 class SpikeTargetConfig:

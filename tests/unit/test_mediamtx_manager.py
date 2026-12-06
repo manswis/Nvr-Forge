@@ -145,6 +145,7 @@ def test_render_mediamtx_config_security_invariants_and_errors(tmp_path: Path) -
     assert "rtspAddress: 127.0.0.1:8554" in cfg
     assert "apiAddress: 127.0.0.1:9997" in cfg
     assert "rtmp: no" in cfg
+    assert "moq: no" in cfg
     assert "srt: yes" in cfg and "srtAddress: 127.0.0.1:8890" in cfg
     assert "authMethod: internal" in cfg
     assert "recordFormat: fmp4" in cfg

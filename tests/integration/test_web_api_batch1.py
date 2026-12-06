@@ -13,6 +13,8 @@ from app.db.camera_repo import SqliteCameraRepository
 from app.db.database import SqliteDatabase
 from app.db.event_repo import SqliteEventRepository
 from app.db.provider_repo import SqliteProviderAccountRepository
+from app.db.recording_repo import SqliteRecordingRepository
+from app.db.settings_repo import SqliteSettingsRepository
 from app.domain.errors import NvrError
 from app.domain.models import (
     AuditEntry,
@@ -25,13 +27,20 @@ from app.domain.models import (
 from app.schemas.system import AuditEntryResponse, RecordingResponse, SseEventEnvelope
 from app.services.auth_service import AuthService, SessionTokenSigner
 from app.services.camera_service import CameraService
+from app.services.event_bus import EventBus
+from app.services.kp2p.netsdk_client import NetSdkClient
 from app.services.provider_service import ProviderService
 from app.services.providers.registry import CameraProviderRegistry
 from app.services.providers.rtsp_provider import RtspProviderPlugin
 from app.services.providers.truecloud_provider import _TRUECLOUD_DESCRIPTOR
 from app.services.recorder_ipc import RecorderIpcServer
+from app.services.retention_reaper import ClipLeaseManager
+from app.services.settings_service import SettingsService
+from app.services.stream_proxy import StreamProxyService
 from app.services.usb_guard import UsbStorageGuard
 from app.services.vault import AesGcmVault
+from app.services.vod_service import FfmpegMediaTranscoder, VodService
+from app.services.webhook_notifier import WebhookNotifier
 from app.web.app_factory import create_web_app
 from app.web.container import UdsRecorderIpcClient, WebAppContainer
 
@@ -92,6 +101,8 @@ def _build_test_container(
     cam_repo = SqliteCameraRepository(db)
     ev_repo = SqliteEventRepository(db)
     prov_repo = SqliteProviderAccountRepository(db)
+    rec_repo = SqliteRecordingRepository(db)
+    settings_repo = SqliteSettingsRepository(db)
     master_key = b"W" * AppConstants.VAULT_KEY_BYTES
     vault = AesGcmVault(master_key)
     signer = SessionTokenSigner(master_key)
@@ -109,7 +120,38 @@ def _build_test_container(
     prov_svc = ProviderService(registry, prov_repo, cam_repo, ev_repo, vault)
     cam_svc = CameraService(cam_repo, ev_repo, vault, ipc_client=ipc)
     usb_guard = UsbStorageGuard(storage_dir, _Inspector(storage_dir), ev_repo, root_path=root_dir)
-    return WebAppContainer(auth_svc, prov_svc, cam_svc, usb_guard, ipc), sentinel
+    transcoder = FfmpegMediaTranscoder()
+    return (
+        WebAppContainer(
+            auth_service=auth_svc,
+            provider_service=prov_svc,
+            camera_service=cam_svc,
+            usb_guard=usb_guard,
+            stream_proxy=StreamProxyService(cam_repo, "boot-pw"),
+            vod_service=VodService(
+                rec_repo,
+                cam_repo,
+                ev_repo,
+                storage_dir / "recordings",
+                ClipLeaseManager(tmp_path / "leases"),
+                transcoder=transcoder,
+            ),
+            netsdk_client=NetSdkClient(cam_repo, ev_repo, vault),
+            settings_service=SettingsService(
+                settings_repo,
+                ev_repo,
+                cam_repo,
+                vault,
+                WebhookNotifier(),
+                transcoder,
+                tmp_path / "snaps",
+                "boot-pw",
+            ),
+            event_bus=EventBus(),
+            ipc_client=ipc,
+        ),
+        sentinel,
+    )
 
 
 @pytest.mark.integration

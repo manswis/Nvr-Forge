@@ -88,3 +88,7 @@ class ResourceNotFoundError(NvrError):
 
 class ConflictError(NvrError):
     """Raised when a mutation violates uniqueness or lifecycle preconditions."""
+
+
+class RangeNotSatisfiableError(NvrError):
+    """Raised when an HTTP Range header cannot be satisfied for the target clip."""

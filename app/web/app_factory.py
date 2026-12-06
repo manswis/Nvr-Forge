@@ -12,7 +12,7 @@ from fastapi import FastAPI, Request, Response
 from app.config import AppConstants
 from app.web.container import WebAppContainer
 from app.web.dependencies import register_exception_handlers
-from app.web.routers import auth, cameras, health, providers
+from app.web.routers import auth, cameras, events, health, providers, recordings, settings, streams
 
 _SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
     ("X-Content-Type-Options", "nosniff"),
@@ -44,4 +44,8 @@ def create_web_app(container: WebAppContainer) -> FastAPI:
     app.include_router(auth.router)
     app.include_router(providers.router)
     app.include_router(cameras.router)
+    app.include_router(streams.router)
+    app.include_router(recordings.router)
+    app.include_router(settings.router)
+    app.include_router(events.router)
     return app
