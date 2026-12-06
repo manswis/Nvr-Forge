@@ -251,3 +251,64 @@ async def test_mediamtx_control_client_upsert_patch_delete_list_and_errors() -> 
         bad_list = MediaMtxControlClient("pw", http_client=FakeMediaMtxHttp(list_resp))
         with pytest.raises(MediaServerError):
             await bad_list.list_paths()
+
+
+@pytest.mark.unit
+async def test_mediamtx_control_client_get_path_and_patch_recording_all_branches() -> None:
+    """Covers get_path (200/404/5xx/bad JSON/traversal) and patch_path_recording branches."""
+    http_ok = FakeMediaMtxHttp(
+        [
+            (200, json.dumps({"name": "cam_1", "ready": True, "readers": []})),
+            (404, "not found"),
+            (200, "{}"),
+            (201, "{}"),
+        ]
+    )
+    client = MediaMtxControlClient("boot-secret", http_client=http_ok)
+
+    # Positive get_path + 404 None
+    path_info = await client.get_path("cam_1")
+    assert path_info == {"name": "cam_1", "ready": True, "readers": []}
+    assert await client.get_path("cam_missing") is None
+
+    # Positive patch_path_recording (record-only and RTSP sourceOnDemand)
+    await client.patch_path_recording("1", record=False)
+    await client.patch_path_recording(
+        "2",
+        record=False,
+        source_on_demand=True,
+        source_on_demand_close_after=AppConstants.MEDIAMTX_SOURCE_ON_DEMAND_CLOSE_AFTER,
+    )
+    assert http_ok.calls[2][0] == "PATCH"
+    assert http_ok.calls[2][1].endswith("/v3/config/paths/patch/cam_1")
+    assert http_ok.calls[2][2] == {"record": False}
+    assert http_ok.calls[3][1].endswith("/v3/config/paths/patch/cam_2")
+    assert http_ok.calls[3][2] == {
+        "record": False,
+        "sourceOnDemand": True,
+        "sourceOnDemandCloseAfter": "15s",
+    }
+
+    # Adversarial / validation failures
+    with pytest.raises(ValidationError):
+        await client.get_path("../etc")
+    with pytest.raises(ValidationError):
+        await client.patch_path_recording("../evil", record=True)
+    with pytest.raises(ValidationError):
+        await client.patch_path_recording("1", record=False, source_on_demand_close_after="   ")
+
+    # Failure & malformed JSON branches
+    for get_resp in (
+        [HttpTransportError("down")],
+        [(500, "err")],
+        [(200, "{broken")],
+        [(200, "[]")],
+    ):
+        bad_get = MediaMtxControlClient("pw", http_client=FakeMediaMtxHttp(get_resp))
+        with pytest.raises(MediaServerError):
+            await bad_get.get_path("cam_1")
+
+    for patch_resp in ([HttpTransportError("down")], [(404, "missing")], [(500, "err")]):
+        bad_patch = MediaMtxControlClient("pw", http_client=FakeMediaMtxHttp(patch_resp))
+        with pytest.raises(MediaServerError):
+            await bad_patch.patch_path_recording("1", record=True)

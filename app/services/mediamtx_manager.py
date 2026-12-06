@@ -429,6 +429,73 @@ class MediaMtxControlClient:
                     f"MediaMTX delete rejected {path_name}: HTTP {status} {text[:120]}"
                 )
 
+    def _parse_json_object(self, body: str, operation: str) -> dict[str, object]:
+        """Decode MediaMTX Control API JSON response strictly as a dictionary."""
+        try:
+            parsed = json.loads(body)
+        except json.JSONDecodeError as exc:
+            raise MediaServerError(f"Malformed MediaMTX {operation} JSON: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise MediaServerError(f"Expected JSON object from MediaMTX {operation}")
+        return parsed
+
+    async def patch_path_recording(
+        self,
+        camera_id: str,
+        record: bool,
+        source_on_demand: bool | None = None,
+        source_on_demand_close_after: str | None = None,
+    ) -> None:
+        """Hot-patch ``record`` (and optional RTSP ``sourceOnDemand``) on ``cam_<id>``."""
+        slug = validate_camera_slug(camera_id)
+        raw_path = f"{AppConstants.MEDIAMTX_PATH_PREFIX}{slug}"
+        body: dict[str, object] = {"record": bool(record)}
+        if source_on_demand is not None:
+            body["sourceOnDemand"] = bool(source_on_demand)
+        if source_on_demand_close_after is not None:
+            clean_close = source_on_demand_close_after.strip()
+            if not clean_close:
+                raise ValidationError("source_on_demand_close_after must be non-empty")
+            body["sourceOnDemandCloseAfter"] = clean_close
+
+        patch_url = f"{self._base_url}/v3/config/paths/patch/{raw_path}"
+        try:
+            status, text = await self._http.request_json(
+                "PATCH",
+                patch_url,
+                body,
+                self._auth_headers(),
+                AppConstants.MEDIAMTX_HTTP_TIMEOUT_SEC,
+            )
+        except HttpTransportError as exc:
+            raise MediaServerError(
+                f"MediaMTX recording hot-patch failed for {raw_path}: {exc}"
+            ) from exc
+        if status not in (HTTPStatus.OK, HTTPStatus.CREATED):
+            raise MediaServerError(
+                f"MediaMTX recording hot-patch rejected {raw_path}: HTTP {status} {text[:120]}"
+            )
+
+    async def get_path(self, path_name: str) -> dict[str, object] | None:
+        """Query ``GET /v3/paths/get/<name>`` runtime state, returning None if 404."""
+        clean_name = validate_camera_slug(path_name)
+        url = f"{self._base_url}/v3/paths/get/{clean_name}"
+        try:
+            status, body = await self._http.get_json(
+                url, self._auth_headers(), AppConstants.MEDIAMTX_HTTP_TIMEOUT_SEC
+            )
+        except HttpTransportError as exc:
+            raise MediaServerError(
+                f"MediaMTX get_path network failure for {clean_name}: {exc}"
+            ) from exc
+        if status == HTTPStatus.NOT_FOUND:
+            return None
+        if status != HTTPStatus.OK:
+            raise MediaServerError(
+                f"MediaMTX get_path returned HTTP {status} for {clean_name}: {body[:120]}"
+            )
+        return self._parse_json_object(body, "get_path")
+
     async def list_paths(self) -> dict[str, object]:
         """Query ``GET /v3/paths/list`` runtime state from loopback MediaMTX API."""
         url = f"{self._base_url}/v3/paths/list"
@@ -440,10 +507,4 @@ class MediaMtxControlClient:
             raise MediaServerError(f"MediaMTX list_paths network failure: {exc}") from exc
         if status != HTTPStatus.OK:
             raise MediaServerError(f"MediaMTX list_paths returned HTTP {status}: {body[:120]}")
-        try:
-            parsed = json.loads(body)
-        except json.JSONDecodeError as exc:
-            raise MediaServerError(f"Malformed MediaMTX list_paths JSON: {exc}") from exc
-        if not isinstance(parsed, dict):
-            raise MediaServerError("Expected JSON object from MediaMTX list_paths")
-        return parsed
+        return self._parse_json_object(body, "list_paths")

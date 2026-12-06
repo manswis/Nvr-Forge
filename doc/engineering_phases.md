@@ -2,7 +2,7 @@
 
 > **Audience:** Engineering Leads & Implementation Teams executing one phase sequentially.  
 > **GitHub Description:** Self-hosted Docker NVR for TrueCloud, EseeCloud & KP2P cameras. Live WebRTC view, customizable rolling MP4 recording & retention, and zero re-encoding.  
-> **Companion Docs:** [implementation_plan.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/implementation_plan.md) · [architecture_and_coding_standards.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/architecture_and_coding_standards.md) · [ui_design_and_layouts.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/ui_design_and_layouts.md) · [pcap_protocol_analysis.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/pcap_protocol_analysis.md)  
+> **Companion Docs:** [implementation_plan.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/implementation_plan.md) · [architecture_and_coding_standards.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/architecture_and_coding_standards.md) · [ui_design_and_layouts.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/ui_design_and_layouts.md) · [recording_modes_and_schedule.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/recording_modes_and_schedule.md) · [pcap_protocol_analysis.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/pcap_protocol_analysis.md)  
 > **Execution Rule:** No phase starts until the previous phase's **Exit Gate** passes 100% of its automated tests and runtime verification checks. All code must follow **Single Responsibility**, **Zero Magic Numbers** (`AppConstants` / `constants.js`), and **No Hardcoded Secrets**.
 
 ---
@@ -183,7 +183,10 @@ Build the responsive, single-page **MKV-Forge-inspired UI** (`Alpine.js` + stati
   - **View 3 (Telemetry & System Health):** 4-tile hairline `.ui-kpi-grid` KPI strip, Host Engine strip, pure inline SVG storage breakdown donut + 14-day daily volume bar chart, and searchable `[System Events | Admin Audit Log | Recorder Workers]` tabs.
   - **View 4 (Unified Per-Camera Sheet):** Triggered from tile `⚙` & Settings with quick actions, `[NVR & Stream | Camera Hardware]` switcher, `CapabilitySet`-gated `IPCam 2.1.0` controls, `Lte → Wi-Fi` warning banner, typed destructive confirmation guards (`Format TF Card`, `Factory Reset`, `Delete Camera`), and admin-gated collapsed `▸ Advanced Raw JSON Inspector`.
   - **View 5 (Full-Screen Split Settings Popup):** Desktop `w-72` left category rail + Mobile flat iOS inset groups + instant `Filter settings...` search covering Appearance & Player, Account & Security (Users + Bearer API Keys), Cameras & Providers (Fleet + TrueCloud Re-sync), Recording & Retention (`Run Reconcile Now`), USB Storage & Alerts (`Send Test Webhook`, Raw RPC gate), and Diagnostics & About (sanitized JSON Config Export).
-  - Automated contract & integration tests added in `tests/ui/test_phase3_batch3a_ui.py` and `tests/ui/test_phase3_batch3b_ui.py`.
+  - **Recording Modes & Scheduling — Phase R0 (Pre-Flight MediaMTX `v1.22.1` Hot-Patch Gate — Implemented, Awaiting `nvr-test` Run on `lab`):**
+  - Added `MediaMtxControlClient.get_path()` (`GET /v3/paths/get/<name>`) and `MediaMtxControlClient.patch_path_recording()` (`PATCH /v3/config/paths/patch/cam_<id>` for `record` and optional RTSP `sourceOnDemand`/`sourceOnDemandCloseAfter`) in `app/services/mediamtx_manager.py`, backed by `AppConstants` in `app/config.py`.
+  - Added 100% branch-coverage unit tests in `tests/unit/test_mediamtx_manager.py` and real isolated pinned `MediaMTX v1.22.1` + `ffmpeg` hot-patch integration probe in `tests/integration/test_mediamtx_r0_hotpatch.py` testing both KP2P/SRT publisher `record` toggles and RTSP pull `record` / `sourceOnDemand` toggles.
+- Automated contract & integration tests added in `tests/ui/test_phase3_batch3a_ui.py` and `tests/ui/test_phase3_batch3b_ui.py`.
 
 #### B. Views & Controllers (`app/static/js/`)
 1. **Onboarding & Login Screen (`auth.js`):** First-run Argon2id Admin setup card + clean sign-in modal (matching MKV-Forge's uniform-height onboarding shell).
