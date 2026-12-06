@@ -1,75 +1,175 @@
-# Camera Hardware Settings Parity (`Tab 2: Camera Hardware`) — Design & Phased Plan
+# Camera Hardware Settings Parity (`Tab 2: Camera Hardware`) — Design & Phased Plan (Rev 4)
 
-> **Status:** Planned (Pending Phase H0 Live Firmware Schema Probe Gate)  
-> **Scope:** Strictly capability-gated physical hardware controls for KP2P (`IPCam 2.1.0` / `P2PK 0x50`) cameras inside View 4 (`Camera Settings → Camera Hardware`), without duplicating NVR recording controls or faking telemetry.
-
----
-
-## 1. Architectural Principles & Scope Boundaries
-
-1. **Strict Hardware Capability Gating (Zero Dead Toggles):**
-   - Every optional hardware control renders **only** when the camera's DB-cached `CapabilitySet` (or returned `IPCam` section) confirms support.
-   - Remove permissive `?? true` fallbacks in [settings_ctrl.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/settings_ctrl.js) once Phase H0 locks the exact firmware capability keys.
-   - Never display hardcoded/fake telemetry (e.g., never hardcode `"Signal: Strong"` — render signal strength only when reported by firmware).
-2. **Zero NVR vs. TF-Card Recording Confusion:**
-   - TrueCloud's SD-card recording controls (`uninterrupted/motion`, `HD/SD clarity`, `record sound`, `timed recording`) remain **excluded** from Tab 2 because NVR-Forge owns all USB NVR recording in Tab 1 (`NVR & Stream`).
-   - Only read-only TF/MicroSD status + admin-confirmed `Format TF Card...` stay on Tab 2.
-3. **4G Data & Audit Hygiene:**
-   - Opening Tab 2 reads strictly from SQLite cache (`cameras.capabilities_json`) with zero 4G wakeups unless the user explicitly clicks `Refresh from Camera`.
-   - Writes transmit **minimal diff-only PATCHes** via the unified floating `[ Discard ] [ Save ]` action pill (and `Unsaved Changes` close guard), logging every mutation to `audit_log`.
-   - Destructive actions (`Format TF`, `Reboot`, `Factory Reset`, `NetworkMode: Lte -> Wifi`) retain explicit typed/checkbox confirmation guards.
-4. **Explicitly Deferred (Out of Scope for H0–H3):**
-   - Interactive **Motion Detection Area Grid** (proprietary firmware bitmask tied to TrueCloud push alerts) is deferred until NVR-side motion event consumption is designed.
+> **Status:** Ready for Phase H0a Live Read-Only Probe (Locks after H0b Verified Schema Matrix)  
+> **Scope:** Strictly backend-enforced, capability-gated physical hardware controls for KP2P (`IPCam 2.1.0` / `P2PK 0x50`) cameras inside View 4 (`Camera Settings → Camera Hardware`), coordinated cleanly with the single 4G slot lease & event-based gap model from [recording_modes_and_schedule.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/recording_modes_and_schedule.md).
 
 ---
 
-## 2. Feature Triage & Capability Mapping
+## 1. Architectural Principles & Safety Invariants
 
-| Category | Setting | Target Disposition | Notes |
-| :--- | :--- | :--- | :--- |
-| **About This Device & Storage** | Model, Device ID, Firmware Version, IP Address, MAC Address, Real Signal Strength, TF Card Status + Format | **Include (Read-Only + Format)** | Show IP, MAC, and Signal only when present in verified `DeviceInfo` / `Network` / `NetworkMode` nodes. |
-| **Motion & Deterrence** | Motion Detection Enable, Sensitivity (`Low \| Medium \| High` + *"Medium recommended"* note), Humanoid Detection, Siren Alarm, White Light Alarm | **Include (Capability-Gated)** | Physical camera deterrence controls; `motionSensitivity` is already parsed in `settings_ctrl.js`. |
-| **Motion Area Grid** | Interactive live-view detection zone editor | **Deferred** | Deferred until NVR-side motion triggers exist. |
-| **App Recording Settings** | SD card mode, HD/SD clarity, record sound, timed recording | **Excluded** | Owned by NVR-Forge Tab 1 (`NVR & Stream`). |
-| **Screen & Sound** | Night Vision Mode (`Smart`, `Full Color`, `IR Auto`, `IR Always ON`, `Off`), Speaker/Call & Mic Volume, `50Hz / 60Hz` Anti-Flicker (+ helper note), OSD Title, Spotlight LED | **Polish Existing (Capability-Gated)** | Align Night Vision enum options 1:1 with Phase H0-verified firmware strings. |
-| **Advanced Hardware** | Status Indicator LED, Device Voice Prompt (`Off / English`), **Sync Device Time Now**, Hardware Timezone (searchable), Daylight Saving Time (`Enable/Disable`), `NetworkMode` | **Include (Capability-Gated)** | Clock/TZ/DST sync keeps the camera's burned-in H.265 OSD timestamp accurate without opening TrueCloud. |
+1. **Single Backend `HwField` & `HwAction` Registries (Zero JS/Python Drift):**
+   - Capability resolution, allowed enum sets, numeric ranges, `settle_schedule`, `apply` mode, risk tiers, and role requirements live in **one canonical backend registry** keyed by model + `verified_fw: frozenset[str]` (allowing patch-level firmware additions via fixture + short re-probe without rewriting code).
+   - **Registry Self-Checks (Automated Unit Tests):**
+     - Every writable `HwField` **must** define a non-`None` `allowed` set/range, a non-empty H0b-recorded `settle_schedule`, and an explicitly H0b-recorded `apply` mode (no implicit defaults; `allowed=None` is permitted strictly on read-only fields).
+     - Non-field operations (`Reboot`, `Format TF`, `Sync Time`, `Raw Inspector`) live in a parallel **`HwAction` registry** (never ad-hoc route checks).
+   - Unknown `(model, firmware_version)` combinations fail closed (controls hidden/read-only) with an explicit UI notice (**"This firmware version is not yet supported for hardware edits — read-only mode"**) and diagnostics telemetry, and cached capabilities invalidate automatically whenever `FWVersion` changes. `T18185-A` remains read-only until reachable and H0b-probed.
+   - **Firmware Bump Re-Probe Procedure:** When a camera updates firmware to an unverified version, run H0a (capture + allowlist-sanitize fixture) → run H0b on-site if schema changed → append version string to the model's `verified_fw` set and run `pytest`.
+
+2. **Coordinated Single-4G-Slot RPC Path & Two-Process Lock Boundary:**
+   - **All 4G Socket Traffic Lives in `nvr-recorder`:** Both live in-band `setup_rpc` ([netsdk_client.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/services/kp2p/netsdk_client.py#L140-L182)) and idle `run_rpc` execute exclusively inside `RecorderManager` (`nvr-recorder`) over UDS — removing direct Stage 2 `amconv` opens from `nvr-web`. One per-camera `asyncio.Lock` inside `RecorderManager` ensures worker-side and API-side RPC frames never interleave.
+   - **Whole-Save Atomic Lock in `nvr-web`:** `apply_patch()` acquires a per-camera `asyncio.Lock` (bounded by `AppConstants.HW_RPC_LOCK_WAIT_SEC`) and holds it across the **entire save**: read `bundle.version` **inside** the lock → check `expected_version` → run live writes + settle read-backs → `save_if_changed()`.
+   - **Content-Hash Version Bump:** `settings_version` increments **only** when `sha256(canonical_snapshot)` changes — never on a no-op live refresh (preventing Admin A's refresh from causing a spurious `409` on Admin B's pending save).
+   - **Idle / Backoff / Precedence / Cooldown Rules:**
+     - **Recording / `in_preroll` always wins:** If a scheduled recording window or 30 s pre-roll activates while an idle RPC is queued, recording takes precedence and RPC waits within `HW_RPC_LOCK_WAIT_SEC` or returns `503` (`code="busy"`, `Retry-After`).
+     - **Worker mid-reconnect or in backoff:** Returns `FieldStatus.OFFLINE` immediately instead of competing for the 4G slot.
+     - **Mobile app pause (`paused_until_utc`):** Refuses RPC immediately with `FieldStatus.PAUSED` (never evicts TrueCloud app).
+     - **Failure-Only Per-Camera Cooldown:** `AppConstants.HW_RPC_RETRY_COOLDOWN_SEC` (returned via `Retry-After`) applies **only after `BUSY`/`TIMEOUT`/`OFFLINE`**, never after a successful save.
+   - **Persistent Reboot Expected-Offline Handshake:**
+     - `Reboot` persists `expected_offline_until_utc` in SQLite (surviving container restarts mid-reboot) for `AppConstants.HW_REBOOT_EXPECTED_OFFLINE_SEC` (calibrated empirically in H0b) and emits a `camera_reboot` expected-gap event.
+     - The Reboot confirm dialog states that recording pauses for roughly `~N s` (the H0b-measured reboot window). Once `expected_offline_until_utc` expires without reconnect, grace ends cleanly and real `REC Fault` / `schedule_missed_offline` reporting resumes.
+
+3. **Request Contract, HTTP vs. Field Status & Write-Then-Verify (`FieldResult`):**
+   - **PATCH Request Schema:**
+     ```json
+     {
+       "expected_version": 12,
+       "fields": { "motion.sensitivity": "medium", "audio.voice_prompt": "off" },
+       "confirm_reboot": false
+     }
+     ```
+   - **HTTP vs. Field Status Contract:**
+
+     | Layer | Condition | HTTP Status | Body `code` / Payload |
+     | :--- | :--- | :--- | :--- |
+     | Request | Unauthorized role | `403` | `code="forbidden"` |
+     | Request | Unknown key in `fields` / schema error (zero writes sent) | `422` | `code="invalid_request"` |
+     | Request | `expected_version != bundle.version` (checked inside lock) | `409` | `code="stale"` + latest cached snapshot |
+     | Request | Lock timeout / failure cooldown / recording precedence | `503` | `code="busy"` + `Retry-After` header |
+     | Per-Field | Live fields completed (applied / mismatch / unsupported / offline / paused / rejected) | `200` | `FieldResult[]` + updated `settings_version` |
+     | Per-Field | Contains `apply == "reboot"` field(s) accepted after live fields succeed | `202` | `FieldResult[]` with `PENDING_REBOOT` for reboot fields; verified on reconnect and surfaced via poll/health |
+
+   - **Live-Before-Reboot Ordering & Settle Read-Back:** `apply == "live"` fields write and read-back first using each field's H0b-recorded `settle_schedule` (e.g. `(0.0, 0.5, 1.5)` s) before reporting `VERIFIED_MISMATCH`. `apply == "reboot"` fields require `confirm_reboot: true`, run only after live fields succeed, return `202` (`FieldStatus.PENDING_REBOOT`), and verify automatically on reconnect.
+   - **UI Merge on `409 stale` & Partial Failures:** On `409 stale`, merge non-conflicting dirty fields into the refreshed snapshot and flag only conflicting fields inline. On `200`/`202` partial failure, update applied fields from read-back and keep only failed/coerced fields dirty with inline per-field status.
+
+4. **Hard Safety Gates Against Stranding Remote Cameras:**
+   - **`Factory Reset`:** **Removed from NVR-Forge** (strands both `kp2p_cloud` and `kp2p_lan` cameras with zero remote recovery).
+   - **`NetworkMode` (`Lte → Wifi`):** **Read-only** unless H0b proves the firmware verifies target SSID association *or* automatically falls back to LTE; any hand-crafted PATCH attempting a blocked switch returns `REJECTED` with **zero transport calls**.
+   - **`Format TF Card`:** Enforces `confirm == "FORMAT"` **server-side** via `HwAction` (`confirm_token="FORMAT"`) with explicit UI notice that local SD fallback footage cannot be recovered by NVR-Forge.
+   - **`Raw JSON Inspector`:** **Read-only** on an explicit allowlist of non-secret section names (`HwAction`), disabled by default (`enable_raw_rpc = false`), credentials/tokens redacted in responses and logs, and **every read audited** in `audit_log` (actor, section names, source IP).
+
+5. **Single Timezone Truth, SNTP Clock-Sync Verification & Segment Safety:**
+   - **Single Timezone Source (No Idle Wakes):** No separate Hardware Timezone picker. Hardware time/offset is derived from `cameras.timezone` (exact wire format verified in H0b: IANA/POSIX TZ vs offset+DST flag vs rule table) and applied **on worker connects and explicit `Sync Device Time Now` only** — never waking an idle 4G camera for a daily DST boundary. An idle camera crossing DST shows a 1-hour offset until next connect, surfaced by the passive drift badge.
+   - **Container-Safe Clock Sync Precondition (`ClockSyncChecker` Protocol):** Primary check is a lightweight **read-only SNTP UDP offset query** (works under `cap_drop: [ALL]`, actually measures host clock offset, avoids Mac Docker Desktop VM drift, and is injectable/mockable in tests), with `adjtimex` (`STA_UNSYNC`) as fallback when egress is unavailable. If unverified or offset exceeds threshold, auto-sync is refused and **`Sync Device Time Now`** surfaces `"NVR host NTP unverified"` alongside wall-clock sanity (`year >= AppConstants.MIN_RETENTION_VALID_YEAR`).
+   - **Passive Half-RTT-Compensated Drift Detection:** On worker connect (zero extra 4G cost), measure `abs(device_utc - (nvr_utc - rtt / 2))`; surface a non-intrusive drift badge in Telemetry & Camera Settings whenever `> AppConstants.CAMERA_CLOCK_DRIFT_WARN_SEC` (`5.0 s`).
+   - **Segment Naming & Index Safety:** MediaMTX `recordPath` and SQLite `recordings.start_utc`/`end_utc` anchor to the **NVR UTC clock**, not camera wall-clock (verified explicitly by an H3 mid-recording time-sync test). Syncing time updates only burned-in OSD and emits a `camera_time_synced` event.
+
+6. **Cache Honesty, First-Open Empty State & RBAC:**
+   - Never wake a sleeping 4G camera on Tab 2 open; never-probed cameras render `"Load hardware settings from camera"`.
+   - Display `Last synced` (`fetched_at`); show real Signal Strength **only** after a live refresh with an `"as of HH:MM"` label.
+   - Restrict **MAC Address** and **Carrier / Local IP** (explicitly labeled so users don't browse 4G CGNAT IPs) to `admin`. Log redacted before/after per-field values, source IP, and `FieldStatus` in `audit_log`.
+   - TrueCloud SD-card recording controls remain **excluded**; Motion Area Grid and `VideoManager` encoder bitrate/FPS remain deferred.
+
+---
+
+## 2. Backend Domain Contracts (`HwField`, `HwAction`, `FieldStatus`, `FieldResult`)
+
+```python
+@dataclass(frozen=True, slots=True)
+class HwField:
+    key: str                                   # e.g. "motion.sensitivity"
+    rpc_path: tuple[str, ...]                  # exact IPCam path verified in H0a/H0b
+    allowed: frozenset[str] | range | None     # non-None required for all writable fields
+    writable: bool
+    apply: Literal["live", "reboot"]           # H0b-verified; no implicit defaults
+    settle_schedule: tuple[float, ...]         # H0b-verified read-back delays, e.g. (0.0, 0.5, 1.5)
+    risk: Literal["safe", "disruptive", "destructive"]
+    min_role: UserRole
+
+@dataclass(frozen=True, slots=True)
+class HwAction:
+    key: str                                   # "reboot" | "format_tf" | "sync_time" | "raw_inspect"
+    min_role: UserRole
+    confirm_token: str | None                  # e.g. "FORMAT" for format_tf
+    timeout_sec: float
+    expected_offline_sec: float                # H0b-calibrated for reboot; 0.0 otherwise
+    risk: Literal["safe", "disruptive", "destructive"]
+    idempotent: bool
+
+class FieldStatus(StrEnum):
+    APPLIED = "applied"
+    PENDING_REBOOT = "pending_reboot"          # HTTP 202; verified automatically on reconnect
+    VERIFIED_MISMATCH = "verified_mismatch"    # write ok, read-back differed after settle_schedule
+    UNSUPPORTED = "unsupported"                # P2PK -70
+    BUSY = "busy"                              # P2PK -40 / recording precedence / failure cooldown
+    PAUSED = "paused"                          # yielded for mobile app (paused_until_utc)
+    OFFLINE = "offline"                        # camera unreachable / in reconnect backoff
+    TIMEOUT = "timeout"                        # bounded RPC timeout
+    REJECTED = "rejected"                      # failed server-side validation/safety gate
+
+class FieldResult(BaseModel):
+    key: str
+    status: FieldStatus
+    value: object | None = None                # authoritative read-back value
+    detail: str | None = None
+```
 
 ---
 
 ## 3. Target Tab 2 (`Camera Hardware`) UI Layout
 
-All editable sections share the existing floating `[ Discard ] [ Save ]` extended pill and custom Cupertino `Unsaved Changes` alert dialog (zero permanent bottom footer):
+All editable groups share the unified floating `[ Discard ] [ Save ]` extended pill and custom Cupertino `Unsaved Changes` close-guard dialog (zero permanent bottom footer):
 
-1. **About This Device & Storage *(Read-Only Card)*** — Model, Device ID, Firmware, IP, MAC, Real Signal *(if reported)*, TF/MicroSD status + `Format TF Card...`.
-2. **Motion & Deterrence *(Capability-Gated)*** — Motion Alert toggle, Sensitivity (`Low | Medium | High`), Humanoid Detection, Siren Alarm, White Light Alarm.
-3. **Screen & Sound *(Capability-Gated)*** — Night Vision Mode (firmware-verified options), Speaker/Call Volume, Mic Volume, `50Hz / 60Hz` Anti-Flicker, OSD Title, Spotlight LED.
-4. **Advanced Device Settings *(Capability-Gated)*** — Status Indicator LED, Device Voice Prompt (`Off / English`), **Sync Device Time Now** (1-click instant action), Hardware Timezone (searchable), DST toggle, `NetworkMode`.
-5. **Hardware Maintenance *(Admin-Only)*** — `Reboot...`, `Factory Reset...`, and gated `Advanced Raw JSON Inspector (IPCam 2.1.0)`.
+1. **About This Device & Storage *(Read-Only Card)***
+   - Model, Device ID, Firmware Version, **Carrier / Local IP** *(admin-only)*, **MAC Address** *(admin-only)*, **Real Signal Strength** *(live refresh only, `"as of HH:MM"`)*, TF/MicroSD status + `Format TF Card...` *(server-enforced `confirm="FORMAT"` via `HwAction`)*.
+2. **Camera Alerts *(TrueCloud App & Deterrence — Backend Capability-Gated)***
+   - Subtitle: *"Controls camera-side TrueCloud alerts and physical deterrence — does not trigger NVR recording."*
+   - Motion Detection Alert, Detection Sensitivity (`Low | Medium | High`, *"Medium recommended"*), Humanoid Detection, Siren Alarm (`risk: disruptive`, no `"Test Siren"` button), White Light Alarm (`risk: disruptive`).
+3. **Screen & Sound *(Backend Capability-Gated)***
+   - Night Vision Mode (exact H0b-verified enum set), Speaker/Call & Mic Volume sliders, `50Hz / 60Hz` Anti-Flicker, OSD Title Overlay, Spotlight/Floodlight LED.
+4. **Advanced Device Settings *(Backend Capability-Gated)***
+   - Status Indicator LED, Device Voice Prompt (H0b-verified options), **Clock & OSD Time** (derived from `cameras.timezone`, half-RTT drift badge at `> 5 s`, 1-click **`Sync Device Time Now`** with SNTP/NTP status notice), and read-only `NetworkMode` *(editable only if H0b proves verified association or LTE auto-rollback)*.
+5. **Hardware Maintenance *(Admin-Only)***
+   - `Reboot...` (dialog states H0b-measured `~N s` recording pause; persists `expected_offline_until_utc` + emits `camera_reboot` event), and read-only allowlisted `Raw JSON Inspector` (redacted, audited per read, disabled unless `enable_raw_rpc = true`).
 
 ---
 
-## 4. Phased Execution Plan (Checkbox Tracker)
+## 4. Phased Execution Plan (Checkable Tasks & Post-Phase Gates)
 
-Every implementation phase must pass `pytest --cov=app --cov-branch --cov-fail-under=95 && ruff check . && mypy app tests spike` before checking off.
+### Phase H0a — Standalone Read-Only Probe & Allowlist-Sanitized Fixtures
+- [ ] Build standalone read-only CLI script under `spike/` (never mutating production SQLite) probing `CapabilitySet` + candidate `IPCam` nodes (`DeviceInfo`, `Network`, `NetworkMode`, `VideoManager`, `Light`, `Audio`, `PromptSounds`, `MotionDetection`, `ModeSetting`, `SystemOperation`, `TimeSync`/`DateTime`, `V2`).
+- [ ] Implement allowlist-based sanitizer inside the probe script (keeping only known-safe structural keys and replacing MAC, IP, device ID, serial, SSID, ICCID, IMEI, and tokens with typed placeholders).
+- [ ] Run read-only probe against live `50ft Road` (`C3-Q-APS-4G`) and `30ft Road1` (`T18185-A` if reachable), review the first diff by hand, and commit sanitized fixtures (including `-70` replies) under `tests/fixtures/ipcam/` keyed by `(model, firmware_version)`.
+- [ ] Add automated pytest fixture-hygiene test scanning `tests/fixtures/ipcam/` for MAC-, IP-, IMEI-, and ICCID-shaped strings while allowlisting known version keys (e.g. `FWVersion`) to prevent false positives on 4-part firmware strings.
+- [ ] **Phase H0a Gate:** `pytest tests/ -k fixture_hygiene`, `ruff check .`, `mypy app tests spike` green on `lab`, and sanitized fixture diff hand-reviewed.
 
-### Phase H0 — Live Firmware Schema Probe Gate (Read-Only, Zero Code)
-- [ ] Probe live hardware (`50ft Road` `880c12f8634a` `C3-Q-APS-4G` and `30ft Road1` `82be848ec475` `T18185-A` when online) via `/api/cameras/{id}/capabilities?refresh=true`, `/api/cameras/{id}/settings?refresh=true`, and read-only raw RPC queries (`DeviceInfo`, `Network`, `NetworkMode`, `VideoManager`, `Light`, `Audio`, `PromptSounds`, `MotionDetection`, `ModeSetting`, `SystemOperation`, `TimeSync`/`DateTime`, `V2`).
-- [ ] Record the verified `CapabilitySet` flags, exact JSON paths, enum strings, and `-70` unsupported nodes in a locked **Verified Firmware Schema Table** inside this document (zero guessed keys).
+### Phase H0b — Recoverable Controlled Write-Probe (Persisted Snapshot + Separate Restore)
+- [ ] Add write-probe preconditions to standalone script:
+  - Requires `--i-am-on-site` (physically reachable lab camera only).
+  - Verifies target camera has **`enabled = false`** (or active pause lease) in NVR-Forge before first write, restoring original state afterward.
+  - Writes pre-probe `snapshot.json` with `0600` permissions (added to `.gitignore`) **before the first write**, paired with standalone `--restore-from snapshot.json`.
+  - Implements per-field `restore_strategy: "replay" | "resync_clock"` (time fields restore by re-syncing to current NVR UTC, never replaying a stale snapshot timestamp).
+  - Excludes audible/flashing fields (Siren, White Light) unless `--allow-audible` is explicitly passed during a supervised run.
+- [ ] Run supervised H0b write-probe on `50ft Road` (`C3-Q-APS-4G`): record exact accepted enums/ranges, coercion behavior, per-field `settle_schedule`, `apply` mode (`live` vs `reboot`), reboot return duration (`HW_REBOOT_EXPECTED_OFFLINE_SEC`), `NetworkMode` LTE rollback behavior, and exact firmware time/TZ wire format.
+- [ ] Lock the **Verified Firmware Schema Matrix** in this doc (documenting `T18185-A` as read-only until probed).
+- [ ] **Phase H0b Gate:** Camera verified restored to original state (`--restore-from` tested), `snapshot.json` confirmed untracked/gitignored, `ruff check . && mypy app tests spike` green, and Verified Firmware Schema Matrix committed.
 
-### Phase H1 — Backend RPC, Time Sync & Strict Capability Parser
-- [ ] Update [app/services/kp2p/netsdk_client.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/services/kp2p/netsdk_client.py) & [app/web/routers/cameras.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/web/routers/cameras.py):
-  - Expand default read sections strictly to Phase H0-verified nodes and ensure `_merge_ipcam_settings()` merges nested hardware patches cleanly into SQLite cache.
-  - Add admin-only audited `POST /api/cameras/{id}/sync-time` pushing exact UTC epoch + camera timezone/DST rule to keep burned-in OSD timestamps accurate.
-- [ ] Update [app/static/js/constants.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/constants.js) & [app/static/js/settings_ctrl.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/settings_ctrl.js):
-  - Upgrade `extractCapabilityFlags()` with strict per-feature capability booleans (no permissive `?? true` defaults).
-  - Extend `mapIpcamSettingsToForm()` and `buildIpcamPatchPayload()` for all Phase H0-verified fields with minimal diff-only writes.
+### Phase H1 — Backend `HwField`/`HwAction` Registries, Serialized RPC, Time Sync & Safety Gates
+- [ ] Implement canonical backend `HwField` + `HwAction` registries, model `verified_fw` resolver, `FWVersion`-change cache invalidation, and registry self-check unit tests (non-`None` `allowed`, non-empty `settle_schedule`, explicit H0b `apply` mode on all writable fields).
+- [ ] Route **all** idle and live KP2P RPCs through `RecorderManager` UDS (`setup_rpc` / `run_rpc`) behind one per-camera `asyncio.Lock` (removing direct Stage 2 `amconv` opens from `nvr-web`), enforcing recording/`in_preroll` precedence, `paused_until_utc` → `PAUSED`, reconnect backoff → `OFFLINE`, `-40` → `BUSY`, and failure-only `HW_RPC_RETRY_COOLDOWN_SEC` (`Retry-After`).
+- [ ] Implement whole-save per-camera lock (`HW_RPC_LOCK_WAIT_SEC`) in `apply_patch()`, checking `expected_version` **inside** the lock, bumping `settings_version` **only on `content_hash` change**, rejecting unknown keys with `422`, enforcing HTTP vs `FieldResult` status codes (`403`/`422`/`409 stale`/`503 busy`/`200`/`202 PENDING_REBOOT`), live-before-reboot ordering, `settle_schedule` read-back verification, and reconnect verification for `PENDING_REBOOT` fields.
+- [ ] Persist `expected_offline_until_utc` in SQLite (schema migration) so `camera_reboot` expected-offline grace survives container restarts mid-reboot.
+- [ ] Implement `ClockSyncChecker` protocol (read-only SNTP UDP offset query primary + `adjtimex` fallback), `POST /api/cameras/{id}/sync-time` (`cameras.timezone` derivation across spring-forward/fall-back DST dates, connect-only piggyback without waking idle 4G cameras, `camera_time_synced` event), and half-RTT-compensated `> 5.0 s` connect-time drift detection.
+- [ ] Enforce all safety & RBAC gates via `HwAction`/`HwField`: remove `Factory Reset`, block unsafe `Lte → Wifi` (zero transport calls), require server-side `confirm == "FORMAT"`, restrict `Raw JSON Inspector` to read-only allowlisted sections with redaction + per-read `audit_log`, restrict MAC/IP to `admin`, and log redacted per-field before/after + source IP + `FieldStatus` in `audit_log`.
+- [ ] **Phase H1 Gate:** `pytest --cov=app --cov-branch --cov-fail-under=95 && ruff check . && mypy app tests spike` green on `lab`, including concurrent save vs worker-RPC non-interleaving test and persistent reboot-grace restart test.
 
 ### Phase H2 — Tab 2 (`Camera Hardware`) Cupertino UI Polish
-- [ ] Update [app/static/index.html](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/index.html) & [app/static/js/app.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/app.js):
-  - Render the 5 clean capability-gated inset groups (`About This Device & Storage`, `Motion & Deterrence`, `Screen & Sound`, `Advanced Device Settings`, `Hardware Maintenance`).
-  - Wire 1-click `Sync Device Time Now`, searchable hardware timezone selector, and full floating `[ Discard ] [ Save ]` pill integration.
+- [ ] Render Tab 2 strictly from backend `HwField`/`HwAction` DTO with never-probed empty state (`"Load hardware settings from camera"`), `"Unsupported firmware — read-only"` banner for unknown `(model, firmware_version)`, `Last synced` timestamp, live-only signal display (`"as of HH:MM"`), admin-only MAC/Carrier-or-Local-IP rows, and the 5 inset Cupertino groups.
+- [ ] Wire partial-failure `FieldResult` & `202 PENDING_REBOOT` UX: update applied fields from read-back, keep failed/coerced fields dirty with inline per-field status, distinguish `PAUSED`/`BUSY` (`Retry-After`)/`OFFLINE`/`TIMEOUT`, show estimated `~N s` recording pause in Reboot confirm dialog, and merge non-conflicting dirty fields on `409 stale`.
+- [ ] Mirror any new `.ui-*` CSS rules in both `frontend/input.css` and pre-compiled `app/static/css/app.css`.
+- [ ] **Phase H2 Gate:** `pytest --cov=app --cov-branch --cov-fail-under=95 && ruff check . && mypy app tests spike` green on `lab`, and Desktop (`1440px`) + Mobile (`390px`) Dark/Light layout & `125%` font-scale visual check passes with zero overflow.
 
-### Phase H3 — Exhaustive Unit, UI Contract & Live Hardware Sign-Off
-- [ ] Achieve `100%` statement + branch coverage on all new backend logic (`NetSdkClient` time-sync, nested cache merge, `-70` graceful handling, RBAC, audit logging).
-- [ ] Expand [tests/ui/test_phase3_batch3b_ui.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/tests/ui/test_phase3_batch3b_ui.py) to enforce strict `x-if` capability gating, zero emojis, zero hardcoded signal strings, and all Tab 2 hardware markers.
-- [ ] Live round-trip verify on `50ft Road` (`880c12f8634a`): execute `Sync Device Time Now`, toggle safe hardware settings (e.g., sensitivity / voice prompt / status LED), click `Refresh from Camera`, and confirm firmware persistence with zero `-70` errors.
+### Phase H3 — Fixture-Driven Exhaustive Tests, UI Contracts & Live Hardware Sign-Off
+- [ ] Write fixture-driven unit & integration tests from committed H0a/H0b captures covering: `(model, verified_fw)` gating & `FWVersion` invalidation, registry self-checks, `-70`, `-40`, `PAUSED`, `OFFLINE`, `settle_schedule` read-back & `VERIFIED_MISMATCH`, `202 PENDING_REBOOT` reconnect verification, atomic lock + `content_hash` version bump + failure-only cooldown, unknown-key `422`, `409 stale`, `503 busy` + `Retry-After`, zero-transport-call rejection on blocked `Lte → Wifi`, server-side `confirm="FORMAT"`, viewer RBAC across all risk tiers + MAC/IP hiding, secret redaction, fixture PII scan (including 4-part firmware version allowlist), SNTP/fallback `ClockSyncChecker`, half-RTT drift math, DST spring-forward/fall-back derivation, and **mid-recording `Sync Time` verification** (confirming MediaMTX `recordPath` uses host clock with zero segment rename or index disorder).
+- [ ] Expand [tests/ui/test_phase3_batch3b_ui.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/tests/ui/test_phase3_batch3b_ui.py) verifying empty state, unsupported-firmware read-only banner, no signal rendered when omitted by fixture, zero emojis, and all Tab 2 contract markers.
+- [ ] Live round-trip verify on `50ft Road` (`880c12f8634a`): execute `Sync Device Time Now` (including mid-recording check), toggle safe settings confirming settle read-back + redacted before/after `audit_log`, verify `BUSY` (`Retry-After`) with TrueCloud app open, verify `verified_mismatch` / `-70` handling, and confirm `expected_offline_until_utc` reboot grace.
+- [ ] **Phase H3 Final Gate:** Full `docker compose --profile test run --rm nvr-test` (`pytest --cov=app --cov-branch --cov-fail-under=95`, `ruff check .`, `mypy app tests spike`), `pytest -s tests/integration`, and live `50ft Road` hardware sign-off all green; mark Track H complete in [engineering_phases.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/engineering_phases.md).
