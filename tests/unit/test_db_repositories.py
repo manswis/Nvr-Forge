@@ -13,10 +13,12 @@ from app.config import AppConstants
 from app.db.camera_repo import SqliteCameraRepository
 from app.db.database import SqliteDatabase
 from app.db.event_repo import SqliteEventRepository
+from app.db.provider_repo import SqliteProviderAccountRepository
 from app.db.recording_repo import SqliteRecordingRepository
 from app.db.settings_repo import SqliteSettingsRepository
+from app.domain.enums import CameraDriver, NetworkScope
 from app.domain.errors import DatabaseError, ValidationError
-from app.domain.models import CameraRecord, RecordingClip, UserRecord
+from app.domain.models import CameraRecord, ProviderAccountRecord, RecordingClip, UserRecord
 
 
 @pytest.mark.unit
@@ -285,3 +287,97 @@ def test_event_bandwidth_and_settings_repositories(tmp_path: Path) -> None:
     assert loaded_u is not None
     assert loaded_u.password_hash == "$argon2id$h2"
     assert loaded_u.role == "viewer"
+
+
+@pytest.mark.unit
+def test_provider_account_repository_and_camera_multi_provider_linkage(tmp_path: Path) -> None:
+    """Covers provider_accounts CRUD, opt-in credentials, camera linking, and ON DELETE SET NULL."""
+    db = SqliteDatabase(tmp_path / "nvr.db")
+    db.initialize()
+    prov_repo = SqliteProviderAccountRepository(db)
+    cam_repo = SqliteCameraRepository(db)
+
+    assert prov_repo.list_all() == []
+    assert prov_repo.get_by_id("missing") is None
+    assert prov_repo.mark_synced("missing", "2026-12-05T10:00:00Z") is False
+    assert prov_repo.delete("missing") is False
+
+    # Validation guards
+    with pytest.raises(ValidationError):
+        prov_repo.upsert(ProviderAccountRecord("", "truecloud", "Farm", "+91"))
+    with pytest.raises(ValidationError):
+        prov_repo.upsert(ProviderAccountRecord("p1", "", "Farm", "+91"))
+    with pytest.raises(ValidationError):
+        prov_repo.upsert(ProviderAccountRecord("p1", "truecloud", "   ", "+91"))
+    with pytest.raises(ValidationError):
+        prov_repo.mark_synced("p1", "   ")
+
+    acc1 = ProviderAccountRecord(
+        id="prov_farm",
+        provider_type="truecloud",
+        display_name="Farm TrueCloud",
+        account_label="+919986027635",
+        credentials_enc=None,
+        created_at="2026-12-05T09:00:00Z",
+    )
+    acc2 = ProviderAccountRecord(
+        id="prov_home",
+        provider_type="truecloud",
+        display_name="Alpha Home Account",
+        account_label="home@example.com",
+        credentials_enc="v1:optin_secret",
+        created_at="2026-12-05T09:01:00Z",
+    )
+    prov_repo.upsert(acc1)
+    prov_repo.upsert(acc2)
+    listed = prov_repo.list_all()
+    assert [a.id for a in listed] == ["prov_home", "prov_farm"]
+    assert prov_repo.get_by_id("prov_farm") == acc1
+
+    # Opt-in credential update & mark_synced
+    prov_repo.upsert(replace(acc1, credentials_enc="v1:now_saved"))
+    assert prov_repo.mark_synced("prov_farm", "2026-12-05T10:15:00Z") is True
+    synced = prov_repo.get_by_id("prov_farm")
+    assert synced is not None
+    assert synced.credentials_enc == "v1:now_saved"
+    assert synced.last_sync_at == "2026-12-05T10:15:00Z"
+
+    # Link both a cloud camera and a local RTSP camera
+    cam_cloud = CameraRecord(
+        id="cam_cloud",
+        name="50ft Road",
+        device_id="6233744713",
+        channel=0,
+        username="admin",
+        password_enc="v1:cam_pw",
+        driver=CameraDriver.KP2P_CLOUD.value,
+        provider_account_id="prov_farm",
+        network_scope=NetworkScope.WAN_4G.value,
+    )
+    cam_lan = CameraRecord(
+        id="cam_lan",
+        name="Driveway PoE",
+        device_id="rtsp:0123456789abcdef",
+        channel=0,
+        username="admin",
+        password_enc="v1:rtsp_pw",
+        driver=CameraDriver.RTSP.value,
+        provider_account_id=None,
+        source_config_enc="v1:rtsp_src_json",
+        network_scope=NetworkScope.LAN.value,
+    )
+    cam_repo.upsert(cam_cloud)
+    cam_repo.upsert(cam_lan)
+    assert [c.id for c in cam_repo.list_by_provider_account("prov_farm")] == ["cam_cloud"]
+    loaded_lan = cam_repo.get_by_id("cam_lan")
+    assert loaded_lan is not None
+    assert loaded_lan.driver == CameraDriver.RTSP.value
+    assert loaded_lan.source_config_enc == "v1:rtsp_src_json"
+    assert loaded_lan.network_scope == NetworkScope.LAN.value
+
+    # Deleting provider account detaches camera cleanly via ON DELETE SET NULL
+    assert prov_repo.delete("prov_farm") is True
+    detached = cam_repo.get_by_id("cam_cloud")
+    assert detached is not None
+    assert detached.provider_account_id is None
+    assert cam_repo.list_by_provider_account("prov_farm") == []

@@ -90,3 +90,35 @@ class UserRole(str, Enum):
 
     ADMIN = "admin"
     VIEWER = "viewer"
+
+
+class CameraDriver(str, Enum):
+    """Media acquisition and control driver class for a camera."""
+
+    KP2P_CLOUD = "kp2p_cloud"
+    KP2P_LAN = "kp2p_lan"
+    ONVIF = "onvif"
+    RTSP = "rtsp"
+
+
+class NetworkScope(str, Enum):
+    """Network billing/reachability scope controlling 4G safeguards."""
+
+    WAN_4G = "wan_4g"
+    LAN = "lan"
+
+
+class ProviderCategory(str, Enum):
+    """High-level grouping for camera discovery/configuration providers."""
+
+    CLOUD = "cloud"
+    LOCAL = "local"
+
+
+class ProviderFieldKind(str, Enum):
+    """Declarative UI input types rendered dynamically for provider plugins."""
+
+    TEXT = "text"
+    PASSWORD = "password"
+    URL = "url"
+    BOOLEAN = "boolean"

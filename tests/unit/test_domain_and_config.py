@@ -6,10 +6,14 @@ import pytest
 
 from app.config import AppConstants, SpikeTargetConfig
 from app.domain.enums import (
+    CameraDriver,
     CameraEventType,
     CameraSessionOutcome,
     MediaCodec,
     MediaFrameType,
+    NetworkScope,
+    ProviderCategory,
+    ProviderFieldKind,
     RecordingStatus,
     RelayMode,
     SetupRpcMode,
@@ -37,7 +41,9 @@ from app.domain.models import (
     CameraRecord,
     DiscoveredCamera,
     MediaFrame,
+    ProviderAccountRecord,
     RelayEndpoint,
+    RtspSourceConfig,
     TrueCloudSession,
     UserRecord,
 )
@@ -152,6 +158,12 @@ def test_enums_values() -> None:
     assert RecordingStatus.COMPLETE.value == "complete"
     assert CameraEventType.OFFLINE_ECODE.value == "offline_ecode"
     assert UserRole.ADMIN.value == "admin"
+    assert CameraDriver.KP2P_CLOUD.value == "kp2p_cloud"
+    assert CameraDriver.RTSP.value == "rtsp"
+    assert NetworkScope.WAN_4G.value == "wan_4g"
+    assert NetworkScope.LAN.value == "lan"
+    assert ProviderCategory.CLOUD.value == "cloud"
+    assert ProviderFieldKind.URL.value == "url"
 
 
 @pytest.mark.unit
@@ -198,3 +210,20 @@ def test_secret_bearing_domain_models_redact_repr() -> None:
         created_at="2026-12-03T00:00:00Z",
     )
     assert "very_secret_hash" not in repr(user)
+
+    prov = ProviderAccountRecord(
+        id="prov_1",
+        provider_type="truecloud",
+        display_name="Farm TrueCloud",
+        account_label="+919986027635",
+        credentials_enc="v1:encrypted_cloud_secret",
+    )
+    assert "encrypted_cloud_secret" not in repr(prov)
+    assert "has_credentials=True" in repr(prov)
+
+    rtsp_cfg = RtspSourceConfig(
+        main_rtsp_url="rtsp://admin:TopSecretRtsp@192.168.1.50/s1",
+        sub_rtsp_url="rtsp://admin:TopSecretRtsp@192.168.1.50/s2",
+    )
+    assert "TopSecretRtsp" not in repr(rtsp_cfg)
+    assert "has_sub=True" in repr(rtsp_cfg)

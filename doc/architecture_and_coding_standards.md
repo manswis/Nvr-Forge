@@ -115,15 +115,20 @@ app/
 │   └── interfaces.py             # Segregated typing.Protocol contracts for DIP
 ├── bootstrap.py                  # Composition roots wiring recorder and web dependency graphs
 ├── db/
-│   ├── database.py               # SQLite WAL engine, connection lifecycle, schema_migrations runner
-│   ├── camera_repo.py            # CRUD & state queries for cameras
+│   ├── database.py               # SQLite WAL engine, connection lifecycle, schema_migrations (v1->v2)
+│   ├── camera_repo.py            # CRUD, multi-driver & state queries for cameras
+│   ├── provider_repo.py          # CRUD for multi-provider accounts (opt-in encrypted credentials)
 │   ├── recording_repo.py         # Clip indexing, time-range queries, lock & retention queries
 │   ├── event_repo.py             # Events, audit_log, and bandwidth_daily persistence
 │   └── settings_repo.py          # Users & key-value configuration storage
 ├── services/
 │   ├── auth_service.py           # Argon2id password hashing, session token signing, RBAC policy
 │   ├── vault.py                  # AES-256-GCM encryption/decryption & secret masking
-│   ├── truecloud_auth.py         # Isolated one-time TrueCloud list_v3 importer (no UI token storage)
+│   ├── truecloud_auth.py         # TrueCloud OpenAPI client (used by TrueCloudProviderPlugin)
+│   ├── providers/                # Open/Closed multi-provider plugin registry (cloud & local)
+│   │   ├── registry.py           # CameraProviderRegistry & catalog descriptors
+│   │   ├── truecloud_provider.py # TrueCloud cloud discovery plugin (kp2p_cloud)
+│   │   └── rtsp_provider.py      # Generic Local RTSP plugin + URL masking (rtsp)
 │   ├── usb_guard.py              # Mount verification, ext4 guard, remount-ro watchdog
 │   ├── recording_indexer.py      # Segment-complete probe & periodic orphan/sidecar reconciliation
 │   ├── retention_reaper.py       # Age, GB quota, free-disk floor, and locked-clip cap enforcer

@@ -122,7 +122,33 @@ CREATE TABLE IF NOT EXISTS api_keys (
 );
 """
 
-_MIGRATIONS: tuple[tuple[int, str], ...] = ((1, _V1_MIGRATION_SQL),)
+_V2_MIGRATION_SQL = """
+CREATE TABLE IF NOT EXISTS provider_accounts (
+    id TEXT PRIMARY KEY,
+    provider_type TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    account_label TEXT NOT NULL DEFAULT '',
+    credentials_enc TEXT,
+    last_sync_at TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_provider_accounts_type
+    ON provider_accounts (provider_type);
+
+ALTER TABLE cameras ADD COLUMN driver TEXT NOT NULL DEFAULT 'kp2p_cloud';
+ALTER TABLE cameras ADD COLUMN provider_account_id TEXT
+    REFERENCES provider_accounts(id) ON DELETE SET NULL;
+ALTER TABLE cameras ADD COLUMN source_config_enc TEXT;
+ALTER TABLE cameras ADD COLUMN network_scope TEXT NOT NULL DEFAULT 'wan_4g';
+CREATE INDEX IF NOT EXISTS idx_cameras_provider_account
+    ON cameras (provider_account_id);
+"""
+
+_MIGRATIONS: tuple[tuple[int, str], ...] = (
+    (1, _V1_MIGRATION_SQL),
+    (2, _V2_MIGRATION_SQL),
+)
 
 
 def _default_utc_iso() -> str:

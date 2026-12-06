@@ -10,7 +10,10 @@ from typing import Protocol
 from app.domain.models import (
     AuditEntry,
     CameraRecord,
+    DiscoveredCamera,
     EventEntry,
+    ProviderAccountRecord,
+    ProviderDescriptor,
     RecordingClip,
     UserRecord,
 )
@@ -152,6 +155,10 @@ class CameraRepository(Protocol):
         """Return all cameras sorted deterministically by name and channel."""
         ...
 
+    def list_by_provider_account(self, provider_account_id: str) -> list[CameraRecord]:
+        """Return all cameras associated with a specific provider account."""
+        ...
+
     def update_runtime_state(
         self,
         camera_id: str,
@@ -255,4 +262,45 @@ class SettingsRepository(Protocol):
 
     def count_users(self) -> int:
         """Return number of configured local web accounts."""
+        ...
+
+
+class ProviderAccountRepository(Protocol):
+    """Persistence contract for configured cloud/local camera provider accounts."""
+
+    def upsert(self, account: ProviderAccountRecord) -> None:
+        """Insert or update a provider account row."""
+        ...
+
+    def get_by_id(self, account_id: str) -> ProviderAccountRecord | None:
+        """Return provider account by ID or None if absent."""
+        ...
+
+    def list_all(self) -> list[ProviderAccountRecord]:
+        """Return all configured provider accounts ordered by display name."""
+        ...
+
+    def mark_synced(self, account_id: str, synced_at_utc: str) -> bool:
+        """Record latest successful sync timestamp; returns True if account existed."""
+        ...
+
+    def delete(self, account_id: str) -> bool:
+        """Remove a provider account row and return True if removed."""
+        ...
+
+
+class CameraProviderPlugin(Protocol):
+    """Open/Closed plugin contract for discovering cameras from any cloud or local provider."""
+
+    @property
+    def descriptor(self) -> ProviderDescriptor:
+        """Return static metadata and UI field schema for this provider."""
+        ...
+
+    def validate_inputs(self, inputs: dict[str, str]) -> dict[str, str]:
+        """Validate and normalize provider form fields, raising ValidationError on bad input."""
+        ...
+
+    async def discover_cameras(self, inputs: dict[str, str]) -> list[DiscoveredCamera]:
+        """Authenticate or inspect source and return normalized DiscoveredCamera entries."""
         ...

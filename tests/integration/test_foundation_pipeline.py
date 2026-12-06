@@ -11,10 +11,17 @@ from app.config import AppConstants, SpikeTargetConfig
 from app.db.camera_repo import SqliteCameraRepository
 from app.db.database import SqliteDatabase
 from app.db.event_repo import SqliteEventRepository
+from app.db.provider_repo import SqliteProviderAccountRepository
 from app.db.recording_repo import SqliteRecordingRepository
-from app.domain.enums import CameraSessionOutcome, RecordingStatus
+from app.domain.enums import CameraDriver, CameraSessionOutcome, NetworkScope, RecordingStatus
 from app.domain.interfaces import BinaryStreamTransport
-from app.domain.models import CameraRecord, RecordingClip, RelayEndpoint
+from app.domain.models import (
+    CameraRecord,
+    ProviderAccountRecord,
+    RecordingClip,
+    RelayEndpoint,
+    RtspSourceConfig,
+)
 from app.services.kp2p.ws_client import Kp2pRelayClient
 from app.services.kp2p.ws_transport import WebSocketsTransportFactory
 from app.services.mediamtx_manager import (
@@ -22,7 +29,11 @@ from app.services.mediamtx_manager import (
     generate_internal_secret,
     render_mediamtx_config,
 )
-from app.services.truecloud_auth import TrueCloudImporter
+from app.services.providers.registry import build_default_provider_registry
+from app.services.providers.rtsp_provider import (
+    parse_rtsp_source_config,
+    serialize_rtsp_source_config,
+)
 from app.services.vault import AesGcmVault, load_or_create_master_key
 from tests.conftest import MemoryTsSink
 from tests.mocks.mock_kp2p_relay import MockKp2pRelayServer, MockRelayBehavior
@@ -96,24 +107,46 @@ async def test_integration_truecloud_discovery_vault_sqlite_stream_and_mediamtx(
     tmp_path: Path,
 ) -> None:
     """Proves TrueCloud -> Vault -> SQLite WAL -> Mock KP2P stream -> MediaMTX & Recording index."""
-    # 1. Discover camera credentials via TrueCloudImporter matching DeviceListManager rules
+    # 1. Discover both a TrueCloud 4G camera and a local LAN RTSP camera via ProviderRegistry
     raw_pw = "62)fa31b85"
-    importer = TrueCloudImporter(http_client=_StubTrueCloudHttp(raw_pw))
-    discovered = await importer.discover_cameras("user@example.com", "portal-pw")
-    assert len(discovered) == 1
-    cam_disc = discovered[0]
+    registry = build_default_provider_registry(http_client=_StubTrueCloudHttp(raw_pw))
+    discovered_cloud = await registry.get(AppConstants.PROVIDER_ID_TRUECLOUD).discover_cameras(
+        {"account": "user@example.com", "password": "portal-pw"}
+    )
+    discovered_lan = await registry.get(AppConstants.PROVIDER_ID_LOCAL_RTSP).discover_cameras(
+        {
+            "name": "Driveway PoE",
+            "main_rtsp_url": "rtsp://admin:lanpass@192.168.1.50:554/stream1",
+            "sub_rtsp_url": "rtsp://admin:lanpass@192.168.1.50:554/stream2",
+        }
+    )
+    assert len(discovered_cloud) == 1 and len(discovered_lan) == 1
+    cam_disc = discovered_cloud[0]
+    lan_disc = discovered_lan[0]
     assert cam_disc.device_password == raw_pw
+    assert lan_disc.source_config is not None
 
-    # 3. Initialize Vault & SQLite WAL DB cleanly, sealing credential at rest
+    # 2. Initialize Vault & SQLite WAL v2 DB cleanly, sealing credentials & RTSP URLs at rest
     data_dir = tmp_path / "data"
     master_key = load_or_create_master_key(data_dir)
     vault = AesGcmVault(master_key)
     db = SqliteDatabase(data_dir / AppConstants.DB_FILENAME)
     db.initialize()
+    prov_repo = SqliteProviderAccountRepository(db)
     cam_repo = SqliteCameraRepository(db)
     rec_repo = SqliteRecordingRepository(db)
     ev_repo = SqliteEventRepository(db)
 
+    prov_repo.upsert(
+        ProviderAccountRecord(
+            id="prov_tc_1",
+            provider_type=AppConstants.PROVIDER_ID_TRUECLOUD,
+            display_name="Farm TrueCloud",
+            account_label="user@example.com",
+            credentials_enc=None,
+            created_at="2026-12-03T14:00:00Z",
+        )
+    )
     cam_repo.upsert(
         CameraRecord(
             id="1",
@@ -122,23 +155,52 @@ async def test_integration_truecloud_discovery_vault_sqlite_stream_and_mediamtx(
             channel=0,
             username=cam_disc.device_user,
             password_enc=vault.encrypt(cam_disc.device_password),
+            driver=CameraDriver.KP2P_CLOUD.value,
+            provider_account_id="prov_tc_1",
+            network_scope=NetworkScope.WAN_4G.value,
+        )
+    )
+    lan_src_json = serialize_rtsp_source_config(
+        RtspSourceConfig(
+            main_rtsp_url=lan_disc.source_config["main_rtsp_url"],
+            sub_rtsp_url=lan_disc.source_config["sub_rtsp_url"],
+        )
+    )
+    cam_repo.upsert(
+        CameraRecord(
+            id="2",
+            name=lan_disc.nickname,
+            device_id=lan_disc.numeric_id,
+            channel=0,
+            username=lan_disc.device_user,
+            password_enc=vault.encrypt(lan_disc.device_password),
+            driver=CameraDriver.RTSP.value,
+            provider_account_id=None,
+            source_config_enc=vault.encrypt(lan_src_json),
+            network_scope=NetworkScope.LAN.value,
         )
     )
     ev_repo.append_audit("2026-12-03T14:00:00Z", "admin", "import_truecloud", "1", "imported cam")
 
     persisted = cam_repo.get_by_id("1")
-    assert persisted is not None
+    persisted_lan = cam_repo.get_by_id("2")
+    assert persisted is not None and persisted_lan is not None
     assert raw_pw not in persisted.password_enc
+    assert persisted_lan.source_config_enc is not None
+    assert "lanpass" not in persisted_lan.source_config_enc
     decrypted_pw = vault.decrypt(persisted.password_enc)
+    decrypted_lan_cfg = parse_rtsp_source_config(vault.decrypt(persisted_lan.source_config_enc))
 
-    # 4. Generate locked-down MediaMTX config for discovered camera
+    # 3. Render unified MediaMTX config with BOTH KP2P publisher (cam_1) and RTSP pull (cam_2)
     mtx_cfg = render_mediamtx_config(
-        camera_ids=[persisted.id],
+        camera_ids=[persisted.id, persisted_lan.id],
         internal_password=generate_internal_secret(),
         storage_dir=tmp_path / "storage",
         webrtc_ice_hosts=detect_webrtc_ice_hosts("192.168.1.50", []),
+        pull_sources={persisted_lan.id: decrypted_lan_cfg.main_rtsp_url},
     )
-    assert "cam_1:" in mtx_cfg and "192.168.1.50" in mtx_cfg
+    assert "cam_1:" in mtx_cfg and "cam_2:" in mtx_cfg and "192.168.1.50" in mtx_cfg
+    assert "sourceOnDemand: no" in mtx_cfg and "rtspTransport: tcp" in mtx_cfg
 
     # 5. Stream via KP2P using vaulted credentials and persist resulting segment metadata
     endpoint = RelayEndpoint("127.0.0.1", 19000, 19001, 657328313, 523936411, 523944099, 523940255, True)

@@ -52,6 +52,14 @@ def _row_to_camera(row: sqlite3.Row) -> CameraRecord:
         last_snapshot_path=(
             str(row["last_snapshot_path"]) if row["last_snapshot_path"] is not None else None
         ),
+        driver=str(row["driver"]),
+        provider_account_id=(
+            str(row["provider_account_id"]) if row["provider_account_id"] is not None else None
+        ),
+        source_config_enc=(
+            str(row["source_config_enc"]) if row["source_config_enc"] is not None else None
+        ),
+        network_scope=str(row["network_scope"]),
     )
 
 
@@ -69,8 +77,9 @@ class SqliteCameraRepository:
             relay_mode, default_stream, record_audio, auto_revert_min,
             monthly_cap_gb, retention_days_override, segment_sec_override,
             timezone, enabled, capabilities_json, last_seen_at,
-            paused_until_utc, last_error_code, last_snapshot_path
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            paused_until_utc, last_error_code, last_snapshot_path,
+            driver, provider_account_id, source_config_enc, network_scope
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(device_id, channel) DO UPDATE SET
             name = excluded.name,
             username = excluded.username,
@@ -88,7 +97,11 @@ class SqliteCameraRepository:
             last_seen_at = excluded.last_seen_at,
             paused_until_utc = excluded.paused_until_utc,
             last_error_code = excluded.last_error_code,
-            last_snapshot_path = excluded.last_snapshot_path;
+            last_snapshot_path = excluded.last_snapshot_path,
+            driver = excluded.driver,
+            provider_account_id = excluded.provider_account_id,
+            source_config_enc = excluded.source_config_enc,
+            network_scope = excluded.network_scope;
         """
         with self._db.transaction() as tx:
             tx.execute(
@@ -114,6 +127,10 @@ class SqliteCameraRepository:
                     camera.paused_until_utc,
                     camera.last_error_code,
                     camera.last_snapshot_path,
+                    camera.driver,
+                    camera.provider_account_id,
+                    camera.source_config_enc,
+                    camera.network_scope,
                 ),
             )
 
@@ -128,6 +145,16 @@ class SqliteCameraRepository:
         with self._db.transaction() as tx:
             rows = tx.execute(
                 "SELECT * FROM cameras ORDER BY name ASC, device_id ASC, channel ASC"
+            ).fetchall()
+        return [_row_to_camera(r) for r in rows]
+
+    def list_by_provider_account(self, provider_account_id: str) -> list[CameraRecord]:
+        """Return all cameras linked to a specific configured provider account."""
+        with self._db.transaction() as tx:
+            rows = tx.execute(
+                "SELECT * FROM cameras WHERE provider_account_id = ? "
+                "ORDER BY name ASC, device_id ASC, channel ASC",
+                (provider_account_id,),
             ).fetchall()
         return [_row_to_camera(r) for r in rows]
 

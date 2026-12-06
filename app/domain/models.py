@@ -7,7 +7,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.domain.enums import MediaCodec, MediaFrameType
+from app.domain.enums import (
+    CameraDriver,
+    MediaCodec,
+    MediaFrameType,
+    NetworkScope,
+    ProviderCategory,
+    ProviderFieldKind,
+)
 
 
 def _format_relay_hostname(ipv4: str) -> str:
@@ -138,7 +145,7 @@ class TrueCloudSession:
 
 @dataclass(frozen=True, slots=True)
 class DiscoveredCamera:
-    """Bound camera discovered from TrueCloud list_v3 with decrypted device password."""
+    """Camera discovered from a cloud or local provider ready for NVR-Forge import."""
 
     esee_id: str
     numeric_id: str
@@ -149,13 +156,85 @@ class DiscoveredCamera:
     device_type: str
     status: int
     monopoly: bool
+    driver: str = CameraDriver.KP2P_CLOUD.value
+    network_scope: str = NetworkScope.WAN_4G.value
+    source_config: dict[str, str] | None = None
 
     def __repr__(self) -> str:
-        """Return safe representation with masked device password."""
+        """Return safe representation with masked device password and source credentials."""
         return (
             f"DiscoveredCamera(esee_id={self.esee_id!r}, numeric_id={self.numeric_id!r}, "
             f"nickname={self.nickname!r}, device_user={self.device_user!r}, "
-            f"device_password='***', channel_count={self.channel_count}, status={self.status})"
+            f"device_password='***', driver={self.driver!r}, "
+            f"network_scope={self.network_scope!r}, channel_count={self.channel_count}, "
+            f"status={self.status})"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderFieldSpec:
+    """Declarative input field schema exported by a camera provider plugin."""
+
+    key: str
+    label: str
+    kind: ProviderFieldKind
+    required: bool = True
+    secret: bool = False
+    placeholder: str = ""
+    help_text: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderDescriptor:
+    """Static metadata describing a pluggable camera provider for dropdown & Settings UI."""
+
+    provider_id: str
+    display_name: str
+    category: ProviderCategory
+    driver: CameraDriver
+    network_scope: NetworkScope
+    description: str
+    supports_resync: bool
+    supports_saved_credentials: bool
+    fields: tuple[ProviderFieldSpec, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderAccountRecord:
+    """Persisted multi-provider account entry with opt-in AES-256-GCM credentials."""
+
+    id: str
+    provider_type: str
+    display_name: str
+    account_label: str
+    credentials_enc: str | None = None
+    last_sync_at: str | None = None
+    enabled: bool = True
+    created_at: str = ""
+
+    def __repr__(self) -> str:
+        """Return safe representation omitting encrypted credentials blob."""
+        has_creds = self.credentials_enc is not None
+        return (
+            f"ProviderAccountRecord(id={self.id!r}, provider_type={self.provider_type!r}, "
+            f"display_name={self.display_name!r}, account_label={self.account_label!r}, "
+            f"has_credentials={has_creds}, enabled={self.enabled})"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RtspSourceConfig:
+    """Validated local RTSP/ONVIF stream URL pair for MediaMTX direct-pull ingestion."""
+
+    main_rtsp_url: str
+    sub_rtsp_url: str | None = None
+    transport: str = "tcp"
+
+    def __repr__(self) -> str:
+        """Return safe representation without leaking embedded RTSP passwords."""
+        return (
+            f"RtspSourceConfig(has_main=True, has_sub={self.sub_rtsp_url is not None}, "
+            f"transport={self.transport!r})"
         )
 
 
@@ -183,12 +262,18 @@ class CameraRecord:
     paused_until_utc: str | None = None
     last_error_code: str | None = None
     last_snapshot_path: str | None = None
+    driver: str = CameraDriver.KP2P_CLOUD.value
+    provider_account_id: str | None = None
+    source_config_enc: str | None = None
+    network_scope: str = NetworkScope.WAN_4G.value
 
     def __repr__(self) -> str:
-        """Return safe representation redacting encrypted secret blob."""
+        """Return safe representation redacting encrypted secret blobs."""
         return (
             f"CameraRecord(id={self.id!r}, name={self.name!r}, "
-            f"device_id={self.device_id!r}, channel={self.channel}, enabled={self.enabled})"
+            f"device_id={self.device_id!r}, channel={self.channel}, "
+            f"driver={self.driver!r}, network_scope={self.network_scope!r}, "
+            f"enabled={self.enabled})"
         )
 
 

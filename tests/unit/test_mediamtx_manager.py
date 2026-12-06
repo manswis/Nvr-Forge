@@ -139,6 +139,7 @@ def test_render_mediamtx_config_security_invariants_and_errors(tmp_path: Path) -
         segment_sec=180,
         webrtc_ice_hosts=["192.168.1.10", "100.64.0.5"],
         segment_complete_cmd="/usr/bin/nvr-hook $MTX_SEGMENT_PATH",
+        pull_sources={"2": "rtsp://admin:pw@192.168.1.50:554/stream1"},
     )
     assert "rtspAddress: 127.0.0.1:8554" in cfg
     assert "apiAddress: 127.0.0.1:9997" in cfg
@@ -149,7 +150,17 @@ def test_render_mediamtx_config_security_invariants_and_errors(tmp_path: Path) -
     assert "recordDeleteAfter: 0s" in cfg
     assert "runOnRecordSegmentComplete:" in cfg
     assert "cam_1:" in cfg and "cam_1_live:" in cfg and "cam_2_live:" in cfg
+    assert '"rtsp://admin:pw@192.168.1.50:554/stream1"' in cfg
+    assert "sourceOnDemand: no" in cfg
+    assert "rtspTransport: tcp" in cfg
     assert AppConstants.MEDIAMTX_PATH_PREFIX == "cam_"
+
+    with pytest.raises(ValidationError):
+        render_mediamtx_config(
+            ["2"],
+            secret,
+            pull_sources={"2": "http://not-rtsp.local/stream"},
+        )
 
     empty_cfg = render_mediamtx_config(camera_ids=[], internal_password="pw")
     assert "all_others:" in empty_cfg
@@ -166,11 +177,13 @@ async def test_mediamtx_control_client_upsert_patch_delete_list_and_errors() -> 
     with pytest.raises(ValidationError):
         MediaMtxControlClient(internal_password="")
 
-    # Successful upsert (add=200 on raw, add=409->patch=200 on live) + delete (404 + 200) + list
+    # Successful upsert (publisher + RTSP direct pull) + delete + list
     http_ok = FakeMediaMtxHttp(
         [
             (200, "{}"),
             (409, "exists"),
+            (200, "{}"),
+            (200, "{}"),
             (200, "{}"),
             (404, "not found"),
             (200, "{}"),
@@ -179,10 +192,17 @@ async def test_mediamtx_control_client_upsert_patch_delete_list_and_errors() -> 
     )
     client = MediaMtxControlClient(internal_password="boot-secret", http_client=http_ok)
     await client.upsert_camera_paths("1")
+    await client.upsert_camera_paths("2", pull_rtsp_url="rtsp://admin:pw@192.168.1.50:554/s1")
     await client.delete_camera_paths("1")
     listed = await client.list_paths()
     assert listed == {"items": [{"name": "cam_1"}]}
     assert all("Basic " in c[3]["Authorization"] for c in http_ok.calls)
+    pull_call = next(c for c in http_ok.calls if c[1].endswith("/paths/add/cam_2"))
+    assert pull_call[2] == {
+        "source": "rtsp://admin:pw@192.168.1.50:554/s1",
+        "sourceOnDemand": False,
+        "rtspTransport": "tcp",
+    }
 
     # Error matrix across add, patch, delete, and list_paths
     upsert_errors: tuple[Sequence[tuple[int, str] | Exception], ...] = (

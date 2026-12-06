@@ -20,6 +20,7 @@ from app.config import AppConstants
 from app.domain.errors import MediaServerError, ValidationError
 from app.domain.interfaces import FormHttpClient
 from app.services.http_client import HttpTransportError, UrllibFormHttpClient
+from app.services.providers.rtsp_provider import validate_rtsp_url
 
 _PATH_SLUG_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SRT_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -146,15 +147,28 @@ def _render_single_camera_paths(
     camera_id: str,
     internal_user: str,
     internal_password: str,
+    pull_rtsp_url: str | None = None,
 ) -> list[str]:
-    """Render ``cam_<id>`` raw recording path and ``cam_<id>_live`` compat path YAML lines."""
+    """Render ``cam_<id>`` (publisher or direct RTSP pull) and ``cam_<id>_live`` YAML lines."""
     slug = validate_camera_slug(camera_id)
     raw_path = f"{AppConstants.MEDIAMTX_PATH_PREFIX}{slug}"
     live_path = f"{raw_path}{AppConstants.MEDIAMTX_LIVE_SUFFIX}"
     cmd = _camera_live_run_on_demand(raw_path, live_path, internal_user, internal_password)
+    if pull_rtsp_url is not None:
+        clean_url = validate_rtsp_url(pull_rtsp_url)
+        raw_lines = [
+            f"  {raw_path}:",
+            f"    source: {json.dumps(clean_url)}",
+            "    sourceOnDemand: no",
+            f"    rtspTransport: {AppConstants.MEDIAMTX_RTSP_PULL_TRANSPORT}",
+        ]
+    else:
+        raw_lines = [
+            f"  {raw_path}:",
+            "    source: publisher",
+        ]
     return [
-        f"  {raw_path}:",
-        "    source: publisher",
+        *raw_lines,
         f"  {live_path}:",
         "    source: publisher",
         f"    runOnDemand: {json.dumps(cmd)}",
@@ -171,6 +185,7 @@ def render_mediamtx_config(
     webrtc_ice_hosts: list[str] | None = None,
     segment_complete_cmd: str | None = None,
     internal_user: str = AppConstants.MEDIAMTX_INTERNAL_USER,
+    pull_sources: dict[str, str] | None = None,
 ) -> str:
     """Render locked-down MediaMTX YAML configuration enforcing 127.0.0.1 + internal auth."""
     if not internal_password or not internal_user:
@@ -217,13 +232,21 @@ def render_mediamtx_config(
     if segment_complete_cmd:
         lines.append(f"  runOnRecordSegmentComplete: {json.dumps(segment_complete_cmd)}")
 
+    pull_map = pull_sources or {}
     lines.append("paths:")
     if not camera_ids:
         lines.append("  all_others:")
         lines.append("    source: publisher")
     else:
         for cid in camera_ids:
-            lines.extend(_render_single_camera_paths(cid, internal_user, internal_password))
+            lines.extend(
+                _render_single_camera_paths(
+                    cid,
+                    internal_user,
+                    internal_password,
+                    pull_rtsp_url=pull_map.get(cid),
+                )
+            )
 
     return "\n".join(lines) + "\n"
 
@@ -252,14 +275,27 @@ class MediaMtxControlClient:
         token = base64.b64encode(f"{self._user}:{self._password}".encode()).decode("ascii")
         return {"Authorization": f"Basic {token}", "Connection": "close"}
 
-    async def upsert_camera_paths(self, camera_id: str) -> None:
-        """Register or update both raw recording and live compat paths for one camera."""
+    async def upsert_camera_paths(
+        self,
+        camera_id: str,
+        pull_rtsp_url: str | None = None,
+    ) -> None:
+        """Register or update both raw recording (publisher or RTSP pull) and live compat paths."""
         slug = validate_camera_slug(camera_id)
         raw_path = f"{AppConstants.MEDIAMTX_PATH_PREFIX}{slug}"
         live_path = f"{raw_path}{AppConstants.MEDIAMTX_LIVE_SUFFIX}"
         cmd = _camera_live_run_on_demand(raw_path, live_path, self._user, self._password)
 
-        await self._add_or_patch_path(raw_path, {"source": "publisher"})
+        if pull_rtsp_url is not None:
+            raw_body: dict[str, object] = {
+                "source": validate_rtsp_url(pull_rtsp_url),
+                "sourceOnDemand": False,
+                "rtspTransport": AppConstants.MEDIAMTX_RTSP_PULL_TRANSPORT,
+            }
+        else:
+            raw_body = {"source": "publisher"}
+
+        await self._add_or_patch_path(raw_path, raw_body)
         await self._add_or_patch_path(
             live_path,
             {

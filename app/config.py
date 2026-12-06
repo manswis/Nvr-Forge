@@ -214,7 +214,16 @@ class AppConstants:
     DB_FILENAME: str = "nvr.db"
     DB_BACKUP_SUFFIX: str = ".pre_migration.bak"
     DB_BUSY_TIMEOUT_MS: int = 5000
-    DB_LATEST_SCHEMA_VERSION: int = 1
+    DB_LATEST_SCHEMA_VERSION: int = 2
+
+    # --- Multi-Provider & Local LAN Constants ---
+    PROVIDER_ID_TRUECLOUD: str = "truecloud"
+    PROVIDER_ID_LOCAL_RTSP: str = "local_rtsp"
+    RTSP_ALLOWED_SCHEMES: tuple[str, ...] = ("rtsp", "rtsps")
+    RTSP_DEFAULT_PORT: int = 554
+    RTSP_DEVICE_ID_PREFIX: str = "rtsp:"
+    RTSP_DEVICE_ID_HASH_HEX_LEN: int = 16
+    MEDIAMTX_RTSP_PULL_TRANSPORT: str = "tcp"
 
     # --- MediaMTX Loopback Media Core ---
     MEDIAMTX_LOOPBACK_HOST: str = "127.0.0.1"
