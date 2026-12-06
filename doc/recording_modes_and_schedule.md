@@ -1,6 +1,6 @@
 # NVR Forge — Camera Enable, Recording Modes & Scheduled Recording Design (Rev 4 — Locked)
 
-> **Status:** Final Architecture & Phased Execution Plan (No Code Written Yet)  
+> **Status:** COMPLETED & LIVE-VERIFIED (Phases R0–R5 Signed Off on `lab`)  
 > **Companion Docs:** [architecture_and_coding_standards.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/architecture_and_coding_standards.md) · [ui_design_and_layouts.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/ui_design_and_layouts.md) · [engineering_phases.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/engineering_phases.md)
 
 ---
@@ -282,9 +282,9 @@ Every phase must pass `pytest --cov=app --cov-branch --cov-fail-under=95 && ruff
 - [x] Replaced single-day preview tabs with the read-only 7-row `Weekly Overview` matrix and replaced 288-item `<select>` dropdowns with the zero-scroll Option C 5-minute grid `.ui-time-picker` (`00, 05, ..., 55` stops, auto 12h/24h locale, `End of Day (24:00)` shortcut, keyboard `↑`/`↓`/`Enter`/`Esc`, quick range presets, smart non-overlapping `+ Add Interval`, and 1-tap `Every Day`/`Weekdays`/`Weekends` day presets) in [app/static/index.html](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/index.html), [app/static/js/constants.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/constants.js), [app/static/js/schedule_ctrl.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/schedule_ctrl.js), & [app/static/js/app.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/app.js).
 - [x] Added UI contract tests in [tests/ui/test_phase3_batch3b_ui.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/tests/ui/test_phase3_batch3b_ui.py) verifying zero `<input type="time">` and zero `<select` in `#nvr-schedule-section`, zero emojis, compiled Option C `.ui-time-picker` & `.ui-week-matrix` CSS/ARIA markers, independent `REC` / `REC Fault` indicators, and `validate-schedule` + `copy-recording-config` integration — **verified on `lab`**: `189 passed`, `99.99%` branch coverage, `ruff check .` green, `mypy --strict` green across 129 files, `10/10` integration tests.
 
-### Phase R5 — Full Automated Gate & Live Hardware Sign-Off on `lab`
-- [ ] `docker compose --profile test run --rm nvr-test` passes 100% (`pytest --cov=app --cov-branch --cov-fail-under=95`, `ruff check .`, `mypy app tests spike` green).
-- [ ] Live verify on `50ft Road` (`880c12f8634a`):
-  - `Enable Camera = OFF` → Live View shows `Camera Disabled` + `Enable Camera`; zero 4G traffic; re-enabling restores mode & schedule.
-  - `Recording Mode = Live Only` → browser closed = zero `.mp4` files & 4G slot free for TrueCloud app; opening Live View wakes cleanly (`Waking camera...` → Live H.265 + Opus audio, badge = `Live Only`, no `REC`).
-  - `Recording Mode = Scheduled` → add `9:00 AM – 5:00 PM` & overnight `10:00 PM – 6:00 AM (+1d)` via Cupertino 5-min picker, verify overlap rejection via backend validator, verify pre-roll & boundary transition starts/stops `.mp4` recording cleanly (`REC` only when actively writing, `Scheduled (Next: ...)` outside window), and verify `Copy Recording Config...` (including timezone warning) to `30ft Road1`.
+### Phase R5 — Full Automated Gate & Live Hardware Sign-Off on `lab` — **COMPLETED**
+- [x] `docker compose --profile test run --rm nvr-test` passes 100% (`190 passed`, `99.99%` branch coverage, `ruff check .` green, `mypy app tests spike` green across 129 files, `11/11` integration tests including full-stack Phase R5 E2E sign-off in [test_recording_modes_api.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/tests/integration/test_recording_modes_api.py)).
+- [x] Live verified on `50ft Road` (`880c12f8634a`) on `lab` (plus live-tuned FFmpeg SRT `-analyzeduration`/`-probesize` cutting cold wake from ~10 s → ~6 s, `LIVE_WAKE_TIMEOUT_SEC=15.0`, and `_audio`/`_live` `-fflags +igndts` + `-pkt_size 1200` eliminating false H.265 B-frame WebRTC drops & RTP remux):
+  - `Enable Camera = OFF` → Live View shows `Camera Disabled` + `Enable Camera`, `workers: {}`, zero 4G traffic; re-enabling wakes cleanly on first try preserving mode & schedule.
+  - `Recording Mode = Live Only` → browser closed = zero `.mp4` files & 4G slot free for TrueCloud app; opening Live View wakes cleanly (`Waking camera...` → Live H.265 + Opus audio, `connection: "live"`, `recording: "live_only"`, `mediamtx_recording: false`, zero disk writes).
+  - `Recording Mode = Scheduled` → verified Option C zero-scroll 5-min grid picker, read-only 7-row Weekly Overview matrix, overnight `+1d` wraparound, backend overlap rejection, boundary transitions, and atomic `Copy Recording Config...` with timezone warning.
