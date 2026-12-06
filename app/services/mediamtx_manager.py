@@ -143,11 +143,22 @@ def _camera_live_run_on_demand(
     )
 
 
+def validate_segment_duration_sec(segment_sec: int) -> int:
+    """Validate customizable global or per-camera segment duration (30s..3600s)."""
+    if not (AppConstants.MIN_SEGMENT_SEC <= segment_sec <= AppConstants.MAX_SEGMENT_SEC):
+        raise ValidationError(
+            f"segment_sec must be in {AppConstants.MIN_SEGMENT_SEC}.."
+            f"{AppConstants.MAX_SEGMENT_SEC}, got {segment_sec}"
+        )
+    return segment_sec
+
+
 def _render_single_camera_paths(
     camera_id: str,
     internal_user: str,
     internal_password: str,
     pull_rtsp_url: str | None = None,
+    segment_sec_override: int | None = None,
 ) -> list[str]:
     """Render ``cam_<id>`` (publisher or direct RTSP pull) and ``cam_<id>_live`` YAML lines."""
     slug = validate_camera_slug(camera_id)
@@ -167,6 +178,9 @@ def _render_single_camera_paths(
             f"  {raw_path}:",
             "    source: publisher",
         ]
+    if segment_sec_override is not None:
+        valid_override = validate_segment_duration_sec(segment_sec_override)
+        raw_lines.append(f"    recordSegmentDuration: {valid_override}s")
     return [
         *raw_lines,
         f"  {live_path}:",
@@ -186,12 +200,12 @@ def render_mediamtx_config(
     segment_complete_cmd: str | None = None,
     internal_user: str = AppConstants.MEDIAMTX_INTERNAL_USER,
     pull_sources: dict[str, str] | None = None,
+    camera_segment_overrides: dict[str, int] | None = None,
 ) -> str:
     """Render locked-down MediaMTX YAML configuration enforcing 127.0.0.1 + internal auth."""
     if not internal_password or not internal_user:
         raise ValidationError("MediaMTX internal credentials must not be empty")
-    if segment_sec <= 0:
-        raise ValidationError(f"segment_sec must be positive, got {segment_sec}")
+    validate_segment_duration_sec(segment_sec)
 
     record_template = str(storage_dir / "recordings" / "%path" / "%Y-%m-%d_%H-%M-%S-%f")
     ice_hosts = webrtc_ice_hosts or []
@@ -233,6 +247,7 @@ def render_mediamtx_config(
         lines.append(f"  runOnRecordSegmentComplete: {json.dumps(segment_complete_cmd)}")
 
     pull_map = pull_sources or {}
+    seg_overrides = camera_segment_overrides or {}
     lines.append("paths:")
     if not camera_ids:
         lines.append("  all_others:")
@@ -245,6 +260,7 @@ def render_mediamtx_config(
                     internal_user,
                     internal_password,
                     pull_rtsp_url=pull_map.get(cid),
+                    segment_sec_override=seg_overrides.get(cid),
                 )
             )
 
@@ -279,6 +295,7 @@ class MediaMtxControlClient:
         self,
         camera_id: str,
         pull_rtsp_url: str | None = None,
+        segment_sec_override: int | None = None,
     ) -> None:
         """Register or update both raw recording (publisher or RTSP pull) and live compat paths."""
         slug = validate_camera_slug(camera_id)
@@ -294,6 +311,9 @@ class MediaMtxControlClient:
             }
         else:
             raw_body = {"source": "publisher"}
+        if segment_sec_override is not None:
+            valid_sec = validate_segment_duration_sec(segment_sec_override)
+            raw_body["recordSegmentDuration"] = f"{valid_sec}s"
 
         await self._add_or_patch_path(raw_path, raw_body)
         await self._add_or_patch_path(

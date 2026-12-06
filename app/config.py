@@ -140,7 +140,10 @@ class AppConstants:
     STARTUP_JITTER_MAX_SEC: float = 2.5
     MAX_QUEUE_FRAMES: int = 90
     PTS_DRIFT_WARN_MS: int = 5000
-    DEFAULT_SEGMENT_SEC: int = 180
+    MIN_SEGMENT_SEC: int = 10
+    MAX_SEGMENT_SEC: int = 3600
+    DEFAULT_SEGMENT_SEC: int = 300
+    SEGMENT_DURATION_PRESETS_SEC: tuple[int, ...] = (60, 180, 300, 600, 900, 1800, 3600)
     DEFAULT_RETENTION_DAYS: int = 7
     MAX_LOCKED_QUOTA_PCT: int = 25
     MIN_FREE_DISK_GB: int = 10

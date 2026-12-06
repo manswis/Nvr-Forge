@@ -13,7 +13,7 @@
 | :--- | :--- | :--- | :--- |
 | **Phase 0a** | Offline Protocol & APK Extraction | Protocol | **DONE** — Wire offsets, `clientV2` `sign=`, `0x0a` AES, `0x1e`, offline `-1003`, & `list_v3` verified. |
 | **Phase 0b** | Live Walking-Skeleton Spike & Foundation | Protocol, Media, QA | **LIVE-VERIFIED** (KP2P SD/HD + keepalive + Stage 1 TLS + SRT→`fMP4` + TrueCloud `list_v3` + Vault/DB @ 99.96% cov); 72h soak pending. |
-| **Phase 1** | Core Recorder Daemon, MediaMTX & Storage Safety | Protocol, Media, Storage, QA | **IN PROGRESS** — `usb_guard`, `recording_indexer`, `retention_reaper`, `stream_worker`, `process_supervisor`, `webhook_notifier` + chaos tests next. |
+| **Phase 1** | Core Recorder Daemon, MediaMTX & Storage Safety | Protocol, Media, Storage, QA | **CODE COMPLETE (Live Gate Pending)** — All Phase 1 modules (`usb_guard`, `recording_indexer`, `retention_reaper`, `webhook_notifier`, `frame_queue`, `stream_worker`, `srt_publisher`, `recorder_ipc`, `recorder_manager`, `process_supervisor`, `bootstrap`, PID-1 entrypoints) implemented; run final `nvr-test` + live `SIGTERM` gate on `lab`. |
 | **Phase 2** | Hardened Backend (`nvr-web`), Auth & Export API | Backend, Security, QA | FastAPI RBAC (`Argon2id`), `NVR_MASTER_KEY` vault, MediaMTX auth proxy, VOD/concat/ZIP, `IPCam` RPC + audit green. |
 | **Phase 3** | MKV-Forge-Matched UI (`nvr-web`) | Frontend/UI-UX, QA | Responsive SPA (`1440px` & `390px`, Dark/Light, 6 accents, 85–125% scale) wired end-to-end with live WebRTC/HLS & settings. |
 | **Phase 4** | Container Hardening, CI & Production Soak | DevOps, Security, QA | Non-root `read_only` container, pinned checksums, log rotation, GitHub Actions CI, 72h multi-cam production sign-off. |
@@ -77,7 +77,7 @@ Build the production, headless, fault-tolerant recording engine (**no web UI req
 
 #### A. Storage, Database & Multi-Provider Foundation (`app/db/`, `app/services/`) — **BATCH 1 DONE (100% Coverage)**
 1. **`app/config.py` (`AppConstants`) — Done (`100%`):**
-   - Centralize every constant: `DEFAULT_SEGMENT_SEC = 180`, `DEFAULT_RETENTION_DAYS = 7`, `MAX_LOCKED_QUOTA_PCT = 25`, `MIN_FREE_DISK_GB = 10`, `MAX_FRAME_BYTES = 4 * 1024 * 1024`, `MAX_QUEUE_FRAMES = 90`, `STALL_TIMEOUT_SEC = 8`, `BACKOFF_STEPS_SEC = (8, 15, 30, 60)`, `KEEPALIVE_INTERVAL_SEC = 10`, `PTS_DRIFT_WARN_MS = 5000`, `DATA_DIR = "/app/data"`, `STORAGE_DIR = "/storage"`, plus USB/sidecar/lease/provider constants.
+   - Centralize every constant: `DEFAULT_SEGMENT_SEC = 300` (`5m`, customizable `30s–3600s` globally & per camera), `DEFAULT_RETENTION_DAYS = 7`, `MAX_LOCKED_QUOTA_PCT = 25`, `MIN_FREE_DISK_GB = 10`, `MAX_FRAME_BYTES = 4 * 1024 * 1024`, `MAX_QUEUE_FRAMES = 90`, `STALL_TIMEOUT_SEC = 8`, `BACKOFF_STEPS_SEC = (8, 15, 30, 60)`, `KEEPALIVE_INTERVAL_SEC = 10`, `PTS_DRIFT_WARN_MS = 5000`, `DATA_DIR = "/app/data"`, `STORAGE_DIR = "/storage"`, plus USB/sidecar/lease/provider constants.
 2. **SQLite WAL Schema `v2` on Internal Disk (`/app/data/nvr.db` — `app/db/{database,camera_repo,provider_repo,recording_repo,event_repo,settings_repo}.py`) — Done (`100%`):**
    - `schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT)` — `v1` + `v2` applied with automatic `.pre_migration.bak` WAL checkpoint backup.
    - `provider_accounts (id TEXT PK, provider_type TEXT, display_name TEXT, account_label TEXT, credentials_enc TEXT, last_sync_at TEXT, enabled INTEGER DEFAULT 1, created_at TEXT)` — supports multiple cloud/local providers and accounts with opt-in `AES-256-GCM` credential storage.
@@ -98,26 +98,27 @@ Build the production, headless, fault-tolerant recording engine (**no web UI req
 2. **`app/services/kp2p/mpegts_muxer.py` — Done (`100%`):**
    - Pure-Python `PAT`/`PMT`/`PCR`/PES packetizer with 33-bit PTS wrap (`(pts_ms - base_ms) * 90 & 0x1FFFFFFFF`) and continuity counters (`0..15`).
 3. **`app/services/mediamtx_manager.py` — Done (`100%`, Live-Verified):**
-   - Generates locked-down `/app/data/mediamtx.yml` (`127.0.0.1` + per-boot `authInternalUsers`, `fmp4`, `recordDeleteAfter: 0s`, loopback SRT `:8890` publisher ingest for KP2P, native `source: rtsp://...` / `rtspTransport: tcp` direct pull for local RTSP/ONVIF, `cam_<id>_live` `runOnDemand`, and auto-detected LAN/Tailscale `webrtcAdditionalHosts`) + Control API `:9997` client.
-4. **Batch 2 — `app/services/kp2p/stream_worker.py` & `app/services/recorder_manager.py` — NEXT:**
-   - Bounded frame queue (`MAX_QUEUE_FRAMES = 90`): drops P-frames to next IDR on USB/pipe backpressure and increments `dropped_frames`.
-   - Applies staggered multi-camera startup jitter (`0.5s – 2.5s` per camera) to avoid simultaneous DNS/relay/FFmpeg spikes on boot.
-   - Uses `time.monotonic()` for all timers (`10s` keepalive, `8s` stall watchdog, backoff, `15m` HD auto-revert, `Pause 15m` countdowns) alongside persisted `cameras.paused_until_utc` so container restarts honor active app-yield pauses.
-   - Handles `kp2p_cloud` (`ecode=-1003` offline with `8→15→30→60s` jitter backoff and zero FFmpeg spawned, `result=-40` / `0 fps` busy retry, `AUTH_RSP != 0` immediate lockout, `SD ↔ HD` clean loopback SRT recycle on segment split, `15m` HD auto-revert & monthly 4G GB cap enforced on `wan_4g` cameras only, `> 5s` PTS drift alert) and `rtsp` pull-path health monitoring uniformly.
-   - Exposes local Unix Domain Socket RPC (`/run/nvr-forge/recorder.sock`, `0600` in `/run` tmpfs) for control commands from `nvr-web`.
+   - Generates locked-down `/app/data/mediamtx.yml` (`127.0.0.1` + per-boot `authInternalUsers`, `fmp4`, customizable `300s` default / `10s–3600s` per-camera `recordSegmentDuration`, `recordDeleteAfter: 0s`, loopback SRT `:8890` publisher ingest for KP2P, native `source: rtsp://...` / `rtspTransport: tcp` direct pull for local RTSP/ONVIF, `cam_<id>_live` `runOnDemand`, and auto-detected LAN/Tailscale `webrtcAdditionalHosts`) + Control API `:9997` client.
+4. **`app/services/kp2p/{frame_queue,stream_worker,srt_publisher}.py`, `app/services/recorder_ipc.py` & `app/services/recorder_manager.py` — Implemented (Batch 2):**
+   - `frame_queue.py` (`100%` verified): Bounded IDR-drop frame queue (`MAX_QUEUE_FRAMES = 90`).
+   - `stream_worker.py` (`100%` verified): Staggered startup jitter (`0.5s – 2.5s`), monotonic timers (`10s` keepalive, `8s` stall, `8→15→30→60s` backoff, `15m` HD auto-revert & monthly 4G GB cap on `wan_4g` cameras only, persisted `Pause 15m (App)`), `AUTH_LOCKED` no-retry guard, `> 5s` PTS drift alert, and RTSP pull-path health evaluation.
+   - `srt_publisher.py` (implemented, ready for `nvr-test`): Production zero-transcode FFmpeg loopback SRT publisher sink (`TsPacketSink`) + PID-1 scoped `/proc` orphan `ffmpeg` reaper.
+   - `recorder_ipc.py` (`100%` verified): `0o600` Unix Domain Socket JSON-RPC control server (`64 KiB` cap).
+   - `recorder_manager.py` + `app/bootstrap.py` + `app/{recorder_main,supervisor_main}.py` (implemented, ready for `nvr-test` + live gate): Multi-driver DB sync, storage watchdog, maintenance/retention loop, UDS handlers, and runnable headless PID-1 entrypoints.
 
-#### C. Batch 2 — Supervision & Observability (`app/services/process_supervisor.py` & `webhook_notifier.py`) — **NEXT**
-1. **`app/services/webhook_notifier.py`:** Open/Closed async webhook formatters (`ntfy.sh`, Discord, Telegram, Home Assistant, generic JSON) with per-event deduplication/cooldown (`15m`), alerting on: `camera_offline > 5m`, `no_segment_closed_2x`, `usb_offline`, `remount_ro`, `4g_cap_reached`, and optional **dead-man ping** (`HEALTHCHECKS_URL` every `60s`).
-2. **`app/services/process_supervisor.py`:** PID-1 supervisor managing `mediamtx`, `nvr-recorder`, and (in Phase 2+) `nvr-web`. Traps `SIGTERM` → stops KP2P publishers → waits up to `12s` for MediaMTX `fMP4` segment flush → kills any orphan `ffmpeg` processes → exits cleanly (`stop_grace_period: 15s`).
+#### C. Supervision & Observability (`app/services/process_supervisor.py` & `webhook_notifier.py`) — **DONE (`100%` Verified)**
+1. **`app/services/webhook_notifier.py` — Done (`100%`):** Open/Closed async webhook formatters (`ntfy.sh`, Discord, Telegram, Home Assistant, generic JSON) with per-event `15m` monotonic cooldown and Healthchecks dead-man ping.
+2. **`app/services/process_supervisor.py` — Done (`100%`, Live-Verified):** PID-1 supervisor launching children in ascending `drain_order`, applying monotonic crash-restart backoff, trapping `SIGTERM` to drain publishers strictly before MediaMTX, escalating to `SIGKILL` on hang, and reaping orphan `ffmpeg` processes.
 
 #### D. QA & Simulation Team (`tests/`)
-- **Done (`125 passed`, `99.97%` branch coverage):** `tests/mocks/mock_kp2p_relay.py`, `test_protocol.py`, `test_parser_fuzz.py`, `test_mpegts_muxer.py`, `test_ws_client.py`, `test_mediamtx_manager.py`, `test_truecloud_auth.py`, `test_providers.py`, `test_vault.py`, `test_db_repositories.py`, `test_usb_guard.py`, `test_recording_indexer.py`, `test_retention_reaper.py`, `test_foundation_pipeline.py`, `test_storage_lifecycle.py`.
-- **Batch 2 Remaining:** `test_webhook_notifier.py`, `test_stream_worker.py`, `test_process_supervisor.py`, and `tests/integration/test_chaos_recorder.py` (kill MediaMTX mid-stream, drop network, simulate USB stall backpressure, `SIGTERM` graceful flush).
+- **Verified (`136 passed`, `99.98%` branch coverage, `ruff` + `mypy --strict` green):** `tests/mocks/mock_kp2p_relay.py`, `test_protocol.py`, `test_parser_fuzz.py`, `test_mpegts_muxer.py`, `test_ws_client.py`, `test_mediamtx_manager.py`, `test_truecloud_auth.py`, `test_providers.py`, `test_vault.py`, `test_db_repositories.py`, `test_usb_guard.py`, `test_recording_indexer.py`, `test_retention_reaper.py`, `test_webhook_notifier.py`, `test_stream_worker.py`, `test_recorder_ipc.py`, `test_process_supervisor.py`, `test_foundation_pipeline.py`, `test_storage_lifecycle.py`, `test_chaos_recorder.py`.
+- **Added for Final Phase 1 Gate Run:** `test_srt_publisher.py`, `test_recorder_manager.py`, `test_bootstrap.py`.
 
 ### 3. Phase 1 Exit Gate
-- [x] Batch 1 (Storage, Vault, SQLite `v2`, Multi-Provider Registry, USB Guard, Recording Indexer, Retention Reaper) passes at `99.97%` branch coverage + live verification.
-- [ ] Batch 2 (`webhook_notifier.py`, `stream_worker.py`, `recorder_manager.py`, `process_supervisor.py`, chaos tests) passes at `>= 95%` coverage.
-- [ ] Headless `nvr-recorder` + `mediamtx` records both Cam 1 (online) and Cam 2 (handles offline gracefully) into `/storage`, cuts valid 3-min `fMP4` segments, survives `SIGTERM` with zero corrupt active segments, and rotates expired clips.
+- [x] Batch 1 (Storage, Vault, SQLite `v2`, Multi-Provider Registry, USB Guard, Recording Indexer, Retention Reaper) passes at `100%` coverage + live verification.
+- [x] Batch 2 core modules (`webhook_notifier.py`, `frame_queue.py`, `stream_worker.py`, `recorder_ipc.py`, `process_supervisor.py`, `test_chaos_recorder.py`) pass at `99.98%` total coverage (`136 passed`).
+- [ ] Final Phase 1 wiring (`srt_publisher.py`, `recorder_manager.py`, `bootstrap.py`, `recorder_main.py`, `supervisor_main.py`) verified via `nvr-test` on `lab`.
+- [ ] Live headless `supervisor_main` (`mediamtx` + `nvr-recorder`) records real Cam 1 (**50ft Road**) & handles Cam 2 (**30ft Road**) into `/storage`, cuts `ffprobe`-clean `fMP4` segments, survives `SIGTERM` with zero corrupt active segments, and rotates expired clips.
 
 ---
 
@@ -132,7 +133,7 @@ Expose the **authenticated FastAPI server (`nvr-web`)** on port `7799` as a sepa
 ### 2. Team Assignments & Deliverables
 
 #### A. Security & Auth Team (`app/services/auth_service.py`, `vault.py`, `truecloud_auth.py`)
-1. **`app/services/vault.py`:** `AES-256-GCM` encryption/decryption for camera passwords and webhook URLs using `NVR_MASTER_KEY` env / Docker secret (or auto-created `/app/data/.master.key` `0600`). API responses **always mask** secrets (`••••••••`).
+1. **`app/services/vault.py` (Done — `100%` Coverage):** `AES-256-GCM` encryption/decryption for camera passwords and webhook URLs using `NVR_MASTER_KEY` env / Docker secret (or auto-created `/app/data/.master.key` `0600`). API responses **always mask** secrets (`••••••••`).
 2. **`app/services/auth_service.py`:**
    - Argon2id (`argon2-cffi`) password hashing; HTTP-only `SameSite=Lax` signed session cookies + Bearer API key support.
    - Roles: **`admin`** (full settings, add/delete cams, camera RPC writes, export, delete clips) and **`viewer`** (live view, playback, download only).

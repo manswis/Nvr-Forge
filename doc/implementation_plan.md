@@ -27,13 +27,13 @@
 ## 2. Confirmed Requirements & Corrected 4G SIM Economics
 
 - **Current Fleet:** 2 remote 4G LTE cameras (`T18185-A` / `C3-Q-APS-4G`, `Quectel EC800E`), dynamically scalable via UI (`+ Add Camera`) keyed by `(device_id, channel)`.
-- **Rolling Segment & Rotation Defaults:** **3-minute (`180s`) `fMP4` segments** with **7-day (`168h`) rolling auto-deletion** — both customizable globally and per camera, plus locked-clip cap (max 25% of quota) and low-disk emergency prune.
+- **Rolling Segment & Rotation Defaults:** **5-minute (`300s`) `fMP4` segments** with **7-day (`168h`) rolling auto-deletion** — both customizable globally and per camera (`30s–3600s` with quick UI presets `1m/3m/5m/10m/15m/30m/60m`), plus locked-clip cap (max 25% of quota) and low-disk emergency prune.
 - **Corrected Storage & 4G Cellular Data Math (24/7 Continuous):**
 
-| Stream Profile | Bitrate (Approx.) | Size per 3-Min Clip | Files / Day (1 Cam / 2 Cams) | 7-Day Storage (2 Cams) | Monthly 4G Data (1 Cam / 2 Cams) |
+| Stream Profile | Bitrate (Approx.) | Size per 5-Min Clip | Files / Day (1 Cam / 2 Cams) | 7-Day Storage (2 Cams) | Monthly 4G Data (1 Cam / 2 Cams) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Sub-Stream (`stream=1`, `800×448`)** *(Default)* | `~200 kbps` | `~5.4 MB` | `480` / **`960`** | `~36 GB` (`6,720` files) | `~78 GB/mo` / **`~156 GB/mo`** |
-| **Main Stream (`stream=0`, `2304×1296`)** | `~900 kbps` | `~24.3 MB` | `480` / **`960`** | `~163 GB` (`6,720` files) | `~350 GB/mo` / **`~700 GB/mo`** |
+| **Sub-Stream (`stream=1`, `800×448`)** *(Default)* | `~200 kbps` | `~9.0 MB` | `288` / **`576`** | `~36 GB` (`4,032` files) | `~78 GB/mo` / **`~156 GB/mo`** |
+| **Main Stream (`stream=0`, `2304×1296`)** | `~900 kbps` | `~40.5 MB` | `288` / **`576`** | `~163 GB` (`4,032` files) | `~350 GB/mo` / **`~700 GB/mo`** |
 
 - **Audio Recording Control:** Per-camera `record_audio` toggle (also saves ~16 kbps / ~5 GB/month per cam when disabled; verify local audio-recording consent rules before enabling).
 

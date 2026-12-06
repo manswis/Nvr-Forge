@@ -136,10 +136,11 @@ def test_render_mediamtx_config_security_invariants_and_errors(tmp_path: Path) -
         camera_ids=["1", "2"],
         internal_password=secret,
         storage_dir=tmp_path,
-        segment_sec=180,
+        segment_sec=300,
         webrtc_ice_hosts=["192.168.1.10", "100.64.0.5"],
         segment_complete_cmd="/usr/bin/nvr-hook $MTX_SEGMENT_PATH",
         pull_sources={"2": "rtsp://admin:pw@192.168.1.50:554/stream1"},
+        camera_segment_overrides={"1": 600},
     )
     assert "rtspAddress: 127.0.0.1:8554" in cfg
     assert "apiAddress: 127.0.0.1:9997" in cfg
@@ -147,6 +148,8 @@ def test_render_mediamtx_config_security_invariants_and_errors(tmp_path: Path) -
     assert "srt: yes" in cfg and "srtAddress: 127.0.0.1:8890" in cfg
     assert "authMethod: internal" in cfg
     assert "recordFormat: fmp4" in cfg
+    assert "recordSegmentDuration: 300s" in cfg
+    assert "recordSegmentDuration: 600s" in cfg
     assert "recordDeleteAfter: 0s" in cfg
     assert "runOnRecordSegmentComplete:" in cfg
     assert "cam_1:" in cfg and "cam_1_live:" in cfg and "cam_2_live:" in cfg
@@ -155,6 +158,10 @@ def test_render_mediamtx_config_security_invariants_and_errors(tmp_path: Path) -
     assert "rtspTransport: tcp" in cfg
     assert AppConstants.MEDIAMTX_PATH_PREFIX == "cam_"
 
+    with pytest.raises(ValidationError):
+        render_mediamtx_config(["1"], secret, segment_sec=5)
+    with pytest.raises(ValidationError):
+        render_mediamtx_config(["1"], secret, segment_sec=3601)
     with pytest.raises(ValidationError):
         render_mediamtx_config(
             ["2"],
@@ -192,7 +199,11 @@ async def test_mediamtx_control_client_upsert_patch_delete_list_and_errors() -> 
     )
     client = MediaMtxControlClient(internal_password="boot-secret", http_client=http_ok)
     await client.upsert_camera_paths("1")
-    await client.upsert_camera_paths("2", pull_rtsp_url="rtsp://admin:pw@192.168.1.50:554/s1")
+    await client.upsert_camera_paths(
+        "2",
+        pull_rtsp_url="rtsp://admin:pw@192.168.1.50:554/s1",
+        segment_sec_override=600,
+    )
     await client.delete_camera_paths("1")
     listed = await client.list_paths()
     assert listed == {"items": [{"name": "cam_1"}]}
@@ -202,6 +213,7 @@ async def test_mediamtx_control_client_upsert_patch_delete_list_and_errors() -> 
         "source": "rtsp://admin:pw@192.168.1.50:554/s1",
         "sourceOnDemand": False,
         "rtspTransport": "tcp",
+        "recordSegmentDuration": "600s",
     }
 
     # Error matrix across add, patch, delete, and list_paths

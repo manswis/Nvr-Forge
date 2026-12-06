@@ -241,6 +241,10 @@ def test_camera_stream_worker_4g_policies_pause_outcomes_and_rtsp(tmp_path: Path
     assert drift == 12_000
     assert w_4g.telemetry().pts_drift_warnings == 1
     assert w_4g.telemetry().bytes_rx == 48
+    w_4g.record_transport_bytes(0)
+    w_4g.record_transport_bytes(188)
+    assert w_4g.telemetry().bytes_rx == 236
+    assert w_4g.telemetry().state == WorkerState.STREAMING
 
     # 5. Session outcomes: offline backoff, slot busy, auth lockout (no retry), completed reset
     assert w_4g.handle_session_outcome(CameraSessionOutcome.CAMERA_OFFLINE, "ecode=-1003") == 8.0

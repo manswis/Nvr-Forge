@@ -227,6 +227,15 @@ class CameraStreamWorker:
             )
         return drift
 
+    def record_transport_bytes(self, byte_count: int) -> None:
+        """Record live MPEG-TS transport bytes and mark worker actively STREAMING."""
+        if byte_count <= 0:
+            return
+        self._state = WorkerState.STREAMING
+        self._bytes_rx += byte_count
+        self._reconnect_attempts = 0
+        self._last_error = None
+
     def handle_session_outcome(
         self,
         outcome: CameraSessionOutcome,
