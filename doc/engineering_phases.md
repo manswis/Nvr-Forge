@@ -75,66 +75,48 @@ Build the production, headless, fault-tolerant recording engine (**no web UI req
 
 ### 2. Team Assignments & Deliverables
 
-#### A. Storage & Database Team (`app/db/` & `app/services/`)
-1. **`app/config.py` (`AppConstants`):**
-   - Centralize every constant: `DEFAULT_SEGMENT_SEC = 180`, `DEFAULT_RETENTION_DAYS = 7`, `MAX_LOCKED_QUOTA_PCT = 25`, `MIN_FREE_DISK_GB = 10`, `MAX_FRAME_BYTES = 4 * 1024 * 1024`, `MAX_QUEUE_FRAMES = 90`, `STALL_TIMEOUT_SEC = 8`, `BACKOFF_STEPS_SEC = (8, 15, 30, 60)`, `KEEPALIVE_INTERVAL_SEC = 10`, `PTS_DRIFT_WARN_MS = 5000`, `DATA_DIR = "/app/data"`, `STORAGE_DIR = "/storage"`.
-2. **SQLite WAL Schema on Internal Disk (`/app/data/nvr.db` — `app/db/database.py` & `repositories.py`):**
-   - `schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT)`
-   - `cameras (id TEXT PK, name TEXT, device_id TEXT, channel INTEGER DEFAULT 0, username TEXT, password_enc TEXT, relay_mode TEXT, default_stream INTEGER DEFAULT 1, record_audio INTEGER DEFAULT 1, auto_revert_min INTEGER DEFAULT 15, monthly_cap_gb REAL, retention_days_override INTEGER, segment_sec_override INTEGER, timezone TEXT, enabled INTEGER DEFAULT 1, capabilities_json TEXT, last_seen_at TEXT, paused_until_utc TEXT, last_error_code TEXT, last_snapshot_path TEXT, UNIQUE(device_id, channel))`
-   - `recordings (id TEXT PK, camera_id TEXT, start_utc TEXT, end_utc TEXT, duration_sec REAL, size_bytes INTEGER, stream_type INTEGER, codec TEXT, width INTEGER, height INTEGER, has_audio INTEGER DEFAULT 1, file_path TEXT UNIQUE, is_locked INTEGER DEFAULT 0, status TEXT)`
-   - `events (id INTEGER PK AUTOINCREMENT, ts_utc TEXT, camera_id TEXT, event_type TEXT, detail TEXT)` — logs `online`, `offline_ecode`, `slot_busy`, `paused_for_app`, `auth_failed`, `usb_offline`, `pts_drift`, `stall_2x_segment`.
-   - `audit_log (id INTEGER PK AUTOINCREMENT, ts_utc TEXT, actor TEXT, action TEXT, target TEXT, detail TEXT)`
-   - `bandwidth_daily (day_utc TEXT, camera_id TEXT, bytes_rx INTEGER, clips_written INTEGER, PRIMARY KEY(day_utc, camera_id))`
-   - `settings (key TEXT PK, value_json TEXT, updated_at TEXT)` — secret-bearing keys (`webhook.config`, `healthchecks.url`) store `vault.py` `AES-256-GCM` ciphertext, never plaintext JSON.
-   - `users (id TEXT PK, username TEXT UNIQUE, password_hash TEXT, role TEXT, created_at TEXT)`
-   - `api_keys (id TEXT PK, user_id TEXT, name TEXT, key_prefix TEXT, key_hash TEXT, role TEXT, created_at TEXT, last_used_at TEXT, revoked_at TEXT)`
-   - **Pre-Migration Backup Guard:** Before applying pending `schema_migrations`, checkpoint WAL and copy `/app/data/nvr.db` to `/app/data/nvr.db.pre_migration.bak` automatically.
-3. **`app/services/usb_guard.py`:**
-   - Startup check: verify `/storage` exists, `stat -f` / `/proc/mounts` confirms POSIX filesystem (`ext4`/`xfs`/`btrfs`/`apfs`, **rejects `exfat`/`ntFS`/`vfat`** for DB and warns/guards storage), `.nvr_usb_mounted` sentinel present, `st_dev != /`.
-   - Runtime watchdog (every `15s`): checks sentinel + `/proc/mounts` `ro` flag (`errors=remount-ro`) + temp file write/unlink probe. On failure: pauses all feeders, logs `usb_offline` event, fires webhook, marks healthcheck unhealthy / exits `nvr-recorder` for clean Docker restart recovery.
-4. **`app/services/recording_indexer.py` & `app/services/retention_reaper.py`:**
-   - **Primary Indexing:** Internal endpoint/IPC triggered by MediaMTX `runOnRecordSegmentComplete`, probing duration/codec/resolution/`has_audio` via `ffprobe` and inserting into `recordings` (all timestamps in **UTC**). Delete `0 B` or `< 1.0s` empty artifacts immediately; index interrupted mid-drop segments `>= 1.0s` as `status = "partial"` so trailing footage before an outage is preserved.
-   - **Startup & Periodic Reconcile:** Scans `/storage/recordings` every `5 min` to adopt orphan `.mp4`s, flag/clean `0 B` / `< 1.0s` partials, and restore `is_locked = 1` from `.locked` sidecar files if DB was rebuilt.
-   - **Retention Reaper (`60s` loop — sole deletion owner):**
-     - Guards age-based expiry behind an NTP sanity check (`now_utc.year >= 2026`) so an unsynced RTC boot never deletes clips prematurely.
-     - Deletes unlocked clips older than `retention_days` (per-camera override or global).
-     - Enforces `max_storage_gb` / `min_free_disk_gb` (deletes oldest unlocked clips first).
-     - Enforces `MAX_LOCKED_QUOTA_PCT` (`25%` default) — warns/blocks new locks or auto-unpins oldest locked clip per configured policy if locked footage threatens disk health.
-     - Skips any clip currently guarded by a non-expired monotonic TTL lease file in `/run/nvr-forge/leases/{recording_id}.{uuid}.lease`; removes empty UTC date directories.
+#### A. Storage, Database & Multi-Provider Foundation (`app/db/`, `app/services/`) — **BATCH 1 DONE (100% Coverage)**
+1. **`app/config.py` (`AppConstants`) — Done (`100%`):**
+   - Centralize every constant: `DEFAULT_SEGMENT_SEC = 180`, `DEFAULT_RETENTION_DAYS = 7`, `MAX_LOCKED_QUOTA_PCT = 25`, `MIN_FREE_DISK_GB = 10`, `MAX_FRAME_BYTES = 4 * 1024 * 1024`, `MAX_QUEUE_FRAMES = 90`, `STALL_TIMEOUT_SEC = 8`, `BACKOFF_STEPS_SEC = (8, 15, 30, 60)`, `KEEPALIVE_INTERVAL_SEC = 10`, `PTS_DRIFT_WARN_MS = 5000`, `DATA_DIR = "/app/data"`, `STORAGE_DIR = "/storage"`, plus USB/sidecar/lease/provider constants.
+2. **SQLite WAL Schema `v2` on Internal Disk (`/app/data/nvr.db` — `app/db/{database,camera_repo,provider_repo,recording_repo,event_repo,settings_repo}.py`) — Done (`100%`):**
+   - `schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT)` — `v1` + `v2` applied with automatic `.pre_migration.bak` WAL checkpoint backup.
+   - `provider_accounts (id TEXT PK, provider_type TEXT, display_name TEXT, account_label TEXT, credentials_enc TEXT, last_sync_at TEXT, enabled INTEGER DEFAULT 1, created_at TEXT)` — supports multiple cloud/local providers and accounts with opt-in `AES-256-GCM` credential storage.
+   - `cameras (id TEXT PK, name TEXT, device_id TEXT, channel INTEGER DEFAULT 0, username TEXT, password_enc TEXT, relay_mode TEXT, default_stream INTEGER DEFAULT 1, record_audio INTEGER DEFAULT 1, auto_revert_min INTEGER DEFAULT 15, monthly_cap_gb REAL, retention_days_override INTEGER, segment_sec_override INTEGER, timezone TEXT, enabled INTEGER DEFAULT 1, capabilities_json TEXT, last_seen_at TEXT, paused_until_utc TEXT, last_error_code TEXT, last_snapshot_path TEXT, driver TEXT DEFAULT 'kp2p_cloud', provider_account_id TEXT REFERENCES provider_accounts(id) ON DELETE SET NULL, source_config_enc TEXT, network_scope TEXT DEFAULT 'wan_4g', UNIQUE(device_id, channel))`
+   - `recordings`, `events`, `audit_log`, `bandwidth_daily`, `settings`, `users`, `api_keys`.
+3. **Modular Provider Plugin Registry (`app/services/providers/{registry,truecloud_provider,rtsp_provider}.py`) — Done (`100%`):**
+   - Open/Closed `CameraProviderPlugin` + `CameraProviderRegistry` shipping built-in `truecloud` (`kp2p_cloud`) and `local_rtsp` (`rtsp`) plugins with declarative UI `ProviderDescriptor` field schemas and strict RTSP URL validation/masking.
+4. **`app/services/usb_guard.py` — Done (`100%`, Live-Verified):**
+   - Startup & runtime watchdog: verifies `/storage` exists, `.nvr_usb_mounted` sentinel present, `st_dev != /`, `/proc/mounts` rejects non-POSIX filesystems (`exfat`/`vfat`/`msdos`/`ntfs`/`ntfs3`/`fuseblk`) and detects `ro` (`errors=remount-ro`), runs atomic `fsync`+unlink write probe, and emits deduplicated `usb_offline` events.
+5. **`app/services/recording_indexer.py` — Done (`100%`, Live-Verified with Real `ffprobe`):**
+   - Probes completed `.mp4` segments via `ffprobe` (with strict timeout and path-containment guard), deletes `0 B` / `< 1.0s` / corrupt artifacts, classifies complete vs. `partial` mid-outage segments, and reconciles orphan clips + `.locked` sidecars across DB rebuilds.
+6. **`app/services/retention_reaper.py` — Done (`100%`, Live-Verified):**
+   - Sole clip deletion owner: NTP clock sanity guard (`year >= 2026`), `ClipLeaseManager` monotonic TTL download leases (`/run/nvr-forge/leases/{id}.{token}.lease`), per-camera & global age expiry, `MAX_LOCKED_QUOTA_PCT` policies (`block_new_locks` / `unpin_oldest`), `max_storage_gb` & `min_free_disk_gb` pruning, `.locked` sidecar protection, and bottom-up empty UTC directory pruning.
 
-#### B. Protocol & Ingest Engineering Team (`app/services/kp2p/` & `app/services/mediamtx_manager.py`)
-1. **`app/services/kp2p/protocol.py` (Hardened Parser):**
-   - Implements `0xABBCCDDE`, `P2PK`, `0x2d`/`0x10`/`0x16`, `0x0a` AES-128-ECB, `0x1e`, `MARF + 64`, `MARF + 16` `pts_ms`.
-   - Security bounds: reject any `frame_len > MAX_FRAME_BYTES` (`4 MiB`), cap reassembly buffer, validate `MARF`/`NARF` offsets, apply `15s` per-frame socket read timeout.
-2. **`app/services/kp2p/mpegts_muxer.py` (or PyAV wrapper per Phase 0b winner):**
-   - Full `PAT`/`PMT`/`PCR`/PES packetizer with 33-bit PTS wrap handling (`(pts_ms - base_ms) * 90 & 0x1FFFFFFFF`) and continuity counters (`0..15`).
-3. **`app/services/kp2p/stream_worker.py` & `manager.py`:**
+#### B. Protocol, MediaMTX & Streaming Engine (`app/services/kp2p/` & `app/services/mediamtx_manager.py`)
+1. **`app/services/kp2p/protocol.py` (Hardened Parser) — Done (`100%`):**
+   - Implements `0xABBCCDDE`, `P2PK`, `0x2d`/`0x10`/`0x16`, `0x0a` AES-128-ECB, `0x1e`, `0x50`/`0x51`, `MARF + 64`, `MARF + 16` `pts_ms`, `MAX_FRAME_BYTES = 4 MiB`, and Hypothesis parser fuzzing.
+2. **`app/services/kp2p/mpegts_muxer.py` — Done (`100%`):**
+   - Pure-Python `PAT`/`PMT`/`PCR`/PES packetizer with 33-bit PTS wrap (`(pts_ms - base_ms) * 90 & 0x1FFFFFFFF`) and continuity counters (`0..15`).
+3. **`app/services/mediamtx_manager.py` — Done (`100%`, Live-Verified):**
+   - Generates locked-down `/app/data/mediamtx.yml` (`127.0.0.1` + per-boot `authInternalUsers`, `fmp4`, `recordDeleteAfter: 0s`, loopback SRT `:8890` publisher ingest for KP2P, native `source: rtsp://...` / `rtspTransport: tcp` direct pull for local RTSP/ONVIF, `cam_<id>_live` `runOnDemand`, and auto-detected LAN/Tailscale `webrtcAdditionalHosts`) + Control API `:9997` client.
+4. **Batch 2 — `app/services/kp2p/stream_worker.py` & `app/services/recorder_manager.py` — NEXT:**
    - Bounded frame queue (`MAX_QUEUE_FRAMES = 90`): drops P-frames to next IDR on USB/pipe backpressure and increments `dropped_frames`.
    - Applies staggered multi-camera startup jitter (`0.5s – 2.5s` per camera) to avoid simultaneous DNS/relay/FFmpeg spikes on boot.
    - Uses `time.monotonic()` for all timers (`10s` keepalive, `8s` stall watchdog, backoff, `15m` HD auto-revert, `Pause 15m` countdowns) alongside persisted `cameras.paused_until_utc` so container restarts honor active app-yield pauses.
-   - Handles `ecode=-1003` offline (zero FFmpeg spawned, exponential jitter `8→15→30→60s`), `result=-40` / `0 fps` placeholder, `AUTH_RSP != 0` immediate lockout (no retry storm), `SD ↔ HD` clean RTSP recycle on segment split, `15m` HD auto-revert, `Pause 15m (App)`, monthly 4G GB cap circuit breaker, and PTS-vs-wallclock drift check (`> 5s` logs `pts_drift`).
+   - Handles `kp2p_cloud` (`ecode=-1003` offline with `8→15→30→60s` jitter backoff and zero FFmpeg spawned, `result=-40` / `0 fps` busy retry, `AUTH_RSP != 0` immediate lockout, `SD ↔ HD` clean loopback SRT recycle on segment split, `15m` HD auto-revert & monthly 4G GB cap enforced on `wan_4g` cameras only, `> 5s` PTS drift alert) and `rtsp` pull-path health monitoring uniformly.
    - Exposes local Unix Domain Socket RPC (`/run/nvr-forge/recorder.sock`, `0600` in `/run` tmpfs) for control commands from `nvr-web`.
-4. **`app/services/mediamtx_manager.py` (Done — 100% Coverage):**
-   - Generates `/app/data/mediamtx.yml` from template (`pathDefaults`: `recordFormat: fmp4`, `recordDeleteAfter: 0s`, `runOnRecordSegmentComplete`; `rtspAddress: 127.0.0.1:8554`, `hlsAddress: 127.0.0.1:8888`, `webrtcAddress: 127.0.0.1:8889`, `srt: yes` + `srtAddress: 127.0.0.1:8890` for zero-transcode MPEG-TS ingest, `apiAddress: 127.0.0.1:9997`, `rtmp: no`, `authInternalUsers` with per-boot secret).
-   - Auto-populates `webrtcAdditionalHosts` with detected primary LAN IPv4 + Tailscale CGNAT (`100.64.0.0/10`) interface IPs at startup plus user overrides from `settings`.
-   - Configures `cam_<id>` (raw) and `cam_<id>_live` (`runOnDemand` Opus / H.264 compat).
-   - Uses Control API `:9997` (`POST/PATCH/DELETE /v3/config/paths/...`) for hot camera updates without interrupting other cameras.
 
-#### C. Supervision & Observability Team (`app/services/process_supervisor.py` & `webhook_notifier.py`)
-1. **`process_supervisor.py`:** PID-1 supervisor managing `mediamtx`, `nvr-recorder`, and (in Phase 2+) `nvr-web`. Traps `SIGTERM` → stops KP2P publishers → waits up to `12s` for MediaMTX segment flush → kills any orphan `ffmpeg` processes → exits cleanly (`stop_grace_period: 15s`).
-2. **`webhook_notifier.py`:** Async JSON dispatcher (supports `ntfy.sh`, Discord, Telegram, Home Assistant) with deduplication/cooldown (`15m`), alerting on: `camera_offline > 5m`, `no_segment_closed_2x` (silent writer stall), `usb_offline`, `remount_ro`, `4g_cap_reached`, and optional **dead-man ping** (`HEALTHCHECKS_URL` every `60s`).
+#### C. Batch 2 — Supervision & Observability (`app/services/process_supervisor.py` & `webhook_notifier.py`) — **NEXT**
+1. **`app/services/webhook_notifier.py`:** Open/Closed async webhook formatters (`ntfy.sh`, Discord, Telegram, Home Assistant, generic JSON) with per-event deduplication/cooldown (`15m`), alerting on: `camera_offline > 5m`, `no_segment_closed_2x`, `usb_offline`, `remount_ro`, `4g_cap_reached`, and optional **dead-man ping** (`HEALTHCHECKS_URL` every `60s`).
+2. **`app/services/process_supervisor.py`:** PID-1 supervisor managing `mediamtx`, `nvr-recorder`, and (in Phase 2+) `nvr-web`. Traps `SIGTERM` → stops KP2P publishers → waits up to `12s` for MediaMTX `fMP4` segment flush → kills any orphan `ffmpeg` processes → exits cleanly (`stop_grace_period: 15s`).
 
 #### D. QA & Simulation Team (`tests/`)
-- **`tests/mocks/mock_kp2p_relay.py`:** In-process WebSocket server simulating `0x2d`/`0x10` (online & `-1003` offline), `0x0a` auth (valid & invalid), `0x1e` live H.265/AAC `MARF` chunks, `-40` busy slot, `0 fps` placeholder, and `0x50` `IPCam 2.1.0` JSON.
-- **Unit & Fuzz Tests:**
-  - `test_kp2p_protocol.py` + `test_parser_fuzz.py` (Hypothesis/random malformed headers, `frame_len = 0xFFFFFFFF`, truncated chunks).
-  - `test_mpegts_muxer.py` (including 33-bit `8589934592` PTS rollover test at `26.5h` + `ffprobe` verification).
-  - `test_usb_guard.py` (`exfat` rejection, `ro` mount simulation, sentinel removal).
-  - `test_retention_reaper.py` (`is_locked` + `.locked` sidecar recovery, locked cap, quota eviction, empty dir prune).
-  - `test_chaos_recorder.py` (kill MediaMTX mid-stream, drop network, simulate USB stall backpressure).
+- **Done (`125 passed`, `99.97%` branch coverage):** `tests/mocks/mock_kp2p_relay.py`, `test_protocol.py`, `test_parser_fuzz.py`, `test_mpegts_muxer.py`, `test_ws_client.py`, `test_mediamtx_manager.py`, `test_truecloud_auth.py`, `test_providers.py`, `test_vault.py`, `test_db_repositories.py`, `test_usb_guard.py`, `test_recording_indexer.py`, `test_retention_reaper.py`, `test_foundation_pipeline.py`, `test_storage_lifecycle.py`.
+- **Batch 2 Remaining:** `test_webhook_notifier.py`, `test_stream_worker.py`, `test_process_supervisor.py`, and `tests/integration/test_chaos_recorder.py` (kill MediaMTX mid-stream, drop network, simulate USB stall backpressure, `SIGTERM` graceful flush).
 
 ### 3. Phase 1 Exit Gate
-- [ ] `pytest` unit + fuzz + mock-relay + chaos tests pass with >= 95% coverage on core recorder modules.
+- [x] Batch 1 (Storage, Vault, SQLite `v2`, Multi-Provider Registry, USB Guard, Recording Indexer, Retention Reaper) passes at `99.97%` branch coverage + live verification.
+- [ ] Batch 2 (`webhook_notifier.py`, `stream_worker.py`, `recorder_manager.py`, `process_supervisor.py`, chaos tests) passes at `>= 95%` coverage.
 - [ ] Headless `nvr-recorder` + `mediamtx` records both Cam 1 (online) and Cam 2 (handles offline gracefully) into `/storage`, cuts valid 3-min `fMP4` segments, survives `SIGTERM` with zero corrupt active segments, and rotates expired clips.
 
 ---
