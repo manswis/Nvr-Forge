@@ -136,7 +136,7 @@ def _camera_audio_run_on_demand(
     src_url = build_rtsp_url(raw_path, internal_user, internal_password)
     dst_url = build_rtsp_url(audio_path, internal_user, internal_password)
     return (
-        f"ffmpeg -hide_banner -loglevel error -rtsp_transport tcp "
+        f"ffmpeg -hide_banner -loglevel error -fflags +igndts -rtsp_transport tcp "
         f"-analyzeduration {AppConstants.MEDIAMTX_FFMPEG_PROBE_US} "
         f"-probesize {AppConstants.MEDIAMTX_FFMPEG_PROBESIZE_BYTES} "
         f"-i {src_url} "
@@ -145,7 +145,8 @@ def _camera_audio_run_on_demand(
         f"-c:a libopus -ar {AppConstants.MEDIAMTX_OPUS_SAMPLE_RATE} "
         f"-ac {AppConstants.MEDIAMTX_OPUS_CHANNELS} "
         f"-b:a {AppConstants.MEDIAMTX_OPUS_BITRATE} "
-        f"-f rtsp -rtsp_transport tcp {dst_url}"
+        f"-f rtsp -rtsp_transport tcp -pkt_size {AppConstants.MEDIAMTX_RTSP_RTP_PKT_SIZE} "
+        f"{dst_url}"
     )
 
 
@@ -169,7 +170,8 @@ def _camera_live_run_on_demand(
         f"-c:a libopus -ar {AppConstants.MEDIAMTX_OPUS_SAMPLE_RATE} "
         f"-ac {AppConstants.MEDIAMTX_OPUS_CHANNELS} "
         f"-b:a {AppConstants.MEDIAMTX_OPUS_BITRATE} "
-        f"-f rtsp -rtsp_transport tcp {dst_url}"
+        f"-f rtsp -rtsp_transport tcp -pkt_size {AppConstants.MEDIAMTX_RTSP_RTP_PKT_SIZE} "
+        f"{dst_url}"
     )
 
 

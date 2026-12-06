@@ -304,11 +304,12 @@ async def test_stream_proxy_on_demand_wake_busy_timeout_disabled_and_release(
     assert (await svc_wake.proxy_whep_offer("k1", b"v=0\r\n")).status_code == 201
 
     # 4. Wake timeout -> final check sees busy (409 busy) vs IPC failure/non-ok (504 timeout)
+    max_polls = int(AppConstants.LIVE_WAKE_TIMEOUT_SEC / AppConstants.LIVE_WAKE_POLL_SEC) + 5
     clock.mono = 200.0
     ipc_late_busy = _FakeIpc(
         [{"ok": True, "data": {"status": "waking"}}, {"ok": True, "data": {"status": "busy"}}]
     )
-    mtx_never = MediaMtxControlClient("pw", http_client=_FakeMtxHttp([(404, "")] * 60))
+    mtx_never = MediaMtxControlClient("pw", http_client=_FakeMtxHttp([(404, "")] * max_polls))
     svc_lb = StreamProxyService(
         cam_repo, "pw", http_client=http, ipc_client=ipc_late_busy, mediamtx=mtx_never,
         sleep_fn=_advance_sleep, clock=clock,
@@ -318,7 +319,7 @@ async def test_stream_proxy_on_demand_wake_busy_timeout_disabled_and_release(
 
     clock.mono = 300.0
     ipc_err = _FakeIpc([OSError("sock down"), {"ok": False, "error": "nope"}])
-    mtx_never2 = MediaMtxControlClient("pw", http_client=_FakeMtxHttp([(404, "")] * 60))
+    mtx_never2 = MediaMtxControlClient("pw", http_client=_FakeMtxHttp([(404, "")] * max_polls))
     svc_to = StreamProxyService(
         cam_repo, "pw", http_client=http, ipc_client=ipc_err, mediamtx=mtx_never2,
         sleep_fn=_advance_sleep, clock=clock,

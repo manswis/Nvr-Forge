@@ -158,6 +158,8 @@ def test_render_mediamtx_config_security_invariants_and_errors(tmp_path: Path) -
     assert "-analyzeduration 500000 -probesize 500000" in cfg
     assert "-c:v copy -af aresample=async=1:first_pts=0 -c:a libopus -ar 48000 -ac 2 -b:a 32k" in cfg
     assert "-pix_fmt yuv420p" in cfg
+    assert "-fflags +igndts" in cfg
+    assert f"-pkt_size {AppConstants.MEDIAMTX_RTSP_RTP_PKT_SIZE}" in cfg
     assert "    record: no" in cfg
     assert '"rtsp://admin:pw@192.168.1.50:554/stream1"' in cfg
     assert "sourceOnDemand: no" in cfg

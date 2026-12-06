@@ -24,6 +24,8 @@ def test_build_srt_ffmpeg_command_validation() -> None:
     url = "srt://127.0.0.1:8890?streamid=publish:cam_1:user:pass"
     cmd = build_srt_ffmpeg_command(url)
     assert cmd[0] == "ffmpeg" and "-c" in cmd and "copy" in cmd and cmd[-1] == url
+    assert "-analyzeduration" in cmd and str(AppConstants.MEDIAMTX_FFMPEG_PROBE_US) in cmd
+    assert "-probesize" in cmd and str(AppConstants.MEDIAMTX_FFMPEG_PROBESIZE_BYTES) in cmd
 
     for bad in ("", "rtsp://127.0.0.1:8554/cam_1", "srt://127.0.0.1:8890 bad", "srt://a\nb"):
         with pytest.raises(ValidationError):

@@ -253,6 +253,7 @@ class AppConstants:
     MEDIAMTX_VIDEO_PIX_FMT: str = "yuv420p"
     MEDIAMTX_FFMPEG_PROBE_US: int = 500000
     MEDIAMTX_FFMPEG_PROBESIZE_BYTES: int = 500000
+    MEDIAMTX_RTSP_RTP_PKT_SIZE: int = 1200
     MEDIAMTX_AUDIO_RESAMPLE_FILTER: str = "aresample=async=1:first_pts=0"
     MEDIAMTX_HTTP_TIMEOUT_SEC: float = 5.0
     MEDIAMTX_INTERNAL_USER: str = "nvr_internal"
@@ -315,7 +316,7 @@ class AppConstants:
     LIVE_ON_DEMAND_INITIAL_LEASE_SEC: float = 30.0
     LIVE_ON_DEMAND_GRACE_SEC: float = 15.0
     LIVE_ON_DEMAND_KEEPALIVE_POLL_SEC: float = 5.0
-    LIVE_WAKE_TIMEOUT_SEC: float = 8.0
+    LIVE_WAKE_TIMEOUT_SEC: float = 15.0
     LIVE_WAKE_POLL_SEC: float = 0.25
     SCHEDULE_IDLE_POLL_SEC: float = 1.0
     DEGRADED_AUDIT_COOLDOWN_SEC: float = 900.0

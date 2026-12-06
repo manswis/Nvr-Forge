@@ -730,8 +730,7 @@
                 !this.isCameraPaused(cam) &&
                 st !== "playing" &&
                 st !== "connecting" &&
-                st !== "busy" &&
-                st !== "wake_timeout"
+                st !== "busy"
               ) {
                 this.connectCameraStream(cam.id);
               }
