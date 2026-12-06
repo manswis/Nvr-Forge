@@ -268,6 +268,14 @@
         busy: false,
         error: "",
       },
+      timePicker: {
+        open: false,
+        intervalIdx: -1,
+        field: "start_min",
+        hour24: Math.floor(C.SCHEDULE.DEFAULT_START_MIN / C.SCHEDULE.MINUTES_PER_HOUR),
+        minute: 0,
+        isEndOfDay: false,
+      },
 
       // --- View 5: Full Split Settings Popup ---
       settingsModalOpen: false,
@@ -596,6 +604,28 @@
           }));
       },
 
+      get weeklyScheduleMatrix() {
+        return SCHED.buildWeeklyMatrix(this.cameraRecDraft.intervals);
+      },
+
+      get timePickerPeriod() {
+        if (this.timePicker.isEndOfDay) return "AM";
+        return this.timePicker.hour24 < C.SCHEDULE.NOON_HOUR ? "AM" : "PM";
+      },
+
+      get timePickerHour12() {
+        if (this.timePicker.isEndOfDay) return C.SCHEDULE.NOON_HOUR;
+        return this.timePicker.hour24 % C.SCHEDULE.NOON_HOUR || C.SCHEDULE.NOON_HOUR;
+      },
+
+      get timePickerDisplayLabel() {
+        const isEnd = this.timePicker.field === "end_min";
+        const mins = this.timePicker.isEndOfDay
+          ? C.SCHEDULE.MINUTES_PER_DAY
+          : SCHED.composeMinutes(this.timePicker.hour24, this.timePicker.minute, isEnd);
+        return SCHED.formatMinutes(mins, this.use24HourClock, isEnd);
+      },
+
       // --- Session & Fleet Lifecycle ---
       async bootstrapSession() {
         try {
@@ -826,6 +856,7 @@
         this.cameraSheetOpen = false;
         this.cameraDiscardAlertOpen = false;
         this.copyRecModal.open = false;
+        this.timePicker.open = false;
         this.closeVodPlayer();
         await API.logout().catch(() => {});
         this.stopRealtime();
@@ -1862,6 +1893,7 @@
         this.cameraLteWarnAck = false;
         this.cameraHwError = "";
         this.cameraDiscardAlertOpen = false;
+        this.timePicker.open = false;
         this.cameraConfirmAction = null;
         this.cameraSheetOpen = false;
       },
@@ -1952,9 +1984,162 @@
           return;
         }
         this.cameraRecDraft.intervals = this.cameraRecDraft.intervals.concat([
-          SCHED.buildDefaultInterval(this.cameraRecDraft.intervals),
+          SCHED.buildSmartNextInterval(this.cameraRecDraft.intervals),
         ]);
         this.scheduleValidateDraft();
+      },
+
+      scheduleDayPresetFor(interval) {
+        return SCHED.matchDayPreset(interval ? interval.days : []);
+      },
+
+      applyScheduleDayPreset(idx, presetDays) {
+        if (!this.isAdmin || !this.cameraNvrForm.enabled) return;
+        const item = this.cameraRecDraft.intervals[idx];
+        if (!item) return;
+        item.days = Array.from(presetDays || []);
+        this.scheduleValidateDraft();
+      },
+
+      formatScheduleMinutes(minutes, isEnd = false) {
+        return SCHED.formatMinutes(minutes, this.use24HourClock, isEnd);
+      },
+
+      openTimePicker(idx, field) {
+        if (!this.isAdmin || !this.cameraNvrForm.enabled) return;
+        const item = this.cameraRecDraft.intervals[idx];
+        if (!item) return;
+        const isEnd = field === "end_min";
+        const parts = SCHED.decomposeMinutes(item[field], isEnd);
+        this.timePicker = {
+          open: true,
+          intervalIdx: idx,
+          field,
+          hour24: parts.hour24,
+          minute: parts.minute,
+          isEndOfDay: parts.isEndOfDay,
+        };
+        this.$nextTick(() => {
+          const el = document.querySelector(".ui-time-picker [aria-selected='true']");
+          if (el && typeof el.focus === "function") el.focus();
+        });
+      },
+
+      closeTimePicker() {
+        this.timePicker.open = false;
+      },
+
+      commitTimePickerValue() {
+        const idx = this.timePicker.intervalIdx;
+        const field = this.timePicker.field;
+        const item = this.cameraRecDraft.intervals[idx];
+        if (!item) return;
+        const isEnd = field === "end_min";
+        const nextMins = this.timePicker.isEndOfDay
+          ? C.SCHEDULE.MINUTES_PER_DAY
+          : SCHED.composeMinutes(this.timePicker.hour24, this.timePicker.minute, isEnd);
+        item[field] = nextMins;
+        this.scheduleValidateDraft();
+      },
+
+      selectTimePickerHour12(h12) {
+        this.timePicker.isEndOfDay = false;
+        this.timePicker.hour24 = SCHED.hour12To24(h12, this.timePickerPeriod);
+        if (
+          this.timePicker.field === "end_min" &&
+          this.timePicker.hour24 === 0 &&
+          this.timePicker.minute === 0
+        ) {
+          this.timePicker.isEndOfDay = true;
+        }
+        this.commitTimePickerValue();
+      },
+
+      selectTimePickerHour24(h24) {
+        this.timePicker.isEndOfDay = false;
+        this.timePicker.hour24 = Number(h24);
+        if (
+          this.timePicker.field === "end_min" &&
+          this.timePicker.hour24 === 0 &&
+          this.timePicker.minute === 0
+        ) {
+          this.timePicker.isEndOfDay = true;
+        }
+        this.commitTimePickerValue();
+      },
+
+      selectTimePickerMinute(min) {
+        this.timePicker.isEndOfDay = false;
+        this.timePicker.minute = Number(min);
+        if (
+          this.timePicker.field === "end_min" &&
+          this.timePicker.hour24 === 0 &&
+          this.timePicker.minute === 0
+        ) {
+          this.timePicker.isEndOfDay = true;
+        }
+        this.commitTimePickerValue();
+      },
+
+      selectTimePickerPeriod(period) {
+        if (period !== "AM" && period !== "PM") return;
+        const h12 = this.timePickerHour12;
+        this.timePicker.isEndOfDay = false;
+        this.timePicker.hour24 = SCHED.hour12To24(h12, period);
+        if (
+          this.timePicker.field === "end_min" &&
+          this.timePicker.hour24 === 0 &&
+          this.timePicker.minute === 0
+        ) {
+          this.timePicker.isEndOfDay = true;
+        }
+        this.commitTimePickerValue();
+      },
+
+      selectTimePickerEndOfDay() {
+        if (this.timePicker.field !== "end_min") return;
+        this.timePicker.isEndOfDay = true;
+        this.timePicker.hour24 = 0;
+        this.timePicker.minute = 0;
+        this.commitTimePickerValue();
+        this.closeTimePicker();
+      },
+
+      applyTimePresetToPicker(preset) {
+        const idx = this.timePicker.intervalIdx;
+        const item = this.cameraRecDraft.intervals[idx];
+        if (!item || !preset) return;
+        item.start_min = Number(preset.start_min);
+        item.end_min = Number(preset.end_min);
+        this.scheduleValidateDraft();
+        this.closeTimePicker();
+      },
+
+      handleTimePickerKeydown(ev) {
+        if (!this.timePicker.open) return;
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          this.closeTimePicker();
+          return;
+        }
+        if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
+          ev.preventDefault();
+          const step = ev.key === "ArrowUp" ? C.SCHEDULE.SLOT_MIN : -C.SCHEDULE.SLOT_MIN;
+          const isEnd = this.timePicker.field === "end_min";
+          const cur = this.timePicker.isEndOfDay
+            ? C.SCHEDULE.MINUTES_PER_DAY
+            : this.timePicker.hour24 * C.SCHEDULE.MINUTES_PER_HOUR + this.timePicker.minute;
+          const maxVal = isEnd
+            ? C.SCHEDULE.MINUTES_PER_DAY
+            : C.SCHEDULE.MINUTES_PER_DAY - C.SCHEDULE.SLOT_MIN;
+          const minVal = isEnd ? C.SCHEDULE.SLOT_MIN : 0;
+          const next = Math.max(minVal, Math.min(maxVal, cur + step));
+          const parts = SCHED.decomposeMinutes(next, isEnd);
+          this.timePicker.hour24 = parts.hour24;
+          this.timePicker.minute = parts.minute;
+          this.timePicker.isEndOfDay = parts.isEndOfDay;
+          this.commitTimePickerValue();
+        }
       },
 
       removeScheduleInterval(idx) {
@@ -2609,6 +2794,8 @@
         if (ev.key === "Escape") {
           if (this.vodOpen) {
             this.closeVodPlayer();
+          } else if (this.timePicker.open) {
+            this.closeTimePicker();
           } else if (this.cameraDiscardAlertOpen) {
             this.cancelDiscardCameraSheet();
           } else if (this.copyRecModal.open) {

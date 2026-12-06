@@ -118,6 +118,29 @@
         Object.freeze({ id: 5, short: "S", label: "Sat" }),
         Object.freeze({ id: 6, short: "S", label: "Sun" }),
       ]),
+      HOURS_12: Object.freeze([12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
+      HOURS_24: Object.freeze([
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+        12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+      ]),
+      MINUTES_5: Object.freeze([0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]),
+      DAY_PRESETS: Object.freeze([
+        Object.freeze({ id: "everyday", label: "Every Day", days: Object.freeze([0, 1, 2, 3, 4, 5, 6]) }),
+        Object.freeze({ id: "weekdays", label: "Weekdays", days: Object.freeze([0, 1, 2, 3, 4]) }),
+        Object.freeze({ id: "weekends", label: "Weekends", days: Object.freeze([5, 6]) }),
+      ]),
+      TIME_PRESETS: Object.freeze([
+        Object.freeze({ id: "work", label: "Work 9A-5P", start_min: 540, end_min: 1020 }),
+        Object.freeze({ id: "daytime", label: "Day 6A-6P", start_min: 360, end_min: 1080 }),
+        Object.freeze({ id: "evening", label: "Eve 6P-12A", start_min: 1080, end_min: 1440 }),
+        Object.freeze({ id: "night", label: "Night 10P-6A (+1d)", start_min: 1320, end_min: 360 }),
+      ]),
+      FALLBACK_INTERVAL_CANDIDATES: Object.freeze([
+        Object.freeze({ start_min: 540, end_min: 1020 }),
+        Object.freeze({ start_min: 1320, end_min: 360 }),
+        Object.freeze({ start_min: 1020, end_min: 1320 }),
+        Object.freeze({ start_min: 360, end_min: 540 }),
+      ]),
       GAP_MIN_MS: 15000,
       GAP_EVENT_MATCH_WINDOW_MS: 180000,
       EXPECTED_GAP_EVENT_TYPES: Object.freeze([

@@ -649,6 +649,167 @@ nav a {
     color: rgb(var(--rgb-text-muted));
     padding: 0 0.25rem;
   }
+
+  /* Phase R4b: Read-Only 7-Row Weekly Overview Matrix */
+  .ui-week-matrix {
+    background-color: rgb(var(--rgb-inset));
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-control);
+    padding: 0.75rem 0.875rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+  }
+  .ui-week-row {
+    display: grid;
+    grid-template-columns: 2.25rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.625rem;
+  }
+  .ui-week-day {
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1rem;
+    color: rgb(var(--rgb-text-secondary));
+  }
+  .ui-week-track {
+    position: relative;
+    height: 0.5rem;
+    border-radius: 9999px;
+    background-color: rgb(var(--rgb-elevated));
+    border: 1px solid var(--color-border-subtle);
+    overflow: hidden;
+  }
+  .ui-week-ruler {
+    margin-left: 2.875rem;
+    padding-top: 0.25rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.75rem;
+    color: rgb(var(--rgb-text-muted));
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+
+  /* Phase R4b: Tappable Time Pill & Zero-Scroll Option C 5-Minute Time Picker */
+  .ui-time-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.4375rem 0.75rem;
+    border-radius: var(--radius-control);
+    background-color: rgb(var(--rgb-elevated));
+    border: 1px solid var(--color-border-default);
+    color: rgb(var(--rgb-text-primary));
+    font-size: 0.8125rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+  }
+  .ui-time-pill:hover:not(:disabled) {
+    border-color: var(--color-border-strong);
+    background-color: rgb(var(--rgb-surface));
+  }
+  .ui-time-pill:focus-visible,
+  .ui-time-pill[data-open="true"] {
+    border-color: rgb(var(--rgb-accent));
+    box-shadow: 0 0 0 2px rgb(var(--rgb-accent) / 0.22);
+    outline: none;
+  }
+  .ui-time-pill:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .ui-time-picker {
+    width: 100%;
+    background-color: rgb(var(--rgb-surface));
+    border: 1px solid var(--color-border-default);
+    box-shadow: var(--shadow-sheet);
+    display: flex;
+    flex-direction: column;
+    max-height: 92dvh;
+    border-radius: 1.125rem 1.125rem 0 0;
+    overflow: hidden;
+  }
+  @media (min-width: 768px) {
+    .ui-time-picker {
+      max-width: 24rem;
+      border-radius: 1rem;
+      max-height: 86dvh;
+    }
+  }
+
+  .ui-time-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.375rem;
+  }
+  .ui-time-grid-24 {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0.375rem;
+  }
+
+  .ui-time-cell {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.75rem;
+    padding: 0.25rem;
+    border-radius: var(--radius-control);
+    background-color: rgb(var(--rgb-inset));
+    border: 1px solid var(--color-border-subtle);
+    color: rgb(var(--rgb-text-primary));
+    font-size: 0.8125rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
+  }
+  .ui-time-cell:hover:not(:disabled) {
+    border-color: var(--color-border-strong);
+    background-color: rgb(var(--rgb-elevated));
+  }
+  .ui-time-cell:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+  .ui-time-cell[aria-selected="true"] {
+    background-color: rgb(var(--rgb-accent));
+    border-color: rgb(var(--rgb-accent));
+    color: rgb(var(--rgb-accent-fg));
+    font-weight: 600;
+  }
+
+  .ui-preset-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.25rem;
+    padding: 0.25rem 0.625rem;
+    border-radius: 9999px;
+    background-color: rgb(var(--rgb-inset));
+    border: 1px solid var(--color-border-subtle);
+    color: rgb(var(--rgb-text-secondary));
+    font-size: 0.75rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+  }
+  .ui-preset-chip:hover:not(:disabled) {
+    border-color: var(--color-border-strong);
+    color: rgb(var(--rgb-text-primary));
+    background-color: rgb(var(--rgb-elevated));
+  }
+  .ui-preset-chip[data-active="true"] {
+    background-color: rgb(var(--rgb-accent) / 0.14);
+    border-color: rgb(var(--rgb-accent) / 0.45);
+    color: rgb(var(--rgb-accent));
+    font-weight: 600;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

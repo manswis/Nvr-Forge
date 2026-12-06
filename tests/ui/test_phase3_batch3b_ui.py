@@ -79,7 +79,8 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         assert "text-[10px]" not in text, f"Sub-11px class in {path.name}"
         assert "100vh" not in text, f"Use 100dvh instead of 100vh in {path.name}"
 
-    # 2. Required Batch 3B CSS primitives (modals, custom dropdowns, iOS switches, split rail)
+    # 2. Required Batch 3B & Phase R4b CSS primitives (modals, switches, weekly matrix, time picker)
+    compiled_css = (_STATIC_DIR / "css" / "app.css").read_text(encoding="utf-8")
     for css_token in (
         ".ui-kpi-grid",
         ".ui-kpi-tile",
@@ -90,9 +91,30 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         ".ui-modal-md",
         ".ui-switch",
         ".ui-settings-rail",
+        ".ui-week-matrix",
+        ".ui-week-row",
+        ".ui-week-track",
+        ".ui-time-pill",
+        ".ui-time-picker",
+        ".ui-time-grid",
+        ".ui-time-grid-24",
+        ".ui-time-cell",
+        ".ui-preset-chip",
         "appearance: none",
     ):
-        assert css_token in input_css, f"Missing Batch 3B CSS class: {css_token}"
+        assert css_token in input_css, f"Missing Batch 3B / Phase R4b CSS class: {css_token}"
+    for compiled_token in (
+        ".ui-week-matrix",
+        ".ui-week-row",
+        ".ui-week-track",
+        ".ui-time-pill",
+        ".ui-time-picker",
+        ".ui-time-grid",
+        ".ui-time-grid-24",
+        ".ui-time-cell",
+        ".ui-preset-chip",
+    ):
+        assert compiled_token in compiled_css, f"Uncompiled Phase R4b CSS class: {compiled_token}"
 
     # 3. Deferred modular scripts loaded in deterministic dependency order before alpine.min.js
     expected_scripts = [
@@ -157,7 +179,23 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "degradedCameraEntries",
         "cameraDegradedReason(",
         "Recording Schedule",
+        "Weekly Overview",
+        "weeklyScheduleMatrix",
+        "Schedule Rules",
+        "ui-week-matrix",
         "+ Add Interval",
+        "openTimePicker(idx, 'start_min')",
+        "openTimePicker(idx, 'end_min')",
+        "ui-time-picker",
+        'role="listbox"',
+        ":aria-selected",
+        "C.SCHEDULE.HOURS_12",
+        "C.SCHEDULE.HOURS_24",
+        "C.SCHEDULE.MINUTES_5",
+        "C.SCHEDULE.TIME_PRESETS",
+        "C.SCHEDULE.DAY_PRESETS",
+        "selectTimePickerEndOfDay()",
+        "applyScheduleDayPreset(",
         "isCameraFloatingSaveVisible",
         "saveActiveCameraTab()",
         "discardActiveCameraTab()",
@@ -170,16 +208,17 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "Timezone Mismatch Warning",
         "toggleCameraEnabled(",
     ):
-        assert marker in index_html, f"Missing required Batch 3B / Phase R4a UI marker: {marker}"
+        assert marker in index_html, f"Missing required Batch 3B / Phase R4 UI marker: {marker}"
 
-    # 4b. Schedule editor must never use native <input type="time">
+    # 4b. Schedule editor must never use native <input type="time"> or long <select> dropdowns
     sched_marker = 'id="nvr-schedule-section"'
     assert sched_marker in index_html
     sched_tail = index_html.split(sched_marker, maxsplit=1)[1]
-    sched_slice = sched_tail.split("Quotas &amp; Retention", maxsplit=1)[0]
+    sched_slice = sched_tail.split("Stream &amp; Identity", maxsplit=1)[0]
     assert 'type="time"' not in sched_slice, "Schedule editor must not use <input type='time'>"
+    assert "<select" not in sched_slice, "Schedule editor must use Option C picker, not <select>"
 
-    # 5. Controller purity, persistent MediaStream audio unlock, Phase R4a helpers & namespaces
+    # 5. Controller purity, persistent MediaStream audio unlock, Phase R4a/R4b helpers & namespaces
     rec_js = (_STATIC_DIR / "js" / "recordings_ctrl.js").read_text(encoding="utf-8")
     charts_js = (_STATIC_DIR / "js" / "charts.js").read_text(encoding="utf-8")
     cfg_js = (_STATIC_DIR / "js" / "settings_ctrl.js").read_text(encoding="utf-8")
@@ -192,6 +231,9 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
     assert "NVR_SETTINGS" in cfg_js and "buildIpcamPatchPayload" in cfg_js
     assert "NVR_SCHEDULE" in sched_js and "projectDayCoverageSegments" in sched_js
     assert "build5MinTimeOptions" in sched_js and "formatNextTransitionLabel" in sched_js
+    assert "decomposeMinutes" in sched_js and "composeMinutes" in sched_js
+    assert "hour12To24" in sched_js and "buildWeeklyMatrix" in sched_js
+    assert "matchDayPreset" in sched_js and "buildSmartNextInterval" in sched_js
     assert "validateSchedule" in api_js and "copyRecordingConfig" in api_js
     assert "new MediaStream()" in player_js and "onAudioBlocked" in player_js
     assert "answerSdpHasActiveAudio" in player_js

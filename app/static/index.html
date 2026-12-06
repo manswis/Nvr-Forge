@@ -31,19 +31,19 @@
       } catch (_e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/css/app.css?v=r4a3">
-  <script defer src="/static/js/constants.js?v=r4a3"></script>
-  <script defer src="/static/js/theme.js?v=r4a3"></script>
-  <script defer src="/static/js/api_client.js?v=r4a3"></script>
-  <script defer src="/static/js/layout_store.js?v=r4a3"></script>
-  <script defer src="/static/js/player.js?v=r4a3"></script>
-  <script defer src="/static/js/auth.js?v=r4a3"></script>
-  <script defer src="/static/js/recordings_ctrl.js?v=r4a3"></script>
-  <script defer src="/static/js/charts.js?v=r4a3"></script>
-  <script defer src="/static/js/settings_ctrl.js?v=r4a3"></script>
-  <script defer src="/static/js/schedule_ctrl.js?v=r4a3"></script>
-  <script defer src="/static/js/app.js?v=r4a3"></script>
-  <script defer src="/static/js/vendor/alpine.min.js?v=r4a3"></script>
+  <link rel="stylesheet" href="/static/css/app.css?v=r4b1">
+  <script defer src="/static/js/constants.js?v=r4b1"></script>
+  <script defer src="/static/js/theme.js?v=r4b1"></script>
+  <script defer src="/static/js/api_client.js?v=r4b1"></script>
+  <script defer src="/static/js/layout_store.js?v=r4b1"></script>
+  <script defer src="/static/js/player.js?v=r4b1"></script>
+  <script defer src="/static/js/auth.js?v=r4b1"></script>
+  <script defer src="/static/js/recordings_ctrl.js?v=r4b1"></script>
+  <script defer src="/static/js/charts.js?v=r4b1"></script>
+  <script defer src="/static/js/settings_ctrl.js?v=r4b1"></script>
+  <script defer src="/static/js/schedule_ctrl.js?v=r4b1"></script>
+  <script defer src="/static/js/app.js?v=r4b1"></script>
+  <script defer src="/static/js/vendor/alpine.min.js?v=r4b1"></script>
 </head>
 <body class="min-h-[100dvh] bg-canvas text-text-primary">
   <div id="nvr-root" x-data="nvrApp()" class="min-h-[100dvh]">
@@ -1764,22 +1764,61 @@
                 <!-- Weekly Schedule Editor (Visible when Scheduled mode selected) -->
                 <template x-if="cameraRecDraft.mode === 'scheduled'">
                   <div class="p-4 space-y-4 border-t border-subtle" :class="!cameraNvrForm.enabled ? 'opacity-60' : ''">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                      <div class="flex items-center gap-2 flex-wrap">
-                        <span class="text-xs font-semibold">Recording Schedule</span>
-                        <span
-                          class="ui-tag tabular-nums"
-                          :class="cameraRecDraft.valid ? 'ui-status-ok' : 'ui-status-error'"
-                          x-text="cameraRecDraft.validating ? 'Checking...' : (cameraRecDraft.valid ? (cameraRecDraft.totalHoursPerWeek + ' h/wk') : 'Conflict')"
-                        ></span>
-                      </div>
-                      <div class="flex items-center gap-1.5 flex-wrap">
+                    <!-- 1. Read-Only 7-Day Weekly Overview Matrix -->
+                    <div class="space-y-2">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 flex-wrap">
+                          <span class="text-xs font-semibold">Recording Schedule</span>
+                          <span class="text-xs text-text-muted">Weekly Overview</span>
+                          <span
+                            class="ui-tag tabular-nums"
+                            :class="cameraRecDraft.valid ? 'ui-status-ok' : 'ui-status-error'"
+                            x-text="cameraRecDraft.validating ? 'Checking...' : (cameraRecDraft.valid ? (cameraRecDraft.totalHoursPerWeek + ' h/wk') : 'Conflict')"
+                          ></span>
+                        </div>
                         <button
                           type="button"
                           class="ui-btn-ghost tabular-nums"
+                          title="Toggle 12-hour or 24-hour clock format"
                           @click="toggleScheduleClockFormat()"
                           x-text="use24HourClock ? '24h' : '12h'"
                         ></button>
+                      </div>
+
+                      <div class="ui-week-matrix" aria-label="Read-only weekly recording coverage overview">
+                        <template x-for="row in weeklyScheduleMatrix" :key="row.id">
+                          <div class="ui-week-row">
+                            <span class="ui-week-day" x-text="row.label"></span>
+                            <div class="ui-week-track">
+                              <template x-for="seg in row.segments" :key="seg.key">
+                                <span
+                                  class="absolute top-0 bottom-0 rounded-full"
+                                  :class="cameraRecDraft.valid ? 'bg-accent' : 'bg-status-error'"
+                                  :style="'left:' + seg.leftPct + '%;width:' + seg.widthPct + '%'"
+                                ></span>
+                              </template>
+                            </div>
+                          </div>
+                        </template>
+                        <div class="ui-week-ruler">
+                          <span x-text="use24HourClock ? '00:00' : '12A'"></span>
+                          <span x-text="use24HourClock ? '06:00' : '6A'"></span>
+                          <span x-text="use24HourClock ? '12:00' : '12P'"></span>
+                          <span x-text="use24HourClock ? '18:00' : '6P'"></span>
+                          <span x-text="use24HourClock ? '24:00' : '12A'"></span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Backend Validation Error Banner -->
+                    <template x-if="cameraRecDraft.validationError">
+                      <div class="rounded-lg px-3 py-2 text-xs ui-status-error" x-text="cameraRecDraft.validationError"></div>
+                    </template>
+
+                    <!-- 2. Editable Schedule Rules (Clearly Separated from Read-Only Overview) -->
+                    <div class="pt-2 border-t border-subtle space-y-2.5">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="ui-group-label">Schedule Rules</div>
                         <template x-if="isAdmin">
                           <button
                             type="button"
@@ -1789,50 +1828,7 @@
                           >+ Add Interval</button>
                         </template>
                       </div>
-                    </div>
 
-                    <!-- 24-Hour Day Coverage Preview Bar -->
-                    <div class="space-y-2">
-                      <div class="flex flex-wrap items-center justify-between gap-2">
-                        <div class="ui-segmented flex-wrap">
-                          <template x-for="wd in C.SCHEDULE.WEEKDAYS" :key="wd.id">
-                            <button
-                              type="button"
-                              class="ui-segmented-btn"
-                              :data-active="cameraRecDraft.previewDay === wd.id"
-                              @click="cameraRecDraft.previewDay = wd.id"
-                              x-text="wd.label"
-                            ></button>
-                          </template>
-                        </div>
-                        <span class="text-xs text-text-muted">24h Coverage Preview</span>
-                      </div>
-
-                      <div class="relative h-3 rounded bg-inset border border-subtle overflow-hidden">
-                        <template x-for="seg in scheduleCoverageForDay(cameraRecDraft.previewDay)" :key="seg.key">
-                          <span
-                            class="absolute top-0 bottom-0"
-                            :class="cameraRecDraft.valid ? 'bg-accent' : 'bg-status-error'"
-                            :style="'left:' + seg.leftPct + '%;width:' + seg.widthPct + '%'"
-                          ></span>
-                        </template>
-                      </div>
-                      <div class="flex items-center justify-between text-xs text-text-muted tabular-nums select-none">
-                        <span x-text="use24HourClock ? '00:00' : '12 AM'"></span>
-                        <span x-text="use24HourClock ? '06:00' : '6 AM'"></span>
-                        <span x-text="use24HourClock ? '12:00' : '12 PM'"></span>
-                        <span x-text="use24HourClock ? '18:00' : '6 PM'"></span>
-                        <span x-text="use24HourClock ? '24:00' : '12 AM'"></span>
-                      </div>
-                    </div>
-
-                    <!-- Backend Validation Error Banner -->
-                    <template x-if="cameraRecDraft.validationError">
-                      <div class="rounded-lg px-3 py-2 text-xs ui-status-error" x-text="cameraRecDraft.validationError"></div>
-                    </template>
-
-                    <!-- Schedule Interval Rows (5-minute aligned time selectors) -->
-                    <div class="space-y-2.5">
                       <template x-if="cameraRecDraft.intervals.length === 0">
                         <div class="rounded-lg p-3 bg-inset border border-subtle text-xs text-text-secondary">
                           No intervals added yet. Click "+ Add Interval" to configure scheduled recording windows.
@@ -1840,36 +1836,37 @@
                       </template>
 
                       <template x-for="(item, idx) in cameraRecDraft.intervals" :key="item.id">
-                        <div class="rounded-lg p-3 bg-inset border border-subtle space-y-2.5">
-                          <div class="flex flex-wrap items-center gap-2">
-                            <div class="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div class="rounded-lg p-3 bg-inset border border-subtle space-y-3">
+                          <!-- Row 1: Tappable 5-Minute Time Pills + Overnight Badge + Delete -->
+                          <div class="flex flex-wrap items-end gap-2">
+                            <div class="flex-1 min-w-0 grid grid-cols-2 gap-2">
                               <div class="space-y-1">
-                                <label class="block text-xs text-text-muted">Start</label>
-                                <select
-                                  class="ui-select tabular-nums"
-                                  aria-label="Interval start time"
+                                <span class="block text-xs text-text-muted">Start</span>
+                                <button
+                                  type="button"
+                                  class="ui-time-pill"
+                                  aria-label="Edit interval start time"
+                                  :data-open="timePicker.open && timePicker.intervalIdx === idx && timePicker.field === 'start_min'"
                                   :disabled="!isAdmin || !cameraNvrForm.enabled"
-                                  :value="item.start_min"
-                                  @change="updateScheduleIntervalTime(idx, 'start_min', $event.target.value)"
+                                  @click="openTimePicker(idx, 'start_min')"
                                 >
-                                  <template x-for="opt in scheduleStartOptions" :key="opt.value">
-                                    <option :value="opt.value" :selected="item.start_min === opt.value" x-text="opt.label"></option>
-                                  </template>
-                                </select>
+                                  <span class="truncate" x-text="formatScheduleMinutes(item.start_min, false)"></span>
+                                  <svg class="w-4 h-4 text-text-muted shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                                </button>
                               </div>
                               <div class="space-y-1">
-                                <label class="block text-xs text-text-muted">End</label>
-                                <select
-                                  class="ui-select tabular-nums"
-                                  aria-label="Interval end time"
+                                <span class="block text-xs text-text-muted">End</span>
+                                <button
+                                  type="button"
+                                  class="ui-time-pill"
+                                  aria-label="Edit interval end time"
+                                  :data-open="timePicker.open && timePicker.intervalIdx === idx && timePicker.field === 'end_min'"
                                   :disabled="!isAdmin || !cameraNvrForm.enabled"
-                                  :value="item.end_min"
-                                  @change="updateScheduleIntervalTime(idx, 'end_min', $event.target.value)"
+                                  @click="openTimePicker(idx, 'end_min')"
                                 >
-                                  <template x-for="opt in scheduleEndOptions" :key="opt.value">
-                                    <option :value="opt.value" :selected="item.end_min === opt.value" x-text="opt.label"></option>
-                                  </template>
-                                </select>
+                                  <span class="truncate" x-text="formatScheduleMinutes(item.end_min, true)"></span>
+                                  <svg class="w-4 h-4 text-text-muted shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                                </button>
                               </div>
                             </div>
                             <span
@@ -1891,7 +1888,7 @@
                             </template>
                           </div>
 
-                          <!-- Compact M T W T F S S Weekday Pills -->
+                          <!-- Row 2: Editable M T W T F S S Pills + 1-Tap Day Presets -->
                           <div class="flex flex-wrap items-center justify-between gap-2">
                             <div class="flex flex-wrap items-center gap-1">
                               <template x-for="wd in C.SCHEDULE.WEEKDAYS" :key="wd.id">
@@ -1907,7 +1904,18 @@
                                 ></button>
                               </template>
                             </div>
-                            <span class="text-xs text-text-muted tabular-nums" x-text="formatIntervalRange(item)"></span>
+                            <div class="flex flex-wrap items-center gap-1">
+                              <template x-for="dp in C.SCHEDULE.DAY_PRESETS" :key="dp.id">
+                                <button
+                                  type="button"
+                                  class="ui-preset-chip"
+                                  :data-active="scheduleDayPresetFor(item) === dp.id"
+                                  :disabled="!isAdmin || !cameraNvrForm.enabled"
+                                  @click="applyScheduleDayPreset(idx, dp.days)"
+                                  x-text="dp.label"
+                                ></button>
+                              </template>
+                            </div>
                           </div>
                         </div>
                       </template>
@@ -2260,6 +2268,137 @@
         <div class="px-5 py-3.5 border-t border-subtle bg-surface pb-safe-modal flex justify-end gap-2">
           <button type="button" class="ui-btn-secondary" @click="cancelDiscardCameraSheet()">Cancel</button>
           <button type="button" class="ui-btn-danger" @click="confirmDiscardAndCloseCameraSheet()">Discard Changes</button>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <!-- ====================================================================== -->
+  <!-- OPTION C: ZERO-SCROLL COMPACT GRID 5-MINUTE TIME PICKER (.ui-time-picker) -->
+  <!-- ====================================================================== -->
+  <template x-if="timePicker.open">
+    <div class="ui-modal-backdrop" @click.self="closeTimePicker()" @keydown="handleTimePickerKeydown($event)">
+      <div class="ui-time-picker" role="dialog" aria-modal="true" aria-label="Select Time">
+        <div class="md:hidden py-2 flex justify-center shrink-0"><span class="w-9 h-1 rounded-full bg-text-muted/40"></span></div>
+
+        <!-- Crisp Live Time Header + AM/PM & 12h/24h Toggle -->
+        <div class="px-4 py-3.5 border-b border-subtle flex items-center justify-between gap-2 shrink-0">
+          <div class="min-w-0">
+            <div class="text-xs text-text-muted" x-text="timePicker.field === 'end_min' ? 'End Time' : 'Start Time'"></div>
+            <div class="text-lg font-semibold tracking-tight tabular-nums" x-text="timePickerDisplayLabel"></div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <template x-if="!use24HourClock">
+              <div class="ui-segmented" role="group" aria-label="AM or PM">
+                <button
+                  type="button"
+                  class="ui-segmented-btn"
+                  :data-active="timePickerPeriod === 'AM'"
+                  @click="selectTimePickerPeriod('AM')"
+                >AM</button>
+                <button
+                  type="button"
+                  class="ui-segmented-btn"
+                  :data-active="timePickerPeriod === 'PM'"
+                  @click="selectTimePickerPeriod('PM')"
+                >PM</button>
+              </div>
+            </template>
+            <button
+              type="button"
+              class="ui-btn-ghost tabular-nums"
+              title="Switch 12h or 24h display"
+              @click="toggleScheduleClockFormat()"
+              x-text="use24HourClock ? '24h' : '12h'"
+            ></button>
+            <button type="button" class="ui-btn-ghost shrink-0" aria-label="Close time picker" @click="closeTimePicker()">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Zero-Scroll Compact Hour & 5-Minute Grids -->
+        <div class="p-4 space-y-4 overflow-y-auto">
+          <!-- Hour Grid (4x3 in 12h, 6x4 in 24h) -->
+          <div class="space-y-1.5">
+            <div class="ui-group-label">Hour</div>
+            <template x-if="!use24HourClock">
+              <div class="ui-time-grid" role="listbox" aria-label="Hour">
+                <template x-for="h in C.SCHEDULE.HOURS_12" :key="h">
+                  <button
+                    type="button"
+                    role="option"
+                    class="ui-time-cell"
+                    :aria-selected="timePickerHour12 === h && !timePicker.isEndOfDay"
+                    @click="selectTimePickerHour12(h)"
+                    x-text="String(h).padStart(2, '0')"
+                  ></button>
+                </template>
+              </div>
+            </template>
+            <template x-if="use24HourClock">
+              <div class="ui-time-grid-24" role="listbox" aria-label="Hour">
+                <template x-for="h in C.SCHEDULE.HOURS_24" :key="h">
+                  <button
+                    type="button"
+                    role="option"
+                    class="ui-time-cell"
+                    :aria-selected="timePicker.hour24 === h && !timePicker.isEndOfDay"
+                    @click="selectTimePickerHour24(h)"
+                    x-text="String(h).padStart(2, '0')"
+                  ></button>
+                </template>
+              </div>
+            </template>
+          </div>
+
+          <!-- 5-Minute Stops Grid (4x3 = 12 clean stops) -->
+          <div class="space-y-1.5">
+            <div class="ui-group-label">Minute (5-min)</div>
+            <div class="ui-time-grid" role="listbox" aria-label="Minute">
+              <template x-for="m in C.SCHEDULE.MINUTES_5" :key="m">
+                <button
+                  type="button"
+                  role="option"
+                  class="ui-time-cell"
+                  :aria-selected="timePicker.minute === m && !timePicker.isEndOfDay"
+                  @click="selectTimePickerMinute(m)"
+                  x-text="':' + String(m).padStart(2, '0')"
+                ></button>
+              </template>
+            </div>
+          </div>
+
+          <!-- 1-Tap End of Day Shortcut (End Picker Only) -->
+          <template x-if="timePicker.field === 'end_min'">
+            <button
+              type="button"
+              class="ui-preset-chip w-full"
+              :data-active="timePicker.isEndOfDay"
+              @click="selectTimePickerEndOfDay()"
+              x-text="use24HourClock ? 'End of Day (24:00)' : 'End of Day (12:00 AM)'"
+            ></button>
+          </template>
+
+          <!-- Quick Range Presets -->
+          <div class="pt-2 border-t border-subtle space-y-2">
+            <div class="ui-group-label">Quick Presets (Start &amp; End)</div>
+            <div class="flex flex-wrap gap-1.5">
+              <template x-for="tp in C.SCHEDULE.TIME_PRESETS" :key="tp.id">
+                <button
+                  type="button"
+                  class="ui-preset-chip"
+                  @click="applyTimePresetToPicker(tp)"
+                  x-text="tp.label"
+                ></button>
+              </template>
+            </div>
+          </div>
+        </div>
+
+        <!-- Clean Single Done Action -->
+        <div class="px-4 py-3 border-t border-subtle bg-surface pb-safe-modal flex justify-end shrink-0">
+          <button type="button" class="ui-btn-primary w-full sm:w-auto" @click="closeTimePicker()">Done</button>
         </div>
       </div>
     </div>
