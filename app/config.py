@@ -290,6 +290,26 @@ class AppConstants:
     SUPERVISOR_KILL_GRACE_SEC: float = 3.0
     SUPERVISOR_RESTART_BACKOFF_SEC: tuple[float, ...] = (1.0, 2.0, 5.0, 10.0)
 
+    # --- Web Control Plane, Auth & RBAC (nvr-web) ---
+    APP_VERSION: str = "0.1.0"
+    WEB_DEFAULT_HOST: str = "0.0.0.0"
+    WEB_DEFAULT_PORT: int = 7799
+    WEB_LOOPBACK_HOSTS: tuple[str, ...] = ("127.0.0.1", "::1", "localhost")
+    WEB_RECORDER_IPC_TIMEOUT_SEC: float = 3.0
+    AUTH_COOKIE_NAME: str = "nvr_session"
+    AUTH_SESSION_TTL_SEC: int = 7 * 86400
+    AUTH_MIN_PASSWORD_LEN: int = 8
+    AUTH_MAX_PASSWORD_LEN: int = 128
+    AUTH_USERNAME_MIN_LEN: int = 3
+    AUTH_USERNAME_MAX_LEN: int = 64
+    AUTH_API_KEY_PREFIX: str = "nvr_"
+    AUTH_API_KEY_RANDOM_BYTES: int = 24
+    AUTH_API_KEY_DISPLAY_PREFIX_LEN: int = 12
+    AUTH_SESSION_HKDF_INFO: bytes = b"nvr-forge-session-v1"
+    AUTH_BEARER_SCHEME: str = "Bearer "
+    AUTH_DEFAULT_MODE: str = "local"
+    AUTH_NO_AUTH_MODE: str = "none"
+
 
 @dataclass(frozen=True, slots=True)
 class SpikeTargetConfig:

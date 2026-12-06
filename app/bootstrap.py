@@ -11,14 +11,20 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from fastapi import FastAPI
+
 from app.config import AppConstants
+from app.db.auth_repo import SqliteAuthRepository
 from app.db.camera_repo import SqliteCameraRepository
 from app.db.database import SqliteDatabase
 from app.db.event_repo import SqliteEventRepository
+from app.db.provider_repo import SqliteProviderAccountRepository
 from app.db.recording_repo import SqliteRecordingRepository
 from app.domain.enums import CameraDriver
 from app.domain.models import ProcessSpec, RetentionPolicy
 from app.segment_hook import build_segment_complete_command
+from app.services.auth_service import AuthService, SessionTokenSigner
+from app.services.camera_service import CameraService
 from app.services.kp2p.srt_publisher import reap_orphan_ffmpeg_processes
 from app.services.mediamtx_manager import (
     MediaMtxControlClient,
@@ -27,6 +33,8 @@ from app.services.mediamtx_manager import (
     render_mediamtx_config,
 )
 from app.services.process_supervisor import ProcessSupervisor
+from app.services.provider_service import ProviderService
+from app.services.providers.registry import build_default_provider_registry
 from app.services.providers.rtsp_provider import parse_rtsp_source_config
 from app.services.recorder_manager import RecorderManager, build_live_kp2p_session_runner
 from app.services.recording_indexer import RecordingIndexer
@@ -34,9 +42,12 @@ from app.services.retention_reaper import ClipLeaseManager, RetentionReaper
 from app.services.usb_guard import PosixMountInspector, UsbStorageGuard
 from app.services.vault import AesGcmVault, load_or_create_master_key
 from app.services.webhook_notifier import WebhookNotifier
+from app.web.app_factory import create_web_app
+from app.web.container import UdsRecorderIpcClient, WebAppContainer
 
 _MEDIAMTX_DRAIN_ORDER = 10
 _RECORDER_DRAIN_ORDER = 20
+_WEB_DRAIN_ORDER = 30
 _MEDIAMTX_CONFIG_FILENAME = "mediamtx.yml"
 _MEDIAMTX_SECRET_ENV = "NVR_MEDIAMTX_INTERNAL_PASS"
 
@@ -58,6 +69,10 @@ class RuntimeSettings:
     mediamtx_internal_password: str
     master_key_env: str | None = None
     deadman_url: str | None = None
+    web_host: str = AppConstants.WEB_DEFAULT_HOST
+    web_port: int = AppConstants.WEB_DEFAULT_PORT
+    allow_no_auth: bool = False
+    enable_web: bool = True
 
     def __repr__(self) -> str:
         """Return safe representation redacting master key, internal secret, and URLs."""
@@ -103,6 +118,10 @@ def load_runtime_settings(env: Mapping[str, str] | None = None) -> RuntimeSettin
         mediamtx_internal_password=internal_pw,
         master_key_env=source.get("NVR_MASTER_KEY") or None,
         deadman_url=deadman_raw or None,
+        web_host=source.get("NVR_HOST", AppConstants.WEB_DEFAULT_HOST),
+        web_port=int(source.get("NVR_PORT", str(AppConstants.WEB_DEFAULT_PORT))),
+        allow_no_auth=_parse_bool_env(source.get("NVR_ALLOW_NO_AUTH"), default=False),
+        enable_web=_parse_bool_env(source.get("NVR_ENABLE_WEB"), default=True),
     )
 
 
@@ -201,12 +220,71 @@ def build_recorder_manager(settings: RuntimeSettings) -> RecorderManager:
     )
 
 
+def build_web_container(settings: RuntimeSettings) -> WebAppContainer:
+    """Wire full production dependency graph for the ``nvr-web`` FastAPI server."""
+    db = SqliteDatabase(settings.data_dir / AppConstants.DB_FILENAME)
+    db.initialize()
+    auth_repo = SqliteAuthRepository(db)
+    cam_repo = SqliteCameraRepository(db)
+    ev_repo = SqliteEventRepository(db)
+    prov_repo = SqliteProviderAccountRepository(db)
+
+    master_key = load_or_create_master_key(
+        settings.data_dir, env_master_key=settings.master_key_env
+    )
+    vault = AesGcmVault(master_key)
+    signer = SessionTokenSigner(master_key)
+    auth_service = AuthService(
+        auth_repo=auth_repo,
+        event_repo=ev_repo,
+        signer=signer,
+        allow_no_auth=settings.allow_no_auth,
+        bind_host=settings.web_host,
+    )
+    mediamtx = MediaMtxControlClient(internal_password=settings.mediamtx_internal_password)
+    ipc_client = UdsRecorderIpcClient(settings.ipc_socket_path)
+    provider_service = ProviderService(
+        registry=build_default_provider_registry(),
+        provider_repo=prov_repo,
+        camera_repo=cam_repo,
+        event_repo=ev_repo,
+        vault=vault,
+        mediamtx=mediamtx,
+    )
+    camera_service = CameraService(
+        camera_repo=cam_repo,
+        event_repo=ev_repo,
+        vault=vault,
+        mediamtx=mediamtx,
+        ipc_client=ipc_client,
+    )
+    usb_guard = UsbStorageGuard(
+        storage_dir=settings.storage_dir,
+        mount_inspector=PosixMountInspector(),
+        event_repo=ev_repo,
+        require_separate_mount=settings.require_separate_usb_mount,
+    )
+    return WebAppContainer(
+        auth_service=auth_service,
+        provider_service=provider_service,
+        camera_service=camera_service,
+        usb_guard=usb_guard,
+        ipc_client=ipc_client,
+    )
+
+
+def build_web_app(settings: RuntimeSettings) -> FastAPI:
+    """Construct production FastAPI control-plane application wired to SQLite & UDS IPC."""
+    return create_web_app(build_web_container(settings))
+
+
 def build_supervisor_specs(
     mediamtx_config_path: Path,
     mediamtx_binary: str = "mediamtx",
+    include_web: bool = False,
 ) -> list[ProcessSpec]:
     """Build ordered ProcessSpecs (MediaMTX starts first and drains last)."""
-    return [
+    specs = [
         ProcessSpec(
             name="mediamtx",
             command=(mediamtx_binary, str(mediamtx_config_path)),
@@ -220,13 +298,28 @@ def build_supervisor_specs(
             critical=True,
         ),
     ]
+    if include_web:
+        specs.append(
+            ProcessSpec(
+                name="nvr-web",
+                command=(sys.executable, "-m", "app.web_main"),
+                drain_order=_WEB_DRAIN_ORDER,
+                critical=True,
+            )
+        )
+    return specs
 
 
 def build_process_supervisor(
     settings: RuntimeSettings,
     mediamtx_binary: str = "mediamtx",
+    include_web: bool = False,
 ) -> ProcessSupervisor:
     """Prepare MediaMTX config and wire PID-1 ProcessSupervisor with orphan FFmpeg reaper."""
     cfg_path = prepare_mediamtx_config(settings)
-    specs = build_supervisor_specs(cfg_path, mediamtx_binary=mediamtx_binary)
+    specs = build_supervisor_specs(
+        cfg_path,
+        mediamtx_binary=mediamtx_binary,
+        include_web=include_web,
+    )
     return ProcessSupervisor(specs=specs, orphan_reaper=reap_orphan_ffmpeg_processes)

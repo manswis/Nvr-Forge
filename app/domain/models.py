@@ -16,6 +16,7 @@ from app.domain.enums import (
     ProviderCategory,
     ProviderFieldKind,
     StorageHealthReason,
+    UserRole,
     WebhookKind,
     WorkerState,
 )
@@ -337,6 +338,39 @@ class UserRecord:
     def __repr__(self) -> str:
         """Return safe representation omitting password hash."""
         return f"UserRecord(id={self.id!r}, username={self.username!r}, role={self.role!r})"
+
+
+@dataclass(frozen=True, slots=True)
+class ApiKeyRecord:
+    """Persisted NVR-Forge Bearer API key metadata (stores SHA-256 hash, never plaintext)."""
+
+    id: str
+    user_id: str
+    name: str
+    key_prefix: str
+    key_hash: str
+    role: str
+    created_at: str
+    last_used_at: str | None = None
+    revoked_at: str | None = None
+
+    def __repr__(self) -> str:
+        """Return safe representation omitting key_hash."""
+        return (
+            f"ApiKeyRecord(id={self.id!r}, name={self.name!r}, "
+            f"key_prefix={self.key_prefix!r}, role={self.role!r}, "
+            f"revoked={self.revoked_at is not None})"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class AuthPrincipal:
+    """Authenticated caller identity resolved from session cookie, Bearer key, or no-auth mode."""
+
+    user_id: str
+    username: str
+    role: UserRole
+    auth_method: str
 
 
 @dataclass(frozen=True, slots=True)

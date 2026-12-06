@@ -50,9 +50,9 @@ if [ "$#" -gt 0 ]; then
   exec gosu "${PUID}:${PGID}" "$@"
 fi
 
-# Launch unified supervisor once Phase 1+ supervisor module is present
-if python3 -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('app.services.process_supervisor') else 1)"; then
-  exec gosu "${PUID}:${PGID}" python3 -m app.services.process_supervisor
+# Launch unified PID-1 supervisor (mediamtx + nvr-recorder + nvr-web)
+if python3 -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('app.supervisor_main') else 1)"; then
+  exec gosu "${PUID}:${PGID}" python3 -m app.supervisor_main
 fi
 
 echo "NVR-Forge Phase 0b image ready (process_supervisor arrives in Phase 1)."

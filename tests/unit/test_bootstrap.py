@@ -7,10 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from app import recorder_main, supervisor_main
+from app import recorder_main, supervisor_main, web_main
 from app.bootstrap import (
     build_process_supervisor,
     build_recorder_manager,
+    build_web_app,
     load_runtime_settings,
     prepare_mediamtx_config,
 )
@@ -61,6 +62,7 @@ def test_bootstrap_settings_mediamtx_config_and_wiring(tmp_path: Path) -> None:
     assert os_defaults.segment_sec > 0
     assert callable(recorder_main.run_recorder_daemon)
     assert callable(supervisor_main.run_supervisor_daemon)
+    assert callable(web_main.run_web_server)
 
     # Seed DB with 1 KP2P camera (with segment override) + 1 local RTSP camera
     db = SqliteDatabase(data_dir / AppConstants.DB_FILENAME)
@@ -110,3 +112,11 @@ def test_bootstrap_settings_mediamtx_config_and_wiring(tmp_path: Path) -> None:
 
     sup = build_process_supervisor(settings, mediamtx_binary="/usr/local/bin/mediamtx")
     assert list(sup.states().keys()) == ["mediamtx", "nvr-recorder"]
+
+    sup_full = build_process_supervisor(
+        settings, mediamtx_binary="/usr/local/bin/mediamtx", include_web=True
+    )
+    assert list(sup_full.states().keys()) == ["mediamtx", "nvr-recorder", "nvr-web"]
+
+    web_app = build_web_app(settings)
+    assert web_app.title == "NVR-Forge Control API"

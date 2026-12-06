@@ -10,6 +10,7 @@ from typing import Protocol
 
 from app.domain.models import (
     AlertMessage,
+    ApiKeyRecord,
     AuditEntry,
     CameraRecord,
     DiscoveredCamera,
@@ -388,4 +389,76 @@ class ProcessLauncher(Protocol):
 
     async def spawn(self, spec: ProcessSpec) -> ManagedProcess:
         """Launch child process described by ``spec``."""
+        ...
+
+
+class AuthRepository(Protocol):
+    """Persistence contract for local web users and hashed Bearer API keys."""
+
+    def upsert_user(self, user: UserRecord) -> None:
+        """Insert or update a local web user account."""
+        ...
+
+    def get_user_by_id(self, user_id: str) -> UserRecord | None:
+        """Return user by primary ID or None if absent."""
+        ...
+
+    def get_user_by_username(self, username: str) -> UserRecord | None:
+        """Return user by exact unique username or None if absent."""
+        ...
+
+    def list_users(self) -> list[UserRecord]:
+        """Return all users ordered deterministically by username."""
+        ...
+
+    def delete_user(self, user_id: str) -> bool:
+        """Delete user by ID and return True if removed."""
+        ...
+
+    def count_users(self) -> int:
+        """Return total number of configured local web accounts."""
+        ...
+
+    def insert_api_key(self, record: ApiKeyRecord) -> None:
+        """Persist a newly minted hashed Bearer API key."""
+        ...
+
+    def get_api_key_by_hash(self, key_hash: str) -> ApiKeyRecord | None:
+        """Look up API key metadata by SHA-256 digest."""
+        ...
+
+    def list_api_keys(self, user_id: str | None = None) -> list[ApiKeyRecord]:
+        """List API keys globally or scoped to one ``user_id``."""
+        ...
+
+    def touch_api_key(self, key_id: str, used_at_utc: str) -> None:
+        """Update ``last_used_at`` timestamp for an active API key."""
+        ...
+
+    def revoke_api_key(self, key_id: str, revoked_at_utc: str) -> bool:
+        """Mark an API key revoked; returns True if an active key was revoked."""
+        ...
+
+
+class PasswordHasher(Protocol):
+    """Password hashing and constant-time verification contract (Argon2id)."""
+
+    def hash_password(self, plaintext: str) -> str:
+        """Return salted password hash suitable for at-rest storage."""
+        ...
+
+    def verify_password(self, stored_hash: str, candidate: str) -> bool:
+        """Return True iff ``candidate`` matches ``stored_hash``."""
+        ...
+
+
+class RecorderIpcClient(Protocol):
+    """Async control-plane client sending JSON-RPC commands to ``nvr-recorder``."""
+
+    async def call(
+        self,
+        action: str,
+        params: dict[str, object] | None = None,
+    ) -> dict[str, object]:
+        """Invoke one recorder IPC action and return decoded JSON envelope."""
         ...

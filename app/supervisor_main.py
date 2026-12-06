@@ -19,7 +19,7 @@ async def run_supervisor_daemon() -> int:  # pragma: no cover
     """Render MediaMTX config, launch supervised children, monitor crashes, and drain cleanly."""
     settings = load_runtime_settings()
     os.environ[_MEDIAMTX_SECRET_ENV] = settings.mediamtx_internal_password
-    supervisor = build_process_supervisor(settings)
+    supervisor = build_process_supervisor(settings, include_web=settings.enable_web)
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
 

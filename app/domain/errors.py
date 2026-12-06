@@ -72,3 +72,19 @@ class ClipLockedError(NvrError):
 
 class MediaServerError(NvrError):
     """Raised when MediaMTX configuration or Control API v3 synchronization fails."""
+
+
+class AuthenticationError(NvrError):
+    """Raised when credentials, session cookies, or Bearer API keys are invalid or expired."""
+
+
+class AuthorizationError(NvrError):
+    """Raised when an authenticated principal lacks required RBAC permissions."""
+
+
+class ResourceNotFoundError(NvrError):
+    """Raised when a requested domain entity (camera, user, provider account, key) is absent."""
+
+
+class ConflictError(NvrError):
+    """Raised when a mutation violates uniqueness or lifecycle preconditions."""
