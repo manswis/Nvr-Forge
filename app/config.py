@@ -288,6 +288,7 @@ class AppConstants:
     BYTES_PER_GB: int = 1024 * 1024 * 1024
     SECONDS_PER_DAY: int = 86400
     SECONDS_PER_MINUTE: int = 60
+    MINUTES_PER_HOUR: int = 60
 
     # --- Webhooks, Worker Policy, IPC & PID-1 Supervision ---
     WEBHOOK_COOLDOWN_SEC: float = 900.0

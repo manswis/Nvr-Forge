@@ -8,12 +8,86 @@ from __future__ import annotations
 
 import json
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import AppConstants
-from app.domain.enums import CameraDriver, NetworkScope, StreamProfile
+from app.domain.enums import CameraDriver, NetworkScope, RecordingMode, StreamProfile
+from app.domain.errors import ValidationError
 from app.domain.models import CameraRecord
+from app.domain.schedule import ScheduleInterval, parse_schedule_json
 from app.services.vault import mask_secret
+
+
+class ScheduleIntervalDto(BaseModel):
+    """Frozen API DTO representing one 5-minute-aligned recurring schedule window."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str
+    start_min: int
+    end_min: int
+    days: list[int]
+    kind: str = AppConstants.SCHEDULE_DEFAULT_KIND
+
+    def to_domain(self) -> ScheduleInterval:
+        """Convert API DTO into domain ``ScheduleInterval`` for canonical validation."""
+        return ScheduleInterval(
+            id=self.id,
+            start_min=self.start_min,
+            end_min=self.end_min,
+            days=tuple(self.days),
+            kind=self.kind,
+        )
+
+    @classmethod
+    def from_domain(cls, interval: ScheduleInterval) -> ScheduleIntervalDto:
+        """Convert validated domain ``ScheduleInterval`` into frozen API DTO."""
+        return cls(
+            id=interval.id,
+            start_min=interval.start_min,
+            end_min=interval.end_min,
+            days=list(interval.days),
+            kind=interval.kind,
+        )
+
+
+class ScheduleValidateRequest(BaseModel):
+    """Request payload for canonical backend schedule validation."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    intervals: list[ScheduleIntervalDto] = Field(default_factory=list)
+
+
+class ScheduleValidateResponse(BaseModel):
+    """Validation outcome from ``POST /api/cameras/validate-schedule``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    valid: bool
+    error: str | None = None
+    intervals: list[ScheduleIntervalDto] = Field(default_factory=list)
+    total_hours_per_week: float = 0.0
+
+
+class CameraCopyRecordingConfigRequest(BaseModel):
+    """Admin request payload to atomically copy mode & schedule onto target cameras."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    target_camera_ids: list[str]
+
+
+class CameraCopyRecordingConfigResponse(BaseModel):
+    """Summary returned after copying recording mode & schedule to target cameras."""
+
+    model_config = ConfigDict(frozen=True)
+
+    source_camera_id: str
+    recording_mode: RecordingMode
+    interval_count: int
+    updated_camera_ids: list[str]
+    timezone_warnings: list[str] = Field(default_factory=list)
 
 
 class CameraCreateRequest(BaseModel):
@@ -38,6 +112,8 @@ class CameraCreateRequest(BaseModel):
     segment_sec_override: int | None = None
     timezone: str = "UTC"
     enabled: bool = True
+    recording_mode: RecordingMode = RecordingMode.CONTINUOUS
+    recording_schedule: list[ScheduleIntervalDto] = Field(default_factory=list)
 
 
 class CameraUpdateRequest(BaseModel):
@@ -61,6 +137,8 @@ class CameraUpdateRequest(BaseModel):
     clear_segment_override: bool = False
     timezone: str | None = None
     enabled: bool | None = None
+    recording_mode: RecordingMode | None = None
+    recording_schedule: list[ScheduleIntervalDto] | None = None
 
 
 class CameraPauseRequest(BaseModel):
@@ -108,6 +186,17 @@ class CameraResponse(BaseModel):
     main_rtsp_url_masked: str | None = None
     sub_rtsp_url_masked: str | None = None
     capabilities: dict[str, object] | None = None
+    recording_mode: str = RecordingMode.CONTINUOUS.value
+    recording_schedule: list[ScheduleIntervalDto] = Field(default_factory=list)
+
+    @staticmethod
+    def _parse_public_schedule(raw_json: str) -> list[ScheduleIntervalDto]:
+        """Parse persisted schedule JSON into DTOs, degrading safely to [] on corrupt DB text."""
+        try:
+            schedule = parse_schedule_json(raw_json)
+        except ValidationError:
+            return []
+        return [ScheduleIntervalDto.from_domain(item) for item in schedule.intervals]
 
     @staticmethod
     def _parse_public_capabilities(raw_json: str | None) -> dict[str, object] | None:
@@ -170,6 +259,8 @@ class CameraResponse(BaseModel):
             main_rtsp_url_masked=main_rtsp_masked,
             sub_rtsp_url_masked=sub_rtsp_masked,
             capabilities=cls._parse_public_capabilities(cam.capabilities_json),
+            recording_mode=cam.recording_mode,
+            recording_schedule=cls._parse_public_schedule(cam.recording_schedule_json),
         )
 
 

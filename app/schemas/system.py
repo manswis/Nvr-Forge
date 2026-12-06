@@ -5,11 +5,12 @@ Architectural Layer: Interface / API Contract Schemas (Phase 1.5 Contract Freeze
 
 from __future__ import annotations
 
+from datetime import UTC
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.domain.models import AuditEntry, RecordingClip
+from app.domain.models import AuditEntry, EffectiveCameraState, RecordingClip
 
 
 class RecordingResponse(BaseModel):
@@ -76,6 +77,34 @@ class AuditEntryResponse(BaseModel):
         )
 
 
+class CameraEffectiveStateResponse(BaseModel):
+    """Frozen per-camera connection, observed-write recording, and degraded state DTO."""
+
+    model_config = ConfigDict(frozen=True)
+
+    connection: str
+    recording: str
+    should_record: bool
+    degraded_reason: str | None = None
+    next_transition_utc: str | None = None
+
+    @classmethod
+    def from_domain(cls, state: EffectiveCameraState) -> CameraEffectiveStateResponse:
+        """Convert pure domain ``EffectiveCameraState`` into ISO-8601 API DTO."""
+        next_iso = (
+            state.next_transition_utc.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if state.next_transition_utc is not None
+            else None
+        )
+        return cls(
+            connection=state.connection.value,
+            recording=state.recording.value,
+            should_record=state.should_record,
+            degraded_reason=state.degraded_reason,
+            next_transition_utc=next_iso,
+        )
+
+
 class SystemHealthResponse(BaseModel):
     """Frozen SystemHealthResponse DTO exposing storage, recorder, and camera status."""
 
@@ -91,6 +120,8 @@ class SystemHealthResponse(BaseModel):
     camera_count: int
     enabled_camera_count: int
     workers: dict[str, object]
+    camera_states: dict[str, CameraEffectiveStateResponse] = Field(default_factory=dict)
+    degraded_cameras: dict[str, str] = Field(default_factory=dict)
 
 
 class SseEventEnvelope(BaseModel):

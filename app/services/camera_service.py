@@ -8,11 +8,21 @@ SecretVault before SQLite writes and masked before any API serialization.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.config import AppConstants
-from app.domain.enums import CameraDriver, NetworkScope, RelayMode, StreamProfile, UserRole
+from app.domain.enums import (
+    CameraDriver,
+    CameraEventType,
+    NetworkScope,
+    RecordingMode,
+    RelayMode,
+    StreamProfile,
+    UserRole,
+)
 from app.domain.errors import (
     AuthorizationError,
     ConflictError,
@@ -28,6 +38,12 @@ from app.domain.interfaces import (
     SecretVault,
 )
 from app.domain.models import AuthPrincipal, CameraRecord, RtspSourceConfig
+from app.domain.schedule import (
+    ScheduleInterval,
+    WeeklySchedule,
+    parse_schedule_json,
+    serialize_schedule_json,
+)
 from app.services.mediamtx_manager import (
     MediaMtxControlClient,
     validate_segment_duration_sec,
@@ -74,6 +90,51 @@ def _validate_optional_overrides(
         raise ValidationError("auto_revert_min must be >= 0")
 
 
+def _validate_iana_timezone(tz_name: str) -> str:
+    """Validate an IANA timezone string cleanly for scheduled recording cameras."""
+    clean = tz_name.strip() or "UTC"
+    try:
+        ZoneInfo(clean)
+    except (ZoneInfoNotFoundError, ValueError, KeyError) as exc:
+        raise ValidationError(f"Invalid IANA timezone: {clean!r}") from exc
+    return clean
+
+
+def _resolve_recording_config(
+    mode: RecordingMode,
+    intervals: Sequence[ScheduleInterval] | None,
+    current_schedule_json: str,
+    timezone: str,
+) -> tuple[str, str]:
+    """Validate and serialize recording mode + schedule while enforcing empty-schedule guard."""
+    if intervals is not None:
+        schedule = WeeklySchedule.from_intervals(intervals)
+        schedule_json = serialize_schedule_json(schedule)
+    else:
+        schedule_json = current_schedule_json
+        schedule = (
+            parse_schedule_json(current_schedule_json)
+            if mode == RecordingMode.SCHEDULED
+            else WeeklySchedule.empty()
+        )
+    if mode == RecordingMode.SCHEDULED:
+        _validate_iana_timezone(timezone)
+        if not schedule.intervals:
+            raise ValidationError("Scheduled recording requires at least one time interval")
+    return mode.value, schedule_json
+
+
+@dataclass(frozen=True, slots=True)
+class CopyRecordingConfigResult:
+    """Outcome returned after atomically copying recording mode & schedule to target cameras."""
+
+    source_camera_id: str
+    recording_mode: RecordingMode
+    interval_count: int
+    updated_camera_ids: tuple[str, ...]
+    timezone_warnings: tuple[str, ...]
+
+
 @dataclass(frozen=True, slots=True)
 class CameraCreateParams:
     """Validated input bundle for creating a camera."""
@@ -95,6 +156,8 @@ class CameraCreateParams:
     segment_sec_override: int | None = None
     timezone: str = "UTC"
     enabled: bool = True
+    recording_mode: RecordingMode = RecordingMode.CONTINUOUS
+    recording_schedule: tuple[ScheduleInterval, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +180,8 @@ class CameraUpdateParams:
     clear_segment_override: bool = False
     timezone: str | None = None
     enabled: bool | None = None
+    recording_mode: RecordingMode | None = None
+    recording_schedule: tuple[ScheduleInterval, ...] | None = None
 
 
 class CameraService:
@@ -209,6 +274,13 @@ class CameraService:
         relay_mode = (
             RelayMode.LAN_SOUP.value if scope == NetworkScope.LAN else RelayMode.CLOUD_TCP.value
         )
+        tz_clean = params.timezone.strip() or "UTC"
+        rec_mode, rec_sched_json = _resolve_recording_config(
+            params.recording_mode,
+            params.recording_schedule,
+            "[]",
+            tz_clean,
+        )
         record = CameraRecord(
             id=uuid.uuid4().hex[:_CAMERA_ID_HEX_LEN],
             name=clean_name,
@@ -223,11 +295,13 @@ class CameraService:
             monthly_cap_gb=params.monthly_cap_gb,
             retention_days_override=params.retention_days_override,
             segment_sec_override=params.segment_sec_override,
-            timezone=params.timezone.strip() or "UTC",
+            timezone=tz_clean,
             enabled=params.enabled,
             driver=params.driver.value,
             source_config_enc=source_enc,
             network_scope=scope.value,
+            recording_mode=rec_mode,
+            recording_schedule_json=rec_sched_json,
         )
         self._camera_repo.upsert(record)
         await self._sync_mediamtx(record, pull_url)
@@ -296,6 +370,10 @@ class CameraService:
             else current.password_enc
         )
         source_enc, pull_url = self._resolve_updated_rtsp_config(current, params)
+        tz_clean = (
+            params.timezone.strip() or "UTC" if params.timezone is not None else current.timezone
+        )
+        rec_mode, rec_sched_json = self._resolve_updated_recording_config(current, params, tz_clean)
 
         updated = CameraRecord(
             id=current.id,
@@ -313,11 +391,7 @@ class CameraService:
             monthly_cap_gb=monthly_cap,
             retention_days_override=retention_days,
             segment_sec_override=segment_sec,
-            timezone=(
-                params.timezone.strip() or "UTC"
-                if params.timezone is not None
-                else current.timezone
-            ),
+            timezone=tz_clean,
             enabled=params.enabled if params.enabled is not None else current.enabled,
             capabilities_json=current.capabilities_json,
             last_seen_at=current.last_seen_at,
@@ -328,20 +402,143 @@ class CameraService:
             provider_account_id=current.provider_account_id,
             source_config_enc=source_enc,
             network_scope=current.network_scope,
-            recording_mode=current.recording_mode,
-            recording_schedule_json=current.recording_schedule_json,
+            recording_mode=rec_mode,
+            recording_schedule_json=rec_sched_json,
         )
         self._camera_repo.upsert(updated)
         await self._sync_mediamtx(updated, pull_url)
         await self._notify_recorder_reload()
+        ts_utc = _utc_iso(self._clock.now_epoch_sec())
+        self._emit_recording_transition_events(actor, current, updated, ts_utc)
         self._event_repo.append_audit(
-            ts_utc=_utc_iso(self._clock.now_epoch_sec()),
+            ts_utc=ts_utc,
             actor=actor.username,
             action="camera.update",
             target=f"camera:{updated.id}",
-            detail=f"Updated camera {updated.name!r} (enabled={updated.enabled})",
+            detail=(
+                f"Updated camera {updated.name!r} "
+                f"(enabled={updated.enabled}, mode={updated.recording_mode})"
+            ),
         )
         return updated
+
+    def validate_schedule(self, intervals: Sequence[ScheduleInterval]) -> WeeklySchedule:
+        """Validate schedule intervals via canonical domain evaluator (zero JS drift)."""
+        return WeeklySchedule.from_intervals(intervals)
+
+    async def copy_recording_config(
+        self,
+        actor: AuthPrincipal,
+        source_camera_id: str,
+        target_camera_ids: Sequence[str],
+    ) -> CopyRecordingConfigResult:
+        """Atomically copy recording mode & schedule from one camera to target cameras."""
+        if actor.role != UserRole.ADMIN:
+            raise AuthorizationError("Only administrators may copy recording settings")
+        source = self.get_camera(source_camera_id)
+
+        unique_targets = list(dict.fromkeys(cid.strip() for cid in target_camera_ids if cid.strip()))
+        if not unique_targets:
+            raise ValidationError("Select at least one target camera")
+        if source.id in unique_targets:
+            raise ValidationError("Target camera list cannot include the source camera")
+
+        targets = [self.get_camera(cid) for cid in unique_targets]
+        source_mode = RecordingMode(source.recording_mode)
+        source_schedule = parse_schedule_json(source.recording_schedule_json)
+        if source_mode == RecordingMode.SCHEDULED and not source_schedule.intervals:
+            raise ValidationError("Source camera has scheduled mode with no intervals to copy")
+        canonical_json = serialize_schedule_json(source_schedule)
+
+        warnings = tuple(
+            f"{t.name} uses timezone {t.timezone} (differs from {source.name}: {source.timezone})"
+            for t in targets
+            if t.timezone != source.timezone
+        )
+        self._camera_repo.update_recording_config_batch(
+            unique_targets, source_mode.value, canonical_json
+        )
+        ts_utc = _utc_iso(self._clock.now_epoch_sec())
+        if source_mode == RecordingMode.LIVE_ONLY:
+            for target in targets:
+                if target.enabled and target.recording_mode != RecordingMode.LIVE_ONLY.value:
+                    self._event_repo.append_event(
+                        ts_utc=ts_utc,
+                        camera_id=target.id,
+                        event_type=CameraEventType.MODE_LIVE_ONLY.value,
+                        detail=f"Recording mode copied to live_only by {actor.username}",
+                    )
+        await self._notify_recorder_reload()
+        self._event_repo.append_audit(
+            ts_utc=ts_utc,
+            actor=actor.username,
+            action="camera.copy_recording_config",
+            target=f"camera:{source.id}",
+            detail=(
+                f"Copied {source_mode.value} ({len(source_schedule.intervals)} intervals) "
+                f"to {','.join(unique_targets)}"
+            ),
+        )
+        return CopyRecordingConfigResult(
+            source_camera_id=source.id,
+            recording_mode=source_mode,
+            interval_count=len(source_schedule.intervals),
+            updated_camera_ids=tuple(unique_targets),
+            timezone_warnings=warnings,
+        )
+
+    def _resolve_updated_recording_config(
+        self,
+        current: CameraRecord,
+        params: CameraUpdateParams,
+        timezone: str,
+    ) -> tuple[str, str]:
+        """Resolve recording mode & schedule changes without breaking unrelated camera edits."""
+        if params.recording_mode is None and params.recording_schedule is None:
+            if (
+                params.timezone is not None
+                and current.recording_mode == RecordingMode.SCHEDULED.value
+            ):
+                _validate_iana_timezone(timezone)
+            return current.recording_mode, current.recording_schedule_json
+        target_mode = (
+            params.recording_mode
+            if params.recording_mode is not None
+            else RecordingMode(current.recording_mode)
+        )
+        return _resolve_recording_config(
+            target_mode,
+            params.recording_schedule,
+            current.recording_schedule_json,
+            timezone,
+        )
+
+    def _emit_recording_transition_events(
+        self,
+        actor: AuthPrincipal,
+        previous: CameraRecord,
+        updated: CameraRecord,
+        ts_utc: str,
+    ) -> None:
+        """Emit expected-gap timeline events when an admin disables recording deliberately."""
+        if previous.enabled and not updated.enabled:
+            self._event_repo.append_event(
+                ts_utc=ts_utc,
+                camera_id=updated.id,
+                event_type=CameraEventType.CAMERA_DISABLED.value,
+                detail=f"Camera disabled by {actor.username}",
+            )
+        elif (
+            updated.enabled
+            and previous.recording_mode != RecordingMode.LIVE_ONLY.value
+            and updated.recording_mode == RecordingMode.LIVE_ONLY.value
+        ):
+            self._event_repo.append_event(
+                ts_utc=ts_utc,
+                camera_id=updated.id,
+                event_type=CameraEventType.MODE_LIVE_ONLY.value,
+                detail=f"Recording mode set to live_only by {actor.username}",
+            )
 
     def _resolve_updated_rtsp_config(
         self,

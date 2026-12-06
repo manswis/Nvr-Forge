@@ -11,14 +11,20 @@ from fastapi import APIRouter, Query, Response
 from fastapi.responses import FileResponse
 
 from app.config import AppConstants
+from app.domain.errors import ValidationError
 from app.domain.models import CameraRecord
 from app.schemas.cameras import (
     CameraActionResponse,
+    CameraCopyRecordingConfigRequest,
+    CameraCopyRecordingConfigResponse,
     CameraCreateRequest,
     CameraPauseRequest,
     CameraResponse,
     CameraStreamSwitchRequest,
     CameraUpdateRequest,
+    ScheduleIntervalDto,
+    ScheduleValidateRequest,
+    ScheduleValidateResponse,
 )
 from app.schemas.providers import (
     ProviderAccountResponse,
@@ -79,9 +85,36 @@ async def create_camera(
             segment_sec_override=payload.segment_sec_override,
             timezone=payload.timezone,
             enabled=payload.enabled,
+            recording_mode=payload.recording_mode,
+            recording_schedule=tuple(item.to_domain() for item in payload.recording_schedule),
         ),
     )
     return _serialize_camera(container, cam)
+
+
+@router.post("/validate-schedule", response_model=ScheduleValidateResponse)
+async def validate_camera_schedule(
+    payload: ScheduleValidateRequest,
+    container: ContainerDep,
+    _actor: PrincipalDep,
+) -> ScheduleValidateResponse:
+    """Validate weekly schedule intervals via canonical domain evaluator (zero JS drift)."""
+    try:
+        compiled = container.camera_service.validate_schedule(
+            [item.to_domain() for item in payload.intervals]
+        )
+    except ValidationError as exc:
+        return ScheduleValidateResponse(valid=False, error=str(exc))
+    total_hours = round(
+        (len(compiled.slots) * AppConstants.SCHEDULE_SLOT_MIN)
+        / float(AppConstants.MINUTES_PER_HOUR),
+        2,
+    )
+    return ScheduleValidateResponse(
+        valid=True,
+        intervals=[ScheduleIntervalDto.from_domain(item) for item in compiled.intervals],
+        total_hours_per_week=total_hours,
+    )
 
 
 @router.post(
@@ -148,9 +181,40 @@ async def update_camera(
             clear_segment_override=payload.clear_segment_override,
             timezone=payload.timezone,
             enabled=payload.enabled,
+            recording_mode=payload.recording_mode,
+            recording_schedule=(
+                tuple(item.to_domain() for item in payload.recording_schedule)
+                if payload.recording_schedule is not None
+                else None
+            ),
         ),
     )
     return _serialize_camera(container, cam)
+
+
+@router.post(
+    "/{camera_id}/copy-recording-config",
+    response_model=CameraCopyRecordingConfigResponse,
+)
+async def copy_camera_recording_config(
+    camera_id: str,
+    payload: CameraCopyRecordingConfigRequest,
+    container: ContainerDep,
+    actor: AdminDep,
+) -> CameraCopyRecordingConfigResponse:
+    """Atomically copy recording mode & schedule from one camera to targets (admin-only)."""
+    outcome = await container.camera_service.copy_recording_config(
+        actor=actor,
+        source_camera_id=camera_id,
+        target_camera_ids=payload.target_camera_ids,
+    )
+    return CameraCopyRecordingConfigResponse(
+        source_camera_id=outcome.source_camera_id,
+        recording_mode=outcome.recording_mode,
+        interval_count=outcome.interval_count,
+        updated_camera_ids=list(outcome.updated_camera_ids),
+        timezone_warnings=list(outcome.timezone_warnings),
+    )
 
 
 @router.delete("/{camera_id}", status_code=HTTPStatus.NO_CONTENT)

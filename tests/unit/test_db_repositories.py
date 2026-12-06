@@ -460,3 +460,32 @@ def test_v2_to_v3_migration_and_recording_schedule_constraints(tmp_path: Path) -
     oversized = "[" + (" " * AppConstants.SCHEDULE_MAX_JSON_BYTES) + "]"
     with pytest.raises(DatabaseError):
         repo.upsert(replace(updated, recording_schedule_json=oversized))
+
+    # Batch atomic recording config update: empty, invalid mode, multi-row success, and rollback
+    cam_b = CameraRecord(
+        id="cam_b",
+        name="30ft Road",
+        device_id="6116915405",
+        channel=0,
+        username="admin",
+        password_enc="v1:b",
+    )
+    repo.upsert(cam_b)
+    assert repo.update_recording_config_batch([], RecordingMode.LIVE_ONLY.value, "[]") == 0
+    with pytest.raises(ValidationError, match="Unsupported recording_mode"):
+        repo.update_recording_config_batch(["cam_v2"], "bogus", "[]")
+    assert (
+        repo.update_recording_config_batch(
+            ["cam_v2", "cam_b"], RecordingMode.LIVE_ONLY.value, sched_json
+        )
+        == 2
+    )
+    loaded_b = repo.get_by_id("cam_b")
+    assert loaded_b is not None
+    assert loaded_b.recording_mode == RecordingMode.LIVE_ONLY.value
+    assert loaded_b.recording_schedule_json == sched_json
+    with pytest.raises(DatabaseError):
+        repo.update_recording_config_batch(["cam_v2", "cam_b"], RecordingMode.CONTINUOUS.value, "{")
+    after_rollback = repo.get_by_id("cam_b")
+    assert after_rollback is not None
+    assert after_rollback.recording_mode == RecordingMode.LIVE_ONLY.value

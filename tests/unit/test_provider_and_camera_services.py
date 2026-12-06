@@ -12,7 +12,13 @@ from app.db.camera_repo import SqliteCameraRepository
 from app.db.database import SqliteDatabase
 from app.db.event_repo import SqliteEventRepository
 from app.db.provider_repo import SqliteProviderAccountRepository
-from app.domain.enums import CameraDriver, StreamProfile, UserRole
+from app.domain.enums import (
+    CameraDriver,
+    CameraEventType,
+    RecordingMode,
+    StreamProfile,
+    UserRole,
+)
 from app.domain.errors import (
     AuthorizationError,
     ConflictError,
@@ -26,6 +32,8 @@ from app.domain.models import (
     ProviderAccountRecord,
     ProviderDescriptor,
 )
+from app.domain.schedule import ScheduleInterval
+from app.schemas.cameras import CameraResponse
 from app.services.camera_service import CameraCreateParams, CameraService, CameraUpdateParams
 from app.services.mediamtx_manager import MediaMtxControlClient
 from app.services.provider_service import ProviderService
@@ -376,3 +384,166 @@ async def test_camera_service_crud_validation_masking_and_ipc_controls(tmp_path:
     await svc_bare.delete_camera(admin, kp2p.id)
     with pytest.raises(ResourceNotFoundError):
         svc.get_camera("nonexistent")
+
+
+@pytest.mark.unit
+async def test_camera_service_recording_modes_schedule_copy_and_gap_events(tmp_path: Path) -> None:
+    """Covers Phase R2 schedule guards, disabled preservation, expected-gap events, & copy."""
+    db = SqliteDatabase(tmp_path / "r2.db")
+    db.initialize()
+    cam_repo = SqliteCameraRepository(db)
+    ev_repo = SqliteEventRepository(db)
+    vault = AesGcmVault(b"R" * AppConstants.VAULT_KEY_BYTES)
+    ipc = _StubIpc({"ok": True, "data": {}})
+    svc = CameraService(cam_repo, ev_repo, vault, ipc_client=ipc)
+
+    admin = AuthPrincipal("u1", "admin", UserRole.ADMIN, "cookie")
+    viewer = AuthPrincipal("u2", "viewer", UserRole.VIEWER, "cookie")
+    work_win = (ScheduleInterval("work", 540, 1020, (0, 1, 2, 3, 4)),)
+
+    # Empty-schedule & bad-timezone guards on create
+    with pytest.raises(ValidationError, match="at least one time interval"):
+        await svc.create_camera(
+            admin,
+            CameraCreateParams(
+                name="BadSched", device_id="1000000001", recording_mode=RecordingMode.SCHEDULED
+            ),
+        )
+    with pytest.raises(ValidationError, match="Invalid IANA timezone"):
+        await svc.create_camera(
+            admin,
+            CameraCreateParams(
+                name="BadTz",
+                device_id="1000000002",
+                timezone="Mars/Olympus",
+                recording_mode=RecordingMode.SCHEDULED,
+                recording_schedule=work_win,
+            ),
+        )
+
+    # Create scheduled camera + two target cameras (same TZ & different TZ)
+    src = await svc.create_camera(
+        admin,
+        CameraCreateParams(
+            name="50ft Road",
+            device_id="6233744713",
+            timezone="Asia/Kolkata",
+            recording_mode=RecordingMode.SCHEDULED,
+            recording_schedule=work_win,
+        ),
+    )
+    tgt_same = await svc.create_camera(
+        admin,
+        CameraCreateParams(name="30ft Road", device_id="6116915405", timezone="Asia/Kolkata"),
+    )
+    tgt_diff = await svc.create_camera(
+        admin,
+        CameraCreateParams(
+            name="Garage",
+            device_id="6116915406",
+            timezone="America/New_York",
+            enabled=False,
+        ),
+    )
+
+    # Reject invalid timezone update while scheduled; allow valid timezone & schedule-only update
+    with pytest.raises(ValidationError, match="Invalid IANA timezone"):
+        await svc.update_camera(admin, src.id, CameraUpdateParams(timezone="Invalid/Zone"))
+    src_tz = await svc.update_camera(admin, src.id, CameraUpdateParams(timezone="Asia/Kolkata"))
+    assert src_tz.recording_mode == RecordingMode.SCHEDULED.value
+    src_sched_only = await svc.update_camera(
+        admin,
+        src.id,
+        CameraUpdateParams(recording_schedule=(ScheduleInterval("night", 1320, 360, (4,)),)),
+    )
+    assert "1320" in src_sched_only.recording_schedule_json
+
+    # Switching to scheduled without schedule on a camera with empty saved schedule fails
+    with pytest.raises(ValidationError, match="at least one time interval"):
+        await svc.update_camera(
+            admin, tgt_same.id, CameraUpdateParams(recording_mode=RecordingMode.SCHEDULED)
+        )
+
+    # Disable preserves mode + schedule and emits camera_disabled; re-enable restores cleanly
+    disabled = await svc.update_camera(admin, src.id, CameraUpdateParams(enabled=False))
+    assert disabled.enabled is False
+    assert disabled.recording_mode == RecordingMode.SCHEDULED.value
+    assert disabled.recording_schedule_json == src_sched_only.recording_schedule_json
+    reenabled = await svc.update_camera(admin, src.id, CameraUpdateParams(enabled=True))
+    assert reenabled.enabled is True
+    assert reenabled.recording_mode == RecordingMode.SCHEDULED.value
+
+    # Switching enabled camera to live_only emits mode_live_only; switching again does not
+    live_only = await svc.update_camera(
+        admin, tgt_same.id, CameraUpdateParams(recording_mode=RecordingMode.LIVE_ONLY)
+    )
+    assert live_only.recording_mode == RecordingMode.LIVE_ONLY.value
+    await svc.update_camera(
+        admin, tgt_same.id, CameraUpdateParams(recording_mode=RecordingMode.LIVE_ONLY)
+    )
+    src_events = [e.event_type for e in ev_repo.list_events(camera_id=src.id, limit=10)]
+    tgt_events = [e.event_type for e in ev_repo.list_events(camera_id=tgt_same.id, limit=10)]
+    assert CameraEventType.CAMERA_DISABLED.value in src_events
+    assert tgt_events.count(CameraEventType.MODE_LIVE_ONLY.value) == 1
+
+    # Canonical validate_schedule delegates to domain
+    assert len(svc.validate_schedule(work_win).intervals) == 1
+
+    # Copy RBAC, validation, atomic missing-target, and empty-source guards
+    with pytest.raises(AuthorizationError):
+        await svc.copy_recording_config(viewer, src.id, [tgt_same.id])
+    with pytest.raises(ValidationError, match="at least one target"):
+        await svc.copy_recording_config(admin, src.id, ["  "])
+    with pytest.raises(ValidationError, match="cannot include the source"):
+        await svc.copy_recording_config(admin, src.id, [src.id])
+    with pytest.raises(ResourceNotFoundError):
+        await svc.copy_recording_config(admin, src.id, [tgt_same.id, "missing_cam"])
+    # Atomicity: tgt_same was NOT mutated when missing_cam failed pre-flight
+    assert svc.get_camera(tgt_same.id).recording_mode == RecordingMode.LIVE_ONLY.value
+
+    # Copy scheduled config to both targets -> warns only on tgt_diff timezone mismatch
+    copy_res = await svc.copy_recording_config(
+        admin, src.id, [tgt_same.id, tgt_diff.id, tgt_same.id]
+    )
+    assert copy_res.recording_mode == RecordingMode.SCHEDULED
+    assert copy_res.interval_count == 1
+    assert copy_res.updated_camera_ids == (tgt_same.id, tgt_diff.id)
+    assert len(copy_res.timezone_warnings) == 1
+    assert "America/New_York" in copy_res.timezone_warnings[0]
+
+    # Copy live_only emits mode_live_only only on enabled non-live_only targets (skips disabled)
+    await svc.update_camera(
+        admin, src.id, CameraUpdateParams(recording_mode=RecordingMode.LIVE_ONLY)
+    )
+    await svc.copy_recording_config(admin, src.id, [tgt_same.id, tgt_diff.id])
+    assert (
+        [e.event_type for e in ev_repo.list_events(camera_id=tgt_same.id, limit=10)].count(
+            CameraEventType.MODE_LIVE_ONLY.value
+        )
+        == 2
+    )
+    assert ev_repo.list_events(camera_id=tgt_diff.id, limit=10) == []
+
+    # Already-live_only target does not emit duplicate event on repeat copy
+    await svc.copy_recording_config(admin, src.id, [tgt_same.id])
+    assert (
+        [e.event_type for e in ev_repo.list_events(camera_id=tgt_same.id, limit=10)].count(
+            CameraEventType.MODE_LIVE_ONLY.value
+        )
+        == 2
+    )
+
+    # Corrupt scheduled camera with empty intervals cannot be copied
+    cam_repo.upsert(
+        replace(
+            svc.get_camera(src.id),
+            recording_mode=RecordingMode.SCHEDULED.value,
+            recording_schedule_json="[]",
+        )
+    )
+    with pytest.raises(ValidationError, match="no intervals to copy"):
+        await svc.copy_recording_config(admin, src.id, [tgt_same.id])
+
+    # CameraResponse degrades safely to [] when schedule JSON fails domain validation
+    corrupt_rec = replace(svc.get_camera(src.id), recording_schedule_json='[{"bad":true}]')
+    assert CameraResponse.from_record(corrupt_rec).recording_schedule == []

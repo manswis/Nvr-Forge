@@ -5,6 +5,7 @@ Architectural Layer: Domain Core.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
 
@@ -177,6 +178,15 @@ class CameraRepository(Protocol):
         last_snapshot_path: str | None = None,
     ) -> None:
         """Update non-credential operational state columns for one camera."""
+        ...
+
+    def update_recording_config_batch(
+        self,
+        camera_ids: Sequence[str],
+        recording_mode: str,
+        recording_schedule_json: str,
+    ) -> int:
+        """Atomically update ``recording_mode`` and schedule JSON across target cameras."""
         ...
 
     def delete(self, camera_id: str) -> bool:

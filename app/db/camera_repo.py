@@ -6,6 +6,7 @@ Architectural Layer: Persistence Infrastructure.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 
 from app.db.database import SqliteDatabase
 from app.domain.enums import RecordingMode
@@ -202,6 +203,32 @@ class SqliteCameraRepository:
                     camera_id,
                 ),
             )
+
+    def update_recording_config_batch(
+        self,
+        camera_ids: Sequence[str],
+        recording_mode: str,
+        recording_schedule_json: str,
+    ) -> int:
+        """Atomically apply recording mode and schedule JSON to all target cameras."""
+        try:
+            RecordingMode(recording_mode)
+        except ValueError as exc:
+            raise ValidationError(f"Unsupported recording_mode: {recording_mode!r}") from exc
+        if not camera_ids:
+            return 0
+        sql = """
+        UPDATE cameras
+        SET recording_mode = ?,
+            recording_schedule_json = ?
+        WHERE id = ?;
+        """
+        updated = 0
+        with self._db.transaction() as tx:
+            for cam_id in camera_ids:
+                cur = tx.execute(sql, (recording_mode, recording_schedule_json, cam_id))
+                updated += cur.rowcount
+        return updated
 
     def delete(self, camera_id: str) -> bool:
         """Delete camera row by ID and return True when a row was removed."""
