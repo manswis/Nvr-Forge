@@ -143,6 +143,16 @@
         method: "POST",
         body: JSON.stringify({ stream }),
       }),
+    validateSchedule: (intervals) =>
+      requestJson("/api/cameras/validate-schedule", {
+        method: "POST",
+        body: JSON.stringify({ intervals }),
+      }),
+    copyRecordingConfig: (cameraId, targetCameraIds) =>
+      requestJson(`/api/cameras/${encodeURIComponent(cameraId)}/copy-recording-config`, {
+        method: "POST",
+        body: JSON.stringify({ target_camera_ids: targetCameraIds }),
+      }),
     probeCameraCapabilities: (cameraId, refresh = false) =>
       requestJson(
         `/api/cameras/${encodeURIComponent(cameraId)}/capabilities${buildQuery({

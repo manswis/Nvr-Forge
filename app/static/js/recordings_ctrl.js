@@ -253,17 +253,81 @@
     }
     const leftPct = ((tsMs - windowStartMs) / span) * 100;
     const evType = String(ev.event_type || "");
-    const kind = evType.includes("paused")
-      ? "paused"
-      : evType.includes("usb")
-        ? "usb"
-        : "offline";
+    const expectedMap = C.SCHEDULE.EXPECTED_GAP_LABELS;
+    let kind = "offline";
+    let label = evType;
+    if (Object.prototype.hasOwnProperty.call(expectedMap, evType)) {
+      kind = evType === "paused_for_app" ? "paused" : "expected";
+      label = expectedMap[evType];
+    } else if (C.SCHEDULE.MISSED_GAP_EVENT_TYPES.includes(evType)) {
+      kind = "missed";
+      label = evType === "schedule_missed_busy" ? "Scheduled Missed (Busy)" : "Scheduled Missed (Offline)";
+    } else if (evType.includes("usb")) {
+      kind = "usb";
+      label = "USB Storage Alert";
+    }
     return {
       id: ev.id,
       leftPct: Number(leftPct.toFixed(3)),
       kind,
+      label,
       event: ev,
     };
+  }
+
+  /**
+   * Compute recording gap spans inside the visible timeline window, distinguishing deliberate
+   * expected gaps (Paused, Disabled, Scheduled Idle, Live Only) from unmarked unexpected gaps.
+   * @param {Array<{start_utc: string, end_utc: string}>} clips
+   * @param {Array<{ts_utc: string, event_type: string, detail?: string}>} events
+   * @param {number} windowStartMs
+   * @param {number} windowEndMs
+   * @returns {Array<{key: string, leftPct: number, widthPct: number, expected: boolean, label: string}>}
+   */
+  function computeTimelineGaps(clips, events, windowStartMs, windowEndMs) {
+    const span = windowEndMs - windowStartMs;
+    if (!Array.isArray(clips) || clips.length < 2 || span <= 0) {
+      return [];
+    }
+    const sortedClips = clips
+      .map((c) => ({ s: Date.parse(c.start_utc), e: Date.parse(c.end_utc) }))
+      .filter((c) => Number.isFinite(c.s) && Number.isFinite(c.e))
+      .sort((a, b) => a.s - b.s);
+    const expectedEvents = (events || [])
+      .filter((ev) => C.SCHEDULE.EXPECTED_GAP_EVENT_TYPES.includes(String(ev.event_type || "")))
+      .map((ev) => ({ ms: Date.parse(ev.ts_utc), type: String(ev.event_type) }))
+      .filter((ev) => Number.isFinite(ev.ms));
+
+    const gaps = [];
+    for (let i = 0; i < sortedClips.length - 1; i += 1) {
+      const gapStart = sortedClips[i].e;
+      const gapEnd = sortedClips[i + 1].s;
+      if (gapEnd - gapStart < C.SCHEDULE.GAP_MIN_MS) {
+        continue;
+      }
+      if (gapEnd <= windowStartMs || gapStart >= windowEndMs) {
+        continue;
+      }
+      const clampedStart = Math.max(windowStartMs, gapStart);
+      const clampedEnd = Math.min(windowEndMs, gapEnd);
+      const leftPct = ((clampedStart - windowStartMs) / span) * 100;
+      const widthPct = Math.max(TL.MIN_BLOCK_WIDTH_PCT, ((clampedEnd - clampedStart) / span) * 100);
+      const matched = expectedEvents.find(
+        (ev) =>
+          ev.ms >= gapStart - C.SCHEDULE.GAP_EVENT_MATCH_WINDOW_MS &&
+          ev.ms <= gapEnd + C.SCHEDULE.GAP_EVENT_MATCH_WINDOW_MS
+      );
+      gaps.push({
+        key: `gap_${i}_${gapStart}`,
+        leftPct: Number(leftPct.toFixed(3)),
+        widthPct: Number(Math.min(100 - leftPct, widthPct).toFixed(3)),
+        expected: Boolean(matched),
+        label: matched
+          ? C.SCHEDULE.EXPECTED_GAP_LABELS[matched.type]
+          : "Unexpected recording gap",
+      });
+    }
+    return gaps;
   }
 
   /**
@@ -333,6 +397,7 @@
     buildTimelineTicks,
     projectClipToTimeline,
     projectEventToTimeline,
+    computeTimelineGaps,
     hitTestTimeline,
     adjacentClip,
     parseJumpTimeToHour,

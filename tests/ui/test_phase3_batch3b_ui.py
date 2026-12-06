@@ -105,6 +105,7 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "/static/js/recordings_ctrl.js",
         "/static/js/charts.js",
         "/static/js/settings_ctrl.js",
+        "/static/js/schedule_ctrl.js",
         "/static/js/app.js",
         "/static/js/vendor/alpine.min.js",
     ]
@@ -140,27 +141,55 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "absolute inset-0 origin-center",
         "@pointerdown.stop",
         "cameraHasLight(cam)",
-        "isCameraStreamLive(cam)",
+        "cameraConnectionTitle(cam)",
         "cameraVisualState(cam)",
         "animate-spin",
         "Play All Audio Simultaneously",
         "lastFrames[cam.id]",
-        "Recording Disabled",
+        "Camera Disabled",
+        "Enable Camera",
+        "Waking camera...",
+        "Camera Busy (Mobile App Active)",
+        "Couldn't Wake Camera",
+        "cameraRecordingBadge(cam)",
+        "cameraConnectionDotClass(cam)",
+        "timelineGapsForCamera(cam.id)",
+        "degradedCameraEntries",
+        "cameraDegradedReason(",
+        "Recording Schedule",
+        "+ Add Interval",
+        "Save Recording Settings",
+        "Copy Recording Config...",
+        "Timezone Mismatch Warning",
         "toggleCameraEnabled(",
     ):
-        assert marker in index_html, f"Missing required Batch 3B UI marker: {marker}"
+        assert marker in index_html, f"Missing required Batch 3B / Phase R4a UI marker: {marker}"
 
-    # 5. Controller purity, persistent MediaStream audio unlock & exported namespaces
+    # 4b. Schedule editor must never use native <input type="time">
+    sched_marker = 'id="nvr-schedule-section"'
+    assert sched_marker in index_html
+    sched_tail = index_html.split(sched_marker, maxsplit=1)[1]
+    sched_slice = sched_tail.split("Quotas &amp; Retention", maxsplit=1)[0]
+    assert 'type="time"' not in sched_slice, "Schedule editor must not use <input type='time'>"
+
+    # 5. Controller purity, persistent MediaStream audio unlock, Phase R4a helpers & namespaces
     rec_js = (_STATIC_DIR / "js" / "recordings_ctrl.js").read_text(encoding="utf-8")
     charts_js = (_STATIC_DIR / "js" / "charts.js").read_text(encoding="utf-8")
     cfg_js = (_STATIC_DIR / "js" / "settings_ctrl.js").read_text(encoding="utf-8")
+    sched_js = (_STATIC_DIR / "js" / "schedule_ctrl.js").read_text(encoding="utf-8")
+    api_js = (_STATIC_DIR / "js" / "api_client.js").read_text(encoding="utf-8")
     player_js = (_STATIC_DIR / "js" / "player.js").read_text(encoding="utf-8")
     assert "NVR_RECORDINGS" in rec_js and "projectClipToTimeline" in rec_js
+    assert "computeTimelineGaps" in rec_js and "Unexpected recording gap" in rec_js
     assert "NVR_CHARTS" in charts_js and "buildStorageDonut" in charts_js
     assert "NVR_SETTINGS" in cfg_js and "buildIpcamPatchPayload" in cfg_js
+    assert "NVR_SCHEDULE" in sched_js and "projectDayCoverageSegments" in sched_js
+    assert "build5MinTimeOptions" in sched_js and "formatNextTransitionLabel" in sched_js
+    assert "validateSchedule" in api_js and "copyRecordingConfig" in api_js
     assert "new MediaStream()" in player_js and "onAudioBlocked" in player_js
     assert "answerSdpHasActiveAudio" in player_js
     assert "entry.hasAudioTrack = answerSdpHasActiveAudio(answerSdp)" in player_js
+    assert "x-nvr-wake-status" in player_js and "mapWakeStatusHeader" in player_js
 
 
 @pytest.mark.integration
@@ -204,6 +233,7 @@ async def test_batch3b_static_assets_and_reconcile_endpoint_all_branches(
             "/static/js/recordings_ctrl.js",
             "/static/js/charts.js",
             "/static/js/settings_ctrl.js",
+            "/static/js/schedule_ctrl.js",
             "/static/js/api_client.js",
             "/static/js/app.js",
         ):

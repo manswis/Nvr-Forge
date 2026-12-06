@@ -90,6 +90,52 @@
       WEBRTC_ICE_GATHER_WAIT: 350,
       WEBRTC_ICE_SETTLE_AFTER_CANDIDATE: 80,
       FRAME_CAPTURE_DELAY: 350,
+      SCHEDULE_VALIDATE_DEBOUNCE: 150,
+    }),
+
+    RECORDING_MODES: Object.freeze([
+      Object.freeze({ id: "live_only", label: "Live Only" }),
+      Object.freeze({ id: "continuous", label: "24/7" }),
+      Object.freeze({ id: "scheduled", label: "Scheduled" }),
+    ]),
+
+    SCHEDULE: Object.freeze({
+      SLOT_MIN: 5,
+      MINUTES_PER_DAY: 1440,
+      MINUTES_PER_HOUR: 60,
+      NOON_HOUR: 12,
+      MAX_INTERVALS: 16,
+      DEFAULT_START_MIN: 540,
+      DEFAULT_END_MIN: 1020,
+      DEFAULT_DAYS: Object.freeze([0, 1, 2, 3, 4, 5, 6]),
+      DEFAULT_KIND: "continuous",
+      WEEKDAYS: Object.freeze([
+        Object.freeze({ id: 0, short: "M", label: "Mon" }),
+        Object.freeze({ id: 1, short: "T", label: "Tue" }),
+        Object.freeze({ id: 2, short: "W", label: "Wed" }),
+        Object.freeze({ id: 3, short: "T", label: "Thu" }),
+        Object.freeze({ id: 4, short: "F", label: "Fri" }),
+        Object.freeze({ id: 5, short: "S", label: "Sat" }),
+        Object.freeze({ id: 6, short: "S", label: "Sun" }),
+      ]),
+      GAP_MIN_MS: 15000,
+      GAP_EVENT_MATCH_WINDOW_MS: 180000,
+      EXPECTED_GAP_EVENT_TYPES: Object.freeze([
+        "camera_disabled",
+        "mode_live_only",
+        "schedule_window_end",
+        "paused_for_app",
+      ]),
+      EXPECTED_GAP_LABELS: Object.freeze({
+        camera_disabled: "Camera Disabled",
+        mode_live_only: "Live Only Mode",
+        schedule_window_end: "Scheduled Idle",
+        paused_for_app: "Paused (App)",
+      }),
+      MISSED_GAP_EVENT_TYPES: Object.freeze([
+        "schedule_missed_busy",
+        "schedule_missed_offline",
+      ]),
     }),
 
     ROUTES: Object.freeze({

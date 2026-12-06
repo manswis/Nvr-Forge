@@ -31,18 +31,19 @@
       } catch (_e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/css/app.css?v=3b14">
-  <script defer src="/static/js/constants.js?v=3b14"></script>
-  <script defer src="/static/js/theme.js?v=3b14"></script>
-  <script defer src="/static/js/api_client.js?v=3b14"></script>
-  <script defer src="/static/js/layout_store.js?v=3b14"></script>
-  <script defer src="/static/js/player.js?v=3b14"></script>
-  <script defer src="/static/js/auth.js?v=3b14"></script>
-  <script defer src="/static/js/recordings_ctrl.js?v=3b14"></script>
-  <script defer src="/static/js/charts.js?v=3b14"></script>
-  <script defer src="/static/js/settings_ctrl.js?v=3b14"></script>
-  <script defer src="/static/js/app.js?v=3b14"></script>
-  <script defer src="/static/js/vendor/alpine.min.js?v=3b14"></script>
+  <link rel="stylesheet" href="/static/css/app.css?v=r4a1">
+  <script defer src="/static/js/constants.js?v=r4a1"></script>
+  <script defer src="/static/js/theme.js?v=r4a1"></script>
+  <script defer src="/static/js/api_client.js?v=r4a1"></script>
+  <script defer src="/static/js/layout_store.js?v=r4a1"></script>
+  <script defer src="/static/js/player.js?v=r4a1"></script>
+  <script defer src="/static/js/auth.js?v=r4a1"></script>
+  <script defer src="/static/js/recordings_ctrl.js?v=r4a1"></script>
+  <script defer src="/static/js/charts.js?v=r4a1"></script>
+  <script defer src="/static/js/settings_ctrl.js?v=r4a1"></script>
+  <script defer src="/static/js/schedule_ctrl.js?v=r4a1"></script>
+  <script defer src="/static/js/app.js?v=r4a1"></script>
+  <script defer src="/static/js/vendor/alpine.min.js?v=r4a1"></script>
 </head>
 <body class="min-h-[100dvh] bg-canvas text-text-primary">
   <div id="nvr-root" x-data="nvrApp()" class="min-h-[100dvh]">
@@ -506,13 +507,21 @@
                 >
                   <!-- WIDGET TITLEBAR -->
                   <header class="px-3 py-2 border-b border-subtle flex items-center justify-between gap-2 min-w-0">
-                    <div class="flex items-center gap-2 min-w-0 flex-1">
+                    <div class="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
                       <span
                         class="w-2.5 h-2.5 rounded-full shrink-0 transition-colors"
-                        :title="isCameraPaused(cam) ? 'Paused for Mobile App' : (isCameraStreamLive(cam) ? 'Live stream connected' : 'Connecting / Offline')"
-                        :class="isCameraPaused(cam) ? 'bg-status-warn' : (isCameraStreamLive(cam) ? 'bg-status-ok' : 'bg-status-error')"
+                        :title="cameraConnectionTitle(cam)"
+                        :class="cameraConnectionDotClass(cam)"
                       ></span>
                       <h2 class="text-xs font-semibold truncate min-w-0" x-text="cam.name" :title="cam.name"></h2>
+                      <span
+                        class="ui-tag shrink-0 tabular-nums"
+                        :class="cameraRecordingBadge(cam).cssClass"
+                        :title="cameraRecordingBadge(cam).title"
+                      >
+                        <span class="w-2 h-2 rounded-full shrink-0" :class="cameraRecordingBadge(cam).dotClass"></span>
+                        <span x-text="cameraRecordingBadge(cam).label"></span>
+                      </span>
                       <span
                         class="ui-tag shrink-0"
                         x-text="cam.network_scope === 'wan_4g' ? '4G' : 'LAN'"
@@ -638,18 +647,56 @@
                       </div>
                     </template>
 
+                    <!-- On-Demand Waking State -->
+                    <template x-if="cameraVisualState(cam) === 'waking'">
+                      <div class="absolute inset-0 bg-black/70 flex flex-col items-center justify-center gap-2.5 p-4 text-center pointer-events-none">
+                        <svg class="w-7 h-7 animate-spin text-accent" viewBox="0 0 24 24" fill="none" aria-label="Waking camera"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2.5"/><path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 0 1 8-8V2.5C6.75 2.5 2.5 6.75 2.5 12H4z"/></svg>
+                        <span class="text-xs font-medium text-white/90">Waking camera...</span>
+                      </div>
+                    </template>
+
                     <!-- Manually Disabled State + 1-Tap Re-Enable -->
                     <template x-if="cameraVisualState(cam) === 'disabled'">
                       <div class="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-3 p-4 text-center">
-                        <span class="ui-tag ui-status-muted">Recording Disabled</span>
+                        <span class="ui-tag ui-status-muted">Camera Disabled</span>
                         <template x-if="isAdmin">
                           <button
                             type="button"
                             class="ui-btn-secondary"
                             :disabled="cameraNvrForm.busy"
                             @click.stop="toggleCameraEnabled(cam)"
-                          >Enable Recording</button>
+                          >Enable Camera</button>
                         </template>
+                      </div>
+                    </template>
+
+                    <!-- Busy (Mobile App Holding 4G Slot) State + Retry -->
+                    <template x-if="cameraVisualState(cam) === 'busy'">
+                      <div class="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-3 p-4 text-center">
+                        <span class="ui-tag ui-status-warn">Camera Busy (Mobile App Active)</span>
+                        <button
+                          type="button"
+                          class="ui-btn-secondary"
+                          @click.stop="connectCameraStream(cam.id)"
+                        >
+                          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                          <span>Retry</span>
+                        </button>
+                      </div>
+                    </template>
+
+                    <!-- On-Demand Wake Timeout State + Retry -->
+                    <template x-if="cameraVisualState(cam) === 'wake_timeout'">
+                      <div class="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-3 p-4 text-center">
+                        <span class="ui-tag ui-status-warn">Couldn't Wake Camera</span>
+                        <button
+                          type="button"
+                          class="ui-btn-secondary"
+                          @click.stop="connectCameraStream(cam.id)"
+                        >
+                          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                          <span>Retry</span>
+                        </button>
                       </div>
                     </template>
 
@@ -929,6 +976,14 @@
                       @pointermove="scrubTimeline(cam, $event)"
                       @click="clickTimeline(cam, $event)"
                     >
+                      <template x-for="gap in timelineGapsForCamera(cam.id)" :key="gap.key">
+                        <span
+                          class="absolute"
+                          :class="gap.expected ? 'top-0 bottom-0 bg-text-muted/40 opacity-25' : 'bottom-0 h-1 bg-status-warn'"
+                          :style="'left:' + gap.leftPct + '%;width:' + gap.widthPct + '%'"
+                          :title="gap.label"
+                        ></span>
+                      </template>
                       <template x-for="blk in timelineBlocksForCamera(cam.id)" :key="blk.id">
                         <span
                           class="absolute top-0 bottom-0"
@@ -939,9 +994,9 @@
                       <template x-for="ev in timelineEventsForCamera(cam.id)" :key="ev.id">
                         <span
                           class="absolute top-0 bottom-0 w-1"
-                          :class="ev.kind === 'paused' ? 'bg-status-warn' : 'bg-status-error'"
+                          :class="ev.kind === 'expected' ? 'bg-text-muted' : (ev.kind === 'paused' ? 'bg-status-warn' : 'bg-status-error')"
                           :style="'left:' + ev.leftPct + '%'"
-                          :title="ev.event.event_type + ': ' + ev.event.detail"
+                          :title="ev.label + (ev.event.detail ? ': ' + ev.event.detail : '')"
                         ></span>
                       </template>
                     </div>
@@ -953,8 +1008,9 @@
               <div class="flex flex-wrap items-center gap-4 pt-1 border-t border-subtle text-xs text-text-secondary">
                 <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-accent/60"></span>SD Recorded</span>
                 <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-accent"></span>HD Recorded</span>
-                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-status-warn"></span>Paused (App)</span>
-                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-status-error"></span>Gap / Offline</span>
+                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-text-muted/40"></span>Expected Idle</span>
+                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-status-warn"></span>Paused / Unexpected Gap</span>
+                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-status-error"></span>Offline / Missed</span>
               </div>
             </div>
 
@@ -1087,6 +1143,28 @@
                 </button>
               </div>
             </div>
+
+            <!-- Degraded Schedule / Fail-Safe Recording Alert Banner -->
+            <template x-if="degradedCameraEntries.length > 0">
+              <div class="rounded-lg p-4 ui-status-warn space-y-2.5">
+                <div class="text-xs font-semibold">Fail-Safe Schedule Alert — Review Camera Settings</div>
+                <div class="space-y-2">
+                  <template x-for="entry in degradedCameraEntries" :key="entry.cameraId">
+                    <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div class="min-w-0">
+                        <span class="font-semibold" x-text="entry.cameraName"></span>
+                        <span x-text="' — ' + entry.label"></span>
+                      </div>
+                      <button
+                        type="button"
+                        class="ui-btn-secondary shrink-0"
+                        @click="openCameraSettingsById(entry.cameraId, 'nvr')"
+                      >Review Settings</button>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </template>
 
             <!-- 4-Tile Hairline KPI Strip -->
             <div class="ui-kpi-grid grid-cols-2 lg:grid-cols-4">
@@ -1242,7 +1320,12 @@
                       <div class="font-semibold truncate" x-text="cam.name"></div>
                       <div class="text-text-muted font-mono ui-selectable" x-text="cam.device_id + ' · ' + cam.driver"></div>
                     </div>
-                    <div class="flex items-center gap-2 tabular-nums">
+                    <div class="flex items-center gap-2 tabular-nums flex-wrap">
+                      <span
+                        class="ui-tag"
+                        :class="cameraRecordingBadge(cam).cssClass"
+                        x-text="cameraRecordingBadge(cam).label"
+                      ></span>
                       <span class="ui-tag" x-text="(workerFor(cam.id) && workerFor(cam.id).state) || 'idle'"></span>
                       <span class="ui-tag" x-text="cameraThroughputLabel(cam)"></span>
                     </div>
@@ -1506,12 +1589,17 @@
                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/></svg>
               </span>
               <div class="min-w-0">
-                <div class="flex items-center gap-2 min-w-0">
+                <div class="flex items-center gap-2 min-w-0 flex-wrap">
                   <span
                     class="w-2 h-2 rounded-full shrink-0"
-                    :class="isCameraPaused(activeCameraSheetRecord) ? 'bg-status-warn' : (isCameraOnline(activeCameraSheetRecord) ? 'bg-status-ok' : 'bg-text-muted')"
+                    :class="cameraConnectionDotClass(activeCameraSheetRecord)"
                   ></span>
                   <h2 class="text-sm font-semibold tracking-tight truncate" x-text="activeCameraSheetRecord.name"></h2>
+                  <span
+                    class="ui-tag shrink-0 tabular-nums"
+                    :class="cameraRecordingBadge(activeCameraSheetRecord).cssClass"
+                    x-text="cameraRecordingBadge(activeCameraSheetRecord).label"
+                  ></span>
                   <span class="ui-tag shrink-0" x-text="activeCameraSheetRecord.network_scope === 'wan_4g' ? '4G' : 'LAN'"></span>
                 </div>
                 <p class="text-xs text-text-muted font-mono ui-selectable truncate" x-text="activeCameraSheetRecord.device_id + ' · ' + activeCameraSheetRecord.driver"></p>
@@ -1556,13 +1644,20 @@
               <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-error" x-text="cameraNvrForm.error"></div>
             </template>
 
+            <template x-if="cameraDegradedReason(activeCameraSheetRecord.id)">
+              <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-warn">
+                <span class="font-semibold">Fail-Safe Schedule Alert:</span>
+                <span x-text="cameraDegradedReason(activeCameraSheetRecord.id) === 'bad_timezone' ? ' Invalid camera timezone — recording 24/7 until timezone is fixed.' : ' Corrupt schedule data — recording 24/7 until schedule is re-saved.'"></span>
+              </div>
+            </template>
+
             <div class="space-y-2">
               <div class="ui-group-label">Stream &amp; Visibility</div>
               <div class="ui-list-group">
                 <div class="ui-row">
                   <div class="min-w-0">
                     <div class="text-xs font-medium">Show Widget on Live Home</div>
-                    <div class="text-xs text-text-secondary">Hide tile without pausing 24/7 USB recording</div>
+                    <div class="text-xs text-text-secondary">Hide tile without changing background recording</div>
                   </div>
                   <button
                     type="button"
@@ -1576,8 +1671,8 @@
 
                 <div class="ui-row">
                   <div class="min-w-0">
-                    <div class="text-xs font-medium">Camera Recording Enabled</div>
-                    <div class="text-xs text-text-secondary">Applies immediately — disable to stop 24/7 recording</div>
+                    <div class="text-xs font-medium">Enable Camera</div>
+                    <div class="text-xs text-text-secondary">Master switch — turning off stops live view and all background recording while preserving your recording mode and schedule.</div>
                   </div>
                   <button
                     type="button"
@@ -1618,6 +1713,238 @@
                     <option :value="0">Main HD (High Quality)</option>
                   </select>
                 </div>
+              </div>
+            </div>
+
+            <!-- RECORDING MODE & SCHEDULE (UNIFIED DRAFT + ATOMIC SAVE/DISCARD) -->
+            <div id="nvr-schedule-section" class="space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="ui-group-label">Recording Mode &amp; Schedule</div>
+                <template x-if="isAdmin && cameras.length > 1">
+                  <button
+                    type="button"
+                    class="ui-btn-secondary"
+                    :disabled="isCameraRecDraftDirty"
+                    :title="isCameraRecDraftDirty ? 'Save recording settings first' : 'Copy saved recording mode and schedule to other cameras'"
+                    @click="openCopyRecordingConfigModal(activeCameraSheetRecord)"
+                  >Copy Recording Config...</button>
+                </template>
+              </div>
+
+              <div class="ui-panel overflow-hidden">
+                <!-- 3-Way Recording Mode Segmented Control -->
+                <div class="p-4 space-y-3 border-b border-subtle">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="text-xs font-medium">Recording Mode</div>
+                      <div class="text-xs text-text-secondary">
+                        <span x-show="cameraRecDraft.mode === 'live_only'">On-demand live view only — zero background recording and minimal 4G usage.</span>
+                        <span x-show="cameraRecDraft.mode === 'continuous'">Continuous 24/7 recording to USB storage.</span>
+                        <span x-show="cameraRecDraft.mode === 'scheduled'">Record automatically during configured weekly intervals (camera timezone).</span>
+                      </div>
+                    </div>
+                    <span class="ui-tag tabular-nums shrink-0" x-text="'TZ: ' + (cameraNvrForm.timezone || activeCameraSheetRecord.timezone || 'UTC')"></span>
+                  </div>
+
+                  <div class="ui-segmented w-full grid grid-cols-3" :class="!cameraNvrForm.enabled ? 'opacity-60' : ''">
+                    <template x-for="rm in C.RECORDING_MODES" :key="rm.id">
+                      <button
+                        type="button"
+                        class="ui-segmented-btn disabled:cursor-not-allowed"
+                        :data-active="cameraRecDraft.mode === rm.id"
+                        :disabled="!isAdmin || !cameraNvrForm.enabled"
+                        @click="selectRecordingMode(rm.id)"
+                        x-text="rm.label"
+                      ></button>
+                    </template>
+                  </div>
+
+                  <template x-if="!cameraNvrForm.enabled">
+                    <div class="text-xs text-text-muted">
+                      Camera is disabled — your recording mode and schedule are preserved and will resume when re-enabled.
+                    </div>
+                  </template>
+                </div>
+
+                <!-- Weekly Schedule Editor (Visible when Scheduled mode selected) -->
+                <template x-if="cameraRecDraft.mode === 'scheduled'">
+                  <div class="p-4 space-y-4 border-b border-subtle" :class="!cameraNvrForm.enabled ? 'opacity-60' : ''">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <span class="text-xs font-semibold">Recording Schedule</span>
+                        <span
+                          class="ui-tag tabular-nums"
+                          :class="cameraRecDraft.valid ? 'ui-status-ok' : 'ui-status-error'"
+                          x-text="cameraRecDraft.validating ? 'Checking...' : (cameraRecDraft.valid ? (cameraRecDraft.totalHoursPerWeek + ' h/wk') : 'Conflict')"
+                        ></span>
+                      </div>
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <button
+                          type="button"
+                          class="ui-btn-ghost tabular-nums"
+                          @click="toggleScheduleClockFormat()"
+                          x-text="use24HourClock ? '24h' : '12h'"
+                        ></button>
+                        <template x-if="isAdmin">
+                          <button
+                            type="button"
+                            class="ui-btn-secondary"
+                            :disabled="!cameraNvrForm.enabled || cameraRecDraft.intervals.length >= C.SCHEDULE.MAX_INTERVALS"
+                            @click="addScheduleInterval()"
+                          >+ Add Interval</button>
+                        </template>
+                      </div>
+                    </div>
+
+                    <!-- 24-Hour Day Coverage Preview Bar -->
+                    <div class="space-y-2">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="ui-segmented flex-wrap">
+                          <template x-for="wd in C.SCHEDULE.WEEKDAYS" :key="wd.id">
+                            <button
+                              type="button"
+                              class="ui-segmented-btn"
+                              :data-active="cameraRecDraft.previewDay === wd.id"
+                              @click="cameraRecDraft.previewDay = wd.id"
+                              x-text="wd.label"
+                            ></button>
+                          </template>
+                        </div>
+                        <span class="text-xs text-text-muted">24h Coverage Preview</span>
+                      </div>
+
+                      <div class="relative h-3 rounded bg-inset border border-subtle overflow-hidden">
+                        <template x-for="seg in scheduleCoverageForDay(cameraRecDraft.previewDay)" :key="seg.key">
+                          <span
+                            class="absolute top-0 bottom-0"
+                            :class="cameraRecDraft.valid ? 'bg-accent' : 'bg-status-error'"
+                            :style="'left:' + seg.leftPct + '%;width:' + seg.widthPct + '%'"
+                          ></span>
+                        </template>
+                      </div>
+                      <div class="flex items-center justify-between text-xs text-text-muted tabular-nums select-none">
+                        <span x-text="use24HourClock ? '00:00' : '12 AM'"></span>
+                        <span x-text="use24HourClock ? '06:00' : '6 AM'"></span>
+                        <span x-text="use24HourClock ? '12:00' : '12 PM'"></span>
+                        <span x-text="use24HourClock ? '18:00' : '6 PM'"></span>
+                        <span x-text="use24HourClock ? '24:00' : '12 AM'"></span>
+                      </div>
+                    </div>
+
+                    <!-- Backend Validation Error Banner -->
+                    <template x-if="cameraRecDraft.validationError">
+                      <div class="rounded-lg px-3 py-2 text-xs ui-status-error" x-text="cameraRecDraft.validationError"></div>
+                    </template>
+
+                    <!-- Schedule Interval Rows (5-minute aligned time selectors) -->
+                    <div class="space-y-2.5">
+                      <template x-if="cameraRecDraft.intervals.length === 0">
+                        <div class="rounded-lg p-3 bg-inset border border-subtle text-xs text-text-secondary">
+                          No intervals added yet. Click "+ Add Interval" to configure scheduled recording windows.
+                        </div>
+                      </template>
+
+                      <template x-for="(item, idx) in cameraRecDraft.intervals" :key="item.id">
+                        <div class="rounded-lg p-3 bg-inset border border-subtle space-y-2.5">
+                          <div class="flex flex-wrap items-center gap-2">
+                            <div class="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <div class="space-y-1">
+                                <label class="block text-xs text-text-muted">Start</label>
+                                <select
+                                  class="ui-select tabular-nums"
+                                  aria-label="Interval start time"
+                                  :disabled="!isAdmin || !cameraNvrForm.enabled"
+                                  :value="item.start_min"
+                                  @change="updateScheduleIntervalTime(idx, 'start_min', $event.target.value)"
+                                >
+                                  <template x-for="opt in scheduleStartOptions" :key="opt.value">
+                                    <option :value="opt.value" :selected="item.start_min === opt.value" x-text="opt.label"></option>
+                                  </template>
+                                </select>
+                              </div>
+                              <div class="space-y-1">
+                                <label class="block text-xs text-text-muted">End</label>
+                                <select
+                                  class="ui-select tabular-nums"
+                                  aria-label="Interval end time"
+                                  :disabled="!isAdmin || !cameraNvrForm.enabled"
+                                  :value="item.end_min"
+                                  @change="updateScheduleIntervalTime(idx, 'end_min', $event.target.value)"
+                                >
+                                  <template x-for="opt in scheduleEndOptions" :key="opt.value">
+                                    <option :value="opt.value" :selected="item.end_min === opt.value" x-text="opt.label"></option>
+                                  </template>
+                                </select>
+                              </div>
+                            </div>
+                            <span
+                              x-show="isOvernightInterval(item)"
+                              class="ui-tag ui-status-warn shrink-0"
+                              title="Wraps past midnight into the next day"
+                            >+1d</span>
+                            <template x-if="isAdmin">
+                              <button
+                                type="button"
+                                class="ui-btn-ghost shrink-0"
+                                title="Remove interval"
+                                aria-label="Remove interval"
+                                :disabled="!cameraNvrForm.enabled"
+                                @click="removeScheduleInterval(idx)"
+                              >
+                                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                              </button>
+                            </template>
+                          </div>
+
+                          <!-- Compact M T W T F S S Weekday Pills -->
+                          <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex flex-wrap items-center gap-1">
+                              <template x-for="wd in C.SCHEDULE.WEEKDAYS" :key="wd.id">
+                                <button
+                                  type="button"
+                                  class="ui-segmented-btn min-w-[2.75rem] border border-subtle"
+                                  :data-active="item.days.includes(wd.id)"
+                                  :aria-pressed="item.days.includes(wd.id)"
+                                  :title="wd.label"
+                                  :disabled="!isAdmin || !cameraNvrForm.enabled"
+                                  @click="toggleScheduleDay(idx, wd.id)"
+                                  x-text="wd.short"
+                                ></button>
+                              </template>
+                            </div>
+                            <span class="text-xs text-text-muted tabular-nums" x-text="formatIntervalRange(item)"></span>
+                          </div>
+                        </div>
+                      </template>
+                    </div>
+                  </div>
+                </template>
+
+                <!-- Unified Save Recording Settings / Discard Bar -->
+                <template x-if="isAdmin">
+                  <div class="px-4 py-3 bg-inset flex flex-wrap items-center justify-between gap-2">
+                    <span
+                      class="text-xs"
+                      :class="isCameraRecDraftDirty ? 'text-status-warn font-medium' : 'text-text-muted'"
+                      x-text="isCameraRecDraftDirty ? 'Unsaved recording mode or schedule changes' : 'Recording settings up to date'"
+                    ></span>
+                    <div class="flex items-center gap-2">
+                      <button
+                        type="button"
+                        class="ui-btn-secondary"
+                        :disabled="!isCameraRecDraftDirty || cameraRecDraft.saving"
+                        @click="discardCameraRecDraft()"
+                      >Discard</button>
+                      <button
+                        type="button"
+                        class="ui-btn-primary"
+                        :disabled="!isCameraRecDraftDirty || cameraRecDraft.saving || cameraRecDraft.validating || !cameraRecDraft.valid"
+                        @click="saveCameraRecDraft()"
+                        x-text="cameraRecDraft.saving ? 'Saving...' : 'Save Recording Settings'"
+                      ></button>
+                    </div>
+                  </div>
+                </template>
               </div>
             </div>
 
@@ -1897,6 +2224,78 @@
           </div>
         </div>
       </div>
+    </div>
+  </template>
+
+  <!-- ====================================================================== -->
+  <!-- COPY RECORDING CONFIG MODAL (ATOMIC MULTI-CAMERA COPY + TZ WARNING)    -->
+  <!-- ====================================================================== -->
+  <template x-if="copyRecModal.open && copySourceCamera">
+    <div class="ui-modal-backdrop" @click.self="copyRecModal.open = false">
+      <form @submit.prevent="submitCopyRecordingConfig()" class="ui-modal-panel ui-modal-sm" role="dialog" aria-modal="true" aria-label="Copy Recording Config">
+        <div class="md:hidden py-2 flex justify-center shrink-0"><span class="w-9 h-1 rounded-full bg-text-muted/40"></span></div>
+        <div class="px-5 py-3.5 border-b border-subtle flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <h2 class="text-sm font-semibold truncate">Copy Recording Config</h2>
+            <p class="text-xs text-text-secondary truncate" x-text="'From ' + copySourceCamera.name + ' (' + recordingModeLabel(copySourceCamera.recording_mode) + ' · ' + ((copySourceCamera.recording_schedule && copySourceCamera.recording_schedule.length) || 0) + ' interval(s) · ' + (copySourceCamera.timezone || 'UTC') + ')'"></p>
+          </div>
+          <button type="button" class="ui-btn-ghost shrink-0" aria-label="Close copy modal" @click="copyRecModal.open = false">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
+          </button>
+        </div>
+
+        <div class="p-5 space-y-4 overflow-y-auto">
+          <template x-if="copyRecModal.error">
+            <div class="rounded-lg px-3 py-2 text-xs ui-status-error" x-text="copyRecModal.error"></div>
+          </template>
+
+          <div class="space-y-1.5">
+            <div class="text-xs font-medium text-text-secondary">Select target cameras (atomic update):</div>
+            <div class="ui-list-group">
+              <template x-if="copyTargetCameras.length === 0">
+                <div class="p-3 text-xs text-text-muted">No other cameras available.</div>
+              </template>
+              <template x-for="target in copyTargetCameras" :key="target.id">
+                <label class="ui-row ui-interactive">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <input
+                      type="checkbox"
+                      class="w-4 h-4 shrink-0"
+                      :checked="copyRecModal.selectedIds.includes(target.id)"
+                      @change="toggleCopyTarget(target.id)"
+                    >
+                    <div class="min-w-0">
+                      <div class="text-xs font-medium truncate" x-text="target.name"></div>
+                      <div class="text-xs text-text-muted tabular-nums truncate" x-text="recordingModeLabel(target.recording_mode) + ' · ' + ((target.recording_schedule && target.recording_schedule.length) || 0) + ' interval(s) · TZ: ' + (target.timezone || 'UTC')"></div>
+                    </div>
+                  </div>
+                </label>
+              </template>
+            </div>
+          </div>
+
+          <!-- Explicit Amber Timezone Mismatch Warning -->
+          <template x-if="copyTargetTimezoneWarnings.length > 0">
+            <div class="rounded-lg p-3.5 ui-status-warn space-y-1.5 text-xs">
+              <div class="font-semibold">Timezone Mismatch Warning</div>
+              <p>Schedules run in each camera's own wall-clock timezone. Target cameras below use a different timezone than <span class="font-semibold" x-text="copySourceCamera.timezone || 'UTC'"></span>:</p>
+              <template x-for="w in copyTargetTimezoneWarnings" :key="w.id">
+                <div class="font-mono tabular-nums" x-text="w.name + ': ' + w.timezone + ' (source: ' + w.sourceTimezone + ')'"></div>
+              </template>
+            </div>
+          </template>
+        </div>
+
+        <div class="px-5 py-3.5 border-t border-subtle bg-surface pb-safe-modal flex justify-end gap-2">
+          <button type="button" class="ui-btn-secondary" @click="copyRecModal.open = false">Cancel</button>
+          <button
+            type="submit"
+            class="ui-btn-primary"
+            :disabled="copyRecModal.busy || copyRecModal.selectedIds.length === 0"
+            x-text="copyRecModal.busy ? 'Copying...' : ('Copy to ' + copyRecModal.selectedIds.length + ' Camera(s)')"
+          ></button>
+        </div>
+      </form>
     </div>
   </template>
 

@@ -12,6 +12,40 @@
   const FRAME_JPEG_QUALITY = 0.72;
 
   /**
+   * Map backend ``X-NVR-Wake-Status`` header values to typed frontend tile states.
+   * @param {string|null|undefined} wakeHeader
+   * @returns {"disabled"|"paused"|"busy"|"wake_timeout"|"offline"}
+   */
+  function mapWakeStatusHeader(wakeHeader) {
+    const token = String(wakeHeader || "").trim().toLowerCase();
+    if (token === "disabled") return "disabled";
+    if (token === "paused") return "paused";
+    if (token === "busy") return "busy";
+    if (token === "timeout") return "wake_timeout";
+    return "offline";
+  }
+
+  /**
+   * Extract a human-readable error detail from a non-OK WHEP response.
+   * @param {Response} resp
+   * @returns {Promise<string>}
+   */
+  async function extractWhepErrorDetail(resp) {
+    try {
+      const contentType = String(resp.headers.get("content-type") || "").toLowerCase();
+      if (contentType.includes("application/json")) {
+        const body = await resp.json();
+        if (body && typeof body.detail === "string" && body.detail.trim()) {
+          return body.detail.trim();
+        }
+      }
+    } catch (_err) {
+      // Ignore malformed JSON error bodies.
+    }
+    return `WHEP HTTP ${resp.status}`;
+  }
+
+  /**
    * Capture current decoded video frame as a compact JPEG data URL for instant tab-return preview.
    * Returns null safely if video has not decoded a frame yet or canvas export fails.
    * @param {HTMLVideoElement|null|undefined} videoEl
@@ -359,7 +393,13 @@
           body: pc.localDescription ? pc.localDescription.sdp : offer.sdp,
         });
         if (!resp.ok) {
-          throw new Error(`WHEP HTTP ${resp.status}`);
+          const mappedState = mapWakeStatusHeader(resp.headers.get("x-nvr-wake-status"));
+          const detail = await extractWhepErrorDetail(resp);
+          if (this._sessions.get(cameraId) === entry) {
+            await this.disconnect(cameraId);
+            onState(mappedState, detail);
+          }
+          return;
         }
         entry.sessionUrl = resp.headers.get("location");
         const answerSdp = await resp.text();
@@ -448,6 +488,7 @@
     supportsWebRtcHevc,
     answerSdpHasActiveAudio,
     captureVideoFrameDataUrl,
+    mapWakeStatusHeader,
     LivePlayerPool,
   });
 })(typeof window !== "undefined" ? window : globalThis);
