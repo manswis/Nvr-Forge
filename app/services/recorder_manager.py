@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,9 +23,11 @@ from app.domain.enums import (
     WorkerState,
 )
 from app.domain.errors import (
+    CameraOfflineError,
     MediaServerError,
     NvrError,
     RelayLookupError,
+    SlotBusyError,
     StorageUnavailableError,
     ValidationError,
 )
@@ -61,6 +64,10 @@ from app.services.webhook_notifier import WebhookNotifier
 SessionRunner = Callable[
     [CameraRecord, str, StreamProfile, CameraStreamWorker, asyncio.Event],
     Awaitable[CameraSessionOutcome],
+]
+IdleRpcExecutor = Callable[
+    [CameraRecord, str, dict[str, object]],
+    Awaitable[dict[str, object]],
 ]
 
 _PAUSED_POLL_SEC = 1.0
@@ -203,6 +210,45 @@ def build_live_kp2p_session_runner(
     return _run_session
 
 
+def build_live_idle_rpc_executor(
+    locator: NgwRelayLocator | None = None,
+    relay_client: Kp2pRelayClient | None = None,
+) -> IdleRpcExecutor:  # pragma: no cover - live Stage 2 transient amconv transport
+    """Create production idle KP2P Stage 2 RPC executor owned strictly by ``nvr-recorder``."""
+    ngw = locator or NgwRelayLocator()
+    client = relay_client or Kp2pRelayClient(transport_factory=WebSocketsTransportFactory())
+
+    async def _exec(
+        camera: CameraRecord,
+        password: str,
+        request_body: dict[str, object],
+    ) -> dict[str, object]:
+        endpoint = await ngw.locate(camera.device_id)
+        target = SpikeTargetConfig(
+            device_id=camera.device_id,
+            username=camera.username,
+            password=password,
+            channel=camera.channel,
+            duration_sec=0.0,
+            probe_setup=False,
+        )
+        media_target = await client._probe_dispatcher(endpoint, target, camera.device_id)
+        transport = await client._connect_media_target(
+            endpoint=endpoint,
+            media_target=media_target,
+            use_tls=False,
+            timeout_sec=AppConstants.HANDSHAKE_TIMEOUT_SEC,
+        )
+        try:
+            await client._perform_handshake(transport, endpoint, target)
+            return await client.execute_setup_rpc(transport, endpoint.sid, request_body)
+        finally:
+            with suppress(Exception):
+                await transport.close()
+
+    return _exec
+
+
 class RecorderManager:
     """Coordinates all camera workers, storage guard, indexing, retention, and UDS IPC."""
 
@@ -229,6 +275,8 @@ class RecorderManager:
         rtsp_poll_interval_sec: float = _DEFAULT_RTSP_POLL_INTERVAL_SEC,
         scheduler_interval_sec: float = AppConstants.LIVE_ON_DEMAND_KEEPALIVE_POLL_SEC,
         rpc_channels: dict[str, InBandRpcChannel] | None = None,
+        idle_rpc_executor: IdleRpcExecutor | None = None,
+        rpc_lock_wait_sec: float = AppConstants.HW_RPC_LOCK_WAIT_SEC,
     ) -> None:
         self._camera_repo = camera_repo
         self._event_repo = event_repo
@@ -264,6 +312,9 @@ class RecorderManager:
         self._rpc_channels: dict[str, InBandRpcChannel] = (
             rpc_channels if rpc_channels is not None else {}
         )
+        self._idle_rpc_executor: IdleRpcExecutor | None = idle_rpc_executor
+        self._rpc_lock_wait_sec: float = rpc_lock_wait_sec
+        self._rpc_locks: dict[str, asyncio.Lock] = {}
         self._ipc_server: RecorderIpcServer | None = None
         self._stop_event = asyncio.Event()
         self._running = False
@@ -624,6 +675,91 @@ class RecorderManager:
         )
         return reconcile, reap, deadman_ok
 
+    async def _dispatch_camera_rpc_locked(
+        self,
+        camera_id: str,
+        cam: CameraRecord,
+        worker: CameraStreamWorker | None,
+        request_body: dict[str, object],
+    ) -> dict[str, object]:
+        """Execute one serialized camera RPC inside the per-camera lock."""
+        if worker is not None and worker.is_paused():
+            return {"status": "paused", "reason": "paused_for_app"}
+
+        channel = self._rpc_channels.get(camera_id)
+        if channel is not None:
+            started = self._clock.monotonic()
+            try:
+                reply = await channel.execute(request_body)
+            except SlotBusyError:
+                return {"status": "busy", "reason": "slot_busy"}
+            except CameraOfflineError:
+                return {"status": "offline", "reason": "camera_offline"}
+            except (TimeoutError, MediaServerError):
+                return {"status": "timeout", "reason": "inband_timeout"}
+            except NvrError:
+                return {"status": "offline", "reason": "inband_error"}
+            rtt = max(0.0, self._clock.monotonic() - started)
+            return {"status": "ok", "in_band": True, "reply": reply, "rtt_sec": round(rtt, 4)}
+
+        if worker is not None:
+            state = worker.telemetry().state
+            if state == WorkerState.SLOT_BUSY:
+                return {"status": "busy", "reason": "slot_busy"}
+            now_utc = self._now_utc()
+            eff = compute_effective_state(
+                cam, worker.telemetry(), self._storage_healthy, now_utc, self._clock.monotonic()
+            )
+            if cam.enabled and (
+                (eff.should_record and self._storage_healthy) or _is_in_preroll(cam, eff, now_utc)
+            ):
+                return {"status": "busy", "reason": "recording_precedence"}
+            if state in (
+                WorkerState.CONNECTING,
+                WorkerState.OFFLINE_BACKOFF,
+                WorkerState.AUTH_LOCKED,
+            ):
+                return {"status": "offline", "reason": state.value}
+
+        if self._idle_rpc_executor is None:
+            return {"status": "offline", "reason": "no_idle_transport"}
+
+        password = self._vault.decrypt(cam.password_enc)
+        started = self._clock.monotonic()
+        try:
+            reply = await self._idle_rpc_executor(cam, password, request_body)
+        except SlotBusyError:
+            return {"status": "busy", "reason": "slot_busy"}
+        except CameraOfflineError:
+            return {"status": "offline", "reason": "camera_offline"}
+        except TimeoutError:
+            return {"status": "timeout", "reason": "idle_timeout"}
+        except NvrError:
+            return {"status": "offline", "reason": "idle_error"}
+        rtt = max(0.0, self._clock.monotonic() - started)
+        return {"status": "ok", "in_band": False, "reply": reply, "rtt_sec": round(rtt, 4)}
+
+    async def execute_camera_rpc(
+        self,
+        camera_id: str,
+        request_body: dict[str, object],
+    ) -> dict[str, object]:
+        """Serialize both in-band and idle KP2P RPCs under one per-camera ``asyncio.Lock``."""
+        worker = self._workers.get(camera_id)
+        cam = worker.camera if worker is not None else self._camera_repo.get_by_id(camera_id)
+        if cam is None:
+            return {"status": "offline", "reason": "camera_not_found"}
+
+        lock = self._rpc_locks.setdefault(camera_id, asyncio.Lock())
+        try:
+            await asyncio.wait_for(lock.acquire(), timeout=self._rpc_lock_wait_sec)
+        except TimeoutError:
+            return {"status": "busy", "reason": "lock_timeout"}
+        try:
+            return await self._dispatch_camera_rpc_locked(camera_id, cam, worker, request_body)
+        finally:
+            lock.release()
+
     def ipc_handlers(self) -> dict[str, IpcHandler]:
         """Build UDS JSON-RPC handler table exposed to ``nvr-web`` and MediaMTX hooks."""
 
@@ -725,20 +861,31 @@ class RecorderManager:
             request_body = params.get("request_body")
             if not cid or not isinstance(request_body, dict):
                 raise ValidationError("setup_rpc requires camera_id and dict request_body")
-            channel = self._rpc_channels.get(cid)
-            if channel is None:
+            lock = self._rpc_locks.setdefault(cid, asyncio.Lock())
+            async with lock:
+                channel = self._rpc_channels.get(cid)
+                if channel is None:
+                    logger.info(
+                        "Recorder IPC setup_rpc miss camera=%s active_channels=%s",
+                        cid,
+                        sorted(self._rpc_channels.keys()),
+                    )
+                    return {"in_band": False}
+                logger.info("Recorder IPC setup_rpc dispatching in-band camera=%s", cid)
+                reply = await channel.execute(request_body)
                 logger.info(
-                    "Recorder IPC setup_rpc miss camera=%s active_channels=%s",
+                    "Recorder IPC setup_rpc done camera=%s reply_keys=%s",
                     cid,
-                    sorted(self._rpc_channels.keys()),
+                    sorted(reply.keys()),
                 )
-                return {"in_band": False}
-            logger.info("Recorder IPC setup_rpc dispatching in-band camera=%s", cid)
-            reply = await channel.execute(request_body)
-            logger.info(
-                "Recorder IPC setup_rpc done camera=%s reply_keys=%s", cid, sorted(reply.keys())
-            )
-            return {"in_band": True, "reply": reply}
+                return {"in_band": True, "reply": reply}
+
+        async def _run_rpc(params: dict[str, object]) -> dict[str, object]:
+            cid = str(params.get("camera_id", "")).strip()
+            request_body = params.get("request_body")
+            if not cid or not isinstance(request_body, dict):
+                raise ValidationError("run_rpc requires camera_id and dict request_body")
+            return await self.execute_camera_rpc(cid, request_body)
 
         return {
             "health": _health,
@@ -750,6 +897,7 @@ class RecorderManager:
             "reap_now": _reap_now,
             "reload_cameras": _reload_cameras,
             "setup_rpc": _setup_rpc,
+            "run_rpc": _run_rpc,
             "request_live": _request_live,
             "release_live": _release_live,
         }

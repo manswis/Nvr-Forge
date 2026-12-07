@@ -18,6 +18,7 @@ from app.web.routers import (
     auth,
     cameras,
     events,
+    hardware,
     health,
     providers,
     recordings,
@@ -58,6 +59,7 @@ def create_web_app(container: WebAppContainer) -> FastAPI:
     app.include_router(auth.router)
     app.include_router(providers.router)
     app.include_router(cameras.router)
+    app.include_router(hardware.router)
     app.include_router(streams.router)
     app.include_router(recordings.router)
     app.include_router(settings.router)

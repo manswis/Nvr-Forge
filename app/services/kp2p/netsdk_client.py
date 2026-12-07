@@ -142,9 +142,28 @@ class Kp2pNetSdkTransport:
         camera_id: str,
         request_body: dict[str, object],
     ) -> dict[str, object] | None:
-        """Route P2PK 0x50 RPC through ``nvr-recorder`` active ``amconv`` socket when streaming."""
+        """Route P2PK 0x50 RPC through ``nvr-recorder`` serialized ``run_rpc`` / ``setup_rpc``."""
         if self._ipc_client is None:
             return None
+        try:
+            resp = await self._ipc_client.call(
+                "run_rpc",
+                {"camera_id": camera_id, "request_body": request_body},
+            )
+            run_data = resp.get("data")
+            if resp.get("ok") and isinstance(run_data, dict):
+                run_reply = run_data.get("reply")
+                if run_data.get("status") == "ok" and isinstance(run_reply, dict):
+                    return run_reply
+                if run_data.get("status") in ("busy", "paused", "offline", "timeout"):
+                    raise MediaServerError(
+                        f"Recorder RPC {run_data.get('status')}: {run_data.get('reason', '')}"
+                    )
+        except MediaServerError:
+            raise
+        except (OSError, TimeoutError, NvrError):
+            pass
+
         try:
             resp = await self._ipc_client.call(
                 "setup_rpc",

@@ -219,7 +219,7 @@ class AppConstants:
     DB_FILENAME: str = "nvr.db"
     DB_BACKUP_SUFFIX: str = ".pre_migration.bak"
     DB_BUSY_TIMEOUT_MS: int = 5000
-    DB_LATEST_SCHEMA_VERSION: int = 3
+    DB_LATEST_SCHEMA_VERSION: int = 4
 
     # --- Multi-Provider & Local LAN Constants ---
     PROVIDER_ID_TRUECLOUD: str = "truecloud"
@@ -395,6 +395,28 @@ class AppConstants:
     HW_PROBE_REBOOT_MAX_WAIT_SEC: float = 180.0
     HW_PROBE_SNAPSHOT_SCHEMA_VERSION: int = 1
     HW_PROBE_WRITE_REPORT_SCHEMA_VERSION: int = 1
+    HW_REBOOT_EXPECTED_OFFLINE_SEC: float = 90.0
+    HW_REBOOT_ESTIMATED_PAUSE_SEC: int = 60
+    HW_RPC_LOCK_WAIT_SEC: float = 5.0
+    HW_RPC_RETRY_COOLDOWN_SEC: float = 5.0
+    HW_RPC_ACTION_TIMEOUT_SEC: float = 12.0
+    HW_ACTION_FORMAT_CONFIRM_TOKEN: str = "FORMAT"
+    CAMERA_CLOCK_DRIFT_WARN_SEC: float = 5.0
+    HOST_NTP_MAX_OFFSET_SEC: float = 2.0
+    HW_RAW_INSPECT_ALLOWLIST_SECTIONS: tuple[str, ...] = (
+        "DeviceInfo",
+        "CapabilitySet",
+        "ModeSetting",
+        "PromptSounds",
+        "VideoManager",
+        "SystemOperation",
+        "TfcardManager",
+        "Osd",
+        "AlarmSetting",
+        "V2",
+        "ChannelStatus",
+    )
+    HW_IPC_RPC_ACTIONS: tuple[str, ...] = ("setup_rpc", "run_rpc")
     HW_PROBE_SNTP_HOST: str = "pool.ntp.org"
     HW_PROBE_SNTP_PORT: int = 123
     HW_PROBE_SNTP_TIMEOUT_SEC: float = 3.0

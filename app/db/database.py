@@ -156,10 +156,16 @@ ALTER TABLE cameras
     );
 """
 
+_V4_MIGRATION_SQL = """
+ALTER TABLE cameras
+    ADD COLUMN expected_offline_until_utc TEXT;
+"""
+
 _MIGRATIONS: tuple[tuple[int, str], ...] = (
     (1, _V1_MIGRATION_SQL),
     (2, _V2_MIGRATION_SQL),
     (3, _V3_MIGRATION_SQL),
+    (4, _V4_MIGRATION_SQL),
 )
 
 

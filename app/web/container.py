@@ -13,6 +13,7 @@ from app.domain.interfaces import RecorderIpcClient
 from app.services.auth_service import AuthService
 from app.services.camera_service import CameraService
 from app.services.event_bus import EventBus
+from app.services.hardware_service import HardwareSettingsService
 from app.services.kp2p.netsdk_client import NetSdkClient
 from app.services.provider_service import ProviderService
 from app.services.recorder_ipc import send_recorder_ipc_command
@@ -41,7 +42,7 @@ class UdsRecorderIpcClient:
         """Send one JSON-RPC request to ``nvr-recorder`` and return decoded envelope."""
         timeout = (
             AppConstants.WEB_RECORDER_IPC_RPC_TIMEOUT_SEC
-            if action.strip() == "setup_rpc"
+            if action.strip() in AppConstants.HW_IPC_RPC_ACTIONS
             else self._timeout_sec
         )
         return await send_recorder_ipc_command(
@@ -66,3 +67,4 @@ class WebAppContainer:
     settings_service: SettingsService
     event_bus: EventBus
     ipc_client: RecorderIpcClient | None = None
+    hardware_service: HardwareSettingsService | None = None

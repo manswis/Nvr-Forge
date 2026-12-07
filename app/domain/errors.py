@@ -92,3 +92,19 @@ class ConflictError(NvrError):
 
 class RangeNotSatisfiableError(NvrError):
     """Raised when an HTTP Range header cannot be satisfied for the target clip."""
+
+
+class HardwareStaleVersionError(ConflictError):
+    """Raised when PATCH expected_version differs from cached settings_version (HTTP 409 stale)."""
+
+    def __init__(self, snapshot: dict[str, object], message: str = "Stale hardware version") -> None:
+        super().__init__(message)
+        self.snapshot = snapshot
+
+
+class HardwareBusyError(NvrError):
+    """Raised when camera RPC lock, cooldown, or recording precedence defers a request (503)."""
+
+    def __init__(self, retry_after_sec: float, message: str = "Camera hardware RPC busy") -> None:
+        super().__init__(message)
+        self.retry_after_sec = max(1, round(retry_after_sec))

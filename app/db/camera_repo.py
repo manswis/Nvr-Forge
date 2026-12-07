@@ -65,6 +65,11 @@ def _row_to_camera(row: sqlite3.Row) -> CameraRecord:
         network_scope=str(row["network_scope"]),
         recording_mode=str(row["recording_mode"]),
         recording_schedule_json=str(row["recording_schedule_json"]),
+        expected_offline_until_utc=(
+            str(row["expected_offline_until_utc"])
+            if row["expected_offline_until_utc"] is not None
+            else None
+        ),
     )
 
 
@@ -88,8 +93,10 @@ class SqliteCameraRepository:
             timezone, enabled, capabilities_json, last_seen_at,
             paused_until_utc, last_error_code, last_snapshot_path,
             driver, provider_account_id, source_config_enc, network_scope,
-            recording_mode, recording_schedule_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            recording_mode, recording_schedule_json, expected_offline_until_utc
+        ) VALUES (
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        )
         ON CONFLICT(device_id, channel) DO UPDATE SET
             name = excluded.name,
             username = excluded.username,
@@ -113,7 +120,8 @@ class SqliteCameraRepository:
             source_config_enc = excluded.source_config_enc,
             network_scope = excluded.network_scope,
             recording_mode = excluded.recording_mode,
-            recording_schedule_json = excluded.recording_schedule_json;
+            recording_schedule_json = excluded.recording_schedule_json,
+            expected_offline_until_utc = excluded.expected_offline_until_utc;
         """
         with self._db.transaction() as tx:
             tx.execute(
@@ -145,6 +153,7 @@ class SqliteCameraRepository:
                     camera.network_scope,
                     camera.recording_mode,
                     camera.recording_schedule_json,
+                    camera.expected_offline_until_utc,
                 ),
             )
 
@@ -229,6 +238,16 @@ class SqliteCameraRepository:
                 cur = tx.execute(sql, (recording_mode, recording_schedule_json, cam_id))
                 updated += cur.rowcount
         return updated
+
+    def set_expected_offline_until(
+        self,
+        camera_id: str,
+        expected_offline_until_utc: str | None,
+    ) -> None:
+        """Persist or clear bounded reboot expected-offline grace deadline in SQLite."""
+        sql = "UPDATE cameras SET expected_offline_until_utc = ? WHERE id = ?;"
+        with self._db.transaction() as tx:
+            tx.execute(sql, (expected_offline_until_utc, camera_id))
 
     def delete(self, camera_id: str) -> bool:
         """Delete camera row by ID and return True when a row was removed."""

@@ -12,11 +12,20 @@ from app.db.database import SqliteDatabase
 from app.db.event_repo import SqliteEventRepository
 from app.db.settings_repo import SqliteSettingsRepository
 from app.domain.enums import CameraDriver, LockQuotaPolicy, UserRole, WebhookKind
-from app.domain.errors import AuthorizationError, ResourceNotFoundError, ValidationError
+from app.domain.errors import (
+    AuthorizationError,
+    MediaServerError,
+    ResourceNotFoundError,
+    ValidationError,
+)
 from app.domain.models import AuthPrincipal, CameraRecord
 from app.schemas.system import SseEventEnvelope
 from app.services.event_bus import EventBus, format_sse_frame
-from app.services.kp2p.netsdk_client import NetSdkClient, detect_destructive_nodes
+from app.services.kp2p.netsdk_client import (
+    Kp2pNetSdkTransport,
+    NetSdkClient,
+    detect_destructive_nodes,
+)
 from app.services.settings_service import GlobalSettingsUpdate, SettingsService
 from app.services.vault import AesGcmVault
 from app.services.webhook_notifier import WebhookNotifier
@@ -263,3 +272,44 @@ async def test_settings_service_and_sse_event_bus(tmp_path: Path) -> None:
     assert frame.startswith("event: camera_state\ndata: ") and frame.endswith("\n\n")
     bus.unsubscribe(q)
     assert bus.subscriber_count == 0
+
+
+@pytest.mark.unit
+async def test_kp2p_netsdk_transport_prefers_serialized_run_rpc() -> None:
+    """Kp2pNetSdkTransport routes through RecorderManager run_rpc and falls back to setup_rpc."""
+
+    class _Ipc:
+        def __init__(self, responses: dict[str, dict[str, object] | Exception]) -> None:
+            self._responses = responses
+
+        async def call(
+            self, action: str, params: dict[str, object] | None = None
+        ) -> dict[str, object]:
+            res = self._responses[action]
+            if isinstance(res, Exception):
+                raise res
+            return res
+
+    # 1. run_rpc ok
+    t_ok = Kp2pNetSdkTransport(
+        ipc_client=_Ipc({"run_rpc": {"ok": True, "data": {"status": "ok", "reply": {"k": 1}}}})
+    )
+    assert await t_ok._try_inband_rpc("c1", {"Method": "get"}) == {"k": 1}
+
+    # 2. run_rpc busy raises MediaServerError (never falls through to competing socket!)
+    t_busy = Kp2pNetSdkTransport(
+        ipc_client=_Ipc({"run_rpc": {"ok": True, "data": {"status": "busy", "reason": "slot"}}})
+    )
+    with pytest.raises(MediaServerError, match="Recorder RPC busy"):
+        await t_busy._try_inband_rpc("c1", {"Method": "get"})
+
+    # 3. run_rpc IPC error falls back cleanly to legacy setup_rpc
+    t_fb = Kp2pNetSdkTransport(
+        ipc_client=_Ipc(
+            {
+                "run_rpc": OSError("unknown action"),
+                "setup_rpc": {"ok": True, "data": {"in_band": True, "reply": {"ok": 2}}},
+            }
+        )
+    )
+    assert await t_fb._try_inband_rpc("c1", {"Method": "get"}) == {"ok": 2}

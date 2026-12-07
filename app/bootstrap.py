@@ -28,7 +28,9 @@ from app.domain.schedule import compute_effective_state
 from app.segment_hook import build_segment_complete_command
 from app.services.auth_service import AuthService, SessionTokenSigner
 from app.services.camera_service import CameraService
+from app.services.clock_sync import SntpAndKernelClockSyncChecker
 from app.services.event_bus import EventBus
+from app.services.hardware_service import HardwareSettingsService
 from app.services.kp2p.netsdk_client import Kp2pNetSdkTransport, NetSdkClient
 from app.services.kp2p.srt_publisher import reap_orphan_ffmpeg_processes
 from app.services.kp2p.ws_client import InBandRpcChannel
@@ -42,7 +44,11 @@ from app.services.process_supervisor import ProcessSupervisor
 from app.services.provider_service import ProviderService
 from app.services.providers.registry import build_default_provider_registry
 from app.services.providers.rtsp_provider import parse_rtsp_source_config
-from app.services.recorder_manager import RecorderManager, build_live_kp2p_session_runner
+from app.services.recorder_manager import (
+    RecorderManager,
+    build_live_idle_rpc_executor,
+    build_live_kp2p_session_runner,
+)
 from app.services.recording_indexer import RecordingIndexer
 from app.services.retention_reaper import ClipLeaseManager, RetentionReaper
 from app.services.settings_service import SettingsService
@@ -239,6 +245,7 @@ def build_recorder_manager(settings: RuntimeSettings) -> RecorderManager:
         deadman_url=settings.deadman_url,
         ipc_socket_path=settings.ipc_socket_path,
         rpc_channels=rpc_channels,
+        idle_rpc_executor=build_live_idle_rpc_executor(),
     )
 
 
@@ -320,6 +327,13 @@ def build_web_container(settings: RuntimeSettings) -> WebAppContainer:
         snapshots_dir=settings.data_dir / AppConstants.SNAPSHOT_SUBDIR,
         mediamtx_internal_password=settings.mediamtx_internal_password,
     )
+    hardware_service = HardwareSettingsService(
+        camera_repo=cam_repo,
+        event_repo=ev_repo,
+        vault=vault,
+        ipc_client=ipc_client,
+        clock_sync_checker=SntpAndKernelClockSyncChecker(),
+    )
     return WebAppContainer(
         auth_service=auth_service,
         provider_service=provider_service,
@@ -331,6 +345,7 @@ def build_web_container(settings: RuntimeSettings) -> WebAppContainer:
         settings_service=settings_service,
         event_bus=EventBus(),
         ipc_client=ipc_client,
+        hardware_service=hardware_service,
     )
 
 

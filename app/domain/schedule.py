@@ -311,6 +311,17 @@ def _is_paused_at(camera: CameraRecord, worker: WorkerTelemetry | None, now_utc:
         return False
 
 
+def _is_expected_offline_at(camera: CameraRecord, now_utc: datetime) -> bool:
+    """Return True when camera is inside its persisted bounded reboot expected-offline window."""
+    if not camera.expected_offline_until_utc:
+        return False
+    try:
+        until = datetime.fromisoformat(camera.expected_offline_until_utc)
+        return until > now_utc
+    except (ValueError, TypeError):
+        return False
+
+
 def _resolve_connection(worker: WorkerTelemetry | None) -> ConnectionIndicator:
     """Map worker telemetry state to normalized dashboard ``ConnectionIndicator``."""
     if worker is None:
@@ -420,16 +431,28 @@ def compute_effective_state(
     )
     effective_seg = camera.segment_sec_override or default_segment_sec
     stale_sec = float(effective_seg) + AppConstants.RECORDING_STALE_MARGIN_SEC
-    return EffectiveCameraState(
-        connection=_resolve_connection(worker),
-        recording=_resolve_recording_indicator(
+    in_reboot_grace = (
+        _is_expected_offline_at(camera, now_utc)
+        and (worker is None or worker.state != WorkerState.STREAMING)
+    )
+    connection = (
+        ConnectionIndicator.WAKING if in_reboot_grace else _resolve_connection(worker)
+    )
+    recording = (
+        RecordingIndicator.STARTING
+        if (in_reboot_grace and should_record and storage_healthy)
+        else _resolve_recording_indicator(
             should_record=should_record,
             mode=mode,
             storage_healthy=storage_healthy,
             worker=worker,
             now_mono=now_mono,
             stale_sec=stale_sec,
-        ),
+        )
+    )
+    return EffectiveCameraState(
+        connection=connection,
+        recording=recording,
         should_record=should_record,
         degraded_reason=degraded_reason,
         next_transition_utc=next_transition_utc,

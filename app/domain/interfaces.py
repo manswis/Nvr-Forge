@@ -14,6 +14,7 @@ from app.domain.models import (
     ApiKeyRecord,
     AuditEntry,
     CameraRecord,
+    ClockSyncStatus,
     DiscoveredCamera,
     DiskUsageStats,
     EventEntry,
@@ -187,6 +188,14 @@ class CameraRepository(Protocol):
         recording_schedule_json: str,
     ) -> int:
         """Atomically update ``recording_mode`` and schedule JSON across target cameras."""
+        ...
+
+    def set_expected_offline_until(
+        self,
+        camera_id: str,
+        expected_offline_until_utc: str | None,
+    ) -> None:
+        """Persist or clear bounded reboot expected-offline grace deadline in SQLite."""
         ...
 
     def delete(self, camera_id: str) -> bool:
@@ -515,4 +524,12 @@ class NetSdkTransport(Protocol):
         request_body: dict[str, object],
     ) -> dict[str, object]:
         """Execute one IPCam 2.1.0 JSON setup request and return parsed JSON reply."""
+        ...
+
+
+class ClockSyncChecker(Protocol):
+    """Host NTP clock verification contract (SNTP primary + kernel adjtimex fallback)."""
+
+    async def check(self) -> ClockSyncStatus:
+        """Verify whether the NVR host clock is synchronized within safe bounds."""
         ...

@@ -426,13 +426,22 @@ def test_v2_to_v3_migration_and_recording_schedule_constraints(tmp_path: Path) -
     assert bak is not None and bak.exists()
     with db.transaction() as tx:
         versions = [r[0] for r in tx.execute("SELECT version FROM schema_migrations ORDER BY 1")]
-    assert versions == [1, 2, AppConstants.DB_LATEST_SCHEMA_VERSION]
+    assert versions == list(range(1, AppConstants.DB_LATEST_SCHEMA_VERSION + 1))
 
     repo = SqliteCameraRepository(db)
     migrated = repo.get_by_id("cam_v2")
     assert migrated is not None
     assert migrated.recording_mode == RecordingMode.CONTINUOUS.value
     assert migrated.recording_schedule_json == "[]"
+    assert migrated.expected_offline_until_utc is None
+
+    repo.set_expected_offline_until("cam_v2", "2026-12-06T12:01:30Z")
+    with_grace = repo.get_by_id("cam_v2")
+    assert with_grace is not None
+    assert with_grace.expected_offline_until_utc == "2026-12-06T12:01:30Z"
+    repo.set_expected_offline_until("cam_v2", None)
+    cleared = repo.get_by_id("cam_v2")
+    assert cleared is not None and cleared.expected_offline_until_utc is None
 
     # Updating recording_mode + recording_schedule_json via upsert persists cleanly
     sched_json = (

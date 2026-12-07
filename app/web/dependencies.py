@@ -19,6 +19,8 @@ from app.domain.errors import (
     ClipLockedError,
     CloudAuthError,
     ConflictError,
+    HardwareBusyError,
+    HardwareStaleVersionError,
     MediaServerError,
     NvrError,
     RangeNotSatisfiableError,
@@ -122,9 +124,25 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(NvrError)
     async def _handle_nvr_error(_request: Request, exc: NvrError) -> JSONResponse:
+        if isinstance(exc, HardwareStaleVersionError):
+            return JSONResponse(
+                status_code=int(HTTPStatus.CONFLICT),
+                content={"code": "stale", "detail": str(exc), "snapshot": exc.snapshot},
+            )
+        if isinstance(exc, HardwareBusyError):
+            return JSONResponse(
+                status_code=int(HTTPStatus.SERVICE_UNAVAILABLE),
+                content={"code": "busy", "detail": str(exc)},
+                headers={"Retry-After": str(exc.retry_after_sec)},
+            )
         status_code = int(HTTPStatus.INTERNAL_SERVER_ERROR)
         for err_type, mapped_status in _DOMAIN_STATUS_MAP:
             if isinstance(exc, err_type):
                 status_code = int(mapped_status)
                 break
-        return JSONResponse(status_code=status_code, content={"detail": str(exc)})
+        body: dict[str, object] = {"detail": str(exc)}
+        if isinstance(exc, AuthorizationError):
+            body["code"] = "forbidden"
+        elif isinstance(exc, ValidationError):
+            body["code"] = "invalid_request"
+        return JSONResponse(status_code=status_code, content=body)

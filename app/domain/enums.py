@@ -5,7 +5,7 @@ Architectural Layer: Domain Core (Zero external I/O imports).
 
 from __future__ import annotations
 
-from enum import Enum, IntEnum
+from enum import Enum, IntEnum, StrEnum
 
 
 class StreamProfile(IntEnum):
@@ -88,6 +88,8 @@ class CameraEventType(str, Enum):
     SCHEDULE_WINDOW_END = "schedule_window_end"
     SCHEDULE_MISSED_BUSY = "schedule_missed_busy"
     SCHEDULE_MISSED_OFFLINE = "schedule_missed_offline"
+    CAMERA_REBOOT = "camera_reboot"
+    CAMERA_TIME_SYNCED = "camera_time_synced"
 
 
 class UserRole(str, Enum):
@@ -211,3 +213,32 @@ class RecordingIndicator(str, Enum):
     LIVE_ONLY = "live_only"
     SCHEDULED_IDLE = "scheduled_idle"
     STOPPED = "stopped"
+
+
+class FieldStatus(StrEnum):
+    """Per-field hardware write/verify outcome returned by HardwareSettingsService."""
+
+    APPLIED = "applied"
+    PENDING_REBOOT = "pending_reboot"
+    VERIFIED_MISMATCH = "verified_mismatch"
+    UNSUPPORTED = "unsupported"
+    BUSY = "busy"
+    PAUSED = "paused"
+    OFFLINE = "offline"
+    TIMEOUT = "timeout"
+    REJECTED = "rejected"
+
+
+class HwRiskTier(StrEnum):
+    """Operational risk tier for camera hardware fields and actions."""
+
+    SAFE = "safe"
+    DISRUPTIVE = "disruptive"
+    DESTRUCTIVE = "destructive"
+
+
+class HwApplyMode(StrEnum):
+    """Whether a hardware setting applies live or requires a device reboot."""
+
+    LIVE = "live"
+    REBOOT = "reboot"

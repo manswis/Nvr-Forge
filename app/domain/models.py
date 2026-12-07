@@ -277,6 +277,7 @@ class CameraRecord:
     network_scope: str = NetworkScope.WAN_4G.value
     recording_mode: str = RecordingMode.CONTINUOUS.value
     recording_schedule_json: str = "[]"
+    expected_offline_until_utc: str | None = None
 
     def __repr__(self) -> str:
         """Return safe representation redacting encrypted secret blobs."""
@@ -549,3 +550,13 @@ class DrainReport:
     stopped_names: tuple[str, ...]
     force_killed_names: tuple[str, ...]
     orphan_reaped_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class ClockSyncStatus:
+    """Result of verifying NVR host NTP synchronization before syncing camera clocks."""
+
+    verified: bool
+    source: str
+    offset_sec: float | None
+    detail: str
