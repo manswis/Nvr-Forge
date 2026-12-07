@@ -409,6 +409,7 @@ class StorageHealthStatus:
     detail: str
     fs_type: str | None = None
     free_bytes: int | None = None
+    total_bytes: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

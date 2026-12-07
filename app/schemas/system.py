@@ -116,6 +116,9 @@ class SystemHealthResponse(BaseModel):
     storage_reason: str
     storage_fs_type: str | None = None
     storage_free_bytes: int | None = None
+    storage_total_bytes: int | None = None
+    recordings_total_bytes: int = 0
+    locked_clips_bytes: int = 0
     recorder_connected: bool
     camera_count: int
     enabled_camera_count: int

@@ -11,21 +11,121 @@
   const C = root.NVR_CONSTANTS;
 
   /**
-   * Filter settings sections by case-insensitive keyword query across title, description & tags.
-   * @param {ReadonlyArray<{id: string, group: string, title: string, description: string, keywords: string}>} sections
+   * Filter settings sections by RBAC role and case-insensitive keyword query.
+   * @param {ReadonlyArray<{id: string, label: string, minRole?: string, keywords: string}>} sections
    * @param {string} query
+   * @param {string} [role]
    * @returns {Array<object>}
    */
-  function filterSettingsSections(sections, query) {
-    const list = Array.isArray(sections) ? sections.slice() : [];
+  function filterSettingsSections(sections, query, role = "admin") {
+    const isAdmin = role === "admin";
+    const visible = (Array.isArray(sections) ? sections : []).filter(
+      (sec) => sec && (sec.minRole === "viewer" || isAdmin)
+    );
     const needle = String(query || "").trim().toLowerCase();
     if (!needle) {
-      return list;
+      return visible;
     }
-    return list.filter((sec) => {
-      const hay = `${sec.group} ${sec.title} ${sec.description} ${sec.keywords}`.toLowerCase();
+    return visible.filter((sec) => {
+      const hay = `${sec.label || ""} ${sec.keywords || ""}`.toLowerCase();
       return hay.includes(needle);
     });
+  }
+
+  /**
+   * Pure retention & storage capacity estimator based on observed bitrate and reclaimable space.
+   * Returns null when observed bitrate or numeric inputs are unavailable (never Infinity/NaN).
+   * @param {{avgMbps: number, retentionDays: number, capGB: number, floorGB: number, existingRecordingsGB: number, diskFreeGB: number}} params
+   * @returns {{gbPerDay: number, needGB: number, usableGB: number, heldDays: number, limitedBy: "retention"|"cap"|"free_floor"}|null}
+   */
+  function computeRetentionPlan(params) {
+    if (!params || typeof params !== "object") return null;
+    const est = C.STORAGE_ESTIMATE;
+    const avgMbps = Number(params.avgMbps);
+    const retentionDays = Number(params.retentionDays);
+    const capGB = Number(params.capGB);
+    const floorGB = Number(params.floorGB);
+    const existingGB = Number(params.existingRecordingsGB) || 0;
+    const diskFreeGB = Number(params.diskFreeGB);
+    if (!(avgMbps > 0) || !(retentionDays > 0) || !(capGB > 0) || !Number.isFinite(diskFreeGB)) {
+      return null;
+    }
+    const gbPerDay = ((avgMbps * 1e6) / est.BITS_PER_BYTE) * (est.SECONDS_PER_DAY / est.BYTES_PER_DECIMAL_GB);
+    const maxNvrGB = Math.max(0, existingGB + Math.max(0, diskFreeGB) - Math.max(0, floorGB || 0));
+    const usableGB = Math.max(0, Math.min(capGB, maxNvrGB));
+    const needGB = gbPerDay * retentionDays;
+    const heldDays = usableGB / gbPerDay;
+    const limitedBy =
+      needGB <= usableGB ? "retention" : capGB <= maxNvrGB ? "cap" : "free_floor";
+    return { gbPerDay, needGB, usableGB, heldDays, limitedBy };
+  }
+
+  /**
+   * Validate Recording & Storage editable draft fields (rejects empty strings and out-of-range numbers).
+   * @param {Record<string, any>} draft
+   * @returns {string|null}
+   */
+  function validateRecordingDraft(draft) {
+    if (!draft || typeof draft !== "object") return "Invalid recording settings.";
+    const est = C.STORAGE_ESTIMATE;
+    const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+    if (!isNum(draft.segment_sec) || draft.segment_sec < est.MIN_SEGMENT_SEC || draft.segment_sec > est.MAX_SEGMENT_SEC) {
+      return `Segment length must be between ${est.MIN_SEGMENT_SEC} and ${est.MAX_SEGMENT_SEC} seconds.`;
+    }
+    if (!isNum(draft.retention_days) || draft.retention_days < est.MIN_RETENTION_DAYS || draft.retention_days > est.MAX_RETENTION_DAYS) {
+      return `Keep recordings for must be between ${est.MIN_RETENTION_DAYS} and ${est.MAX_RETENTION_DAYS} days.`;
+    }
+    if (!isNum(draft.max_storage_gb) || draft.max_storage_gb < est.MIN_CAP_GB) {
+      return `Storage limit must be at least ${est.MIN_CAP_GB} GB.`;
+    }
+    if (!isNum(draft.min_free_disk_gb) || draft.min_free_disk_gb < est.MIN_FLOOR_GB) {
+      return `Always keep free must be at least ${est.MIN_FLOOR_GB} GB.`;
+    }
+    return null;
+  }
+
+  /**
+   * Validate a user-entered webhook URL (http/https only, blocks loopback hosts).
+   * @param {string} rawUrl
+   * @returns {string|null}
+   */
+  function validateWebhookUrl(rawUrl) {
+    const trimmed = String(rawUrl || "").trim();
+    if (!trimmed) return null;
+    let parsed;
+    try {
+      parsed = new URL(trimmed);
+    } catch (_err) {
+      return "Enter a valid http or https URL.";
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return "Only http and https URLs are allowed.";
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if ((C.LOOPBACK_HOSTS || []).includes(host)) {
+      return "Loopback addresses are blocked.";
+    }
+    return null;
+  }
+
+  /**
+   * Mask linked provider phone numbers or email addresses for safe display.
+   * @param {string|null|undefined} rawLabel
+   * @returns {string}
+   */
+  function maskAccountLabel(rawLabel) {
+    const clean = String(rawLabel || "").trim();
+    if (!clean) return "Linked account";
+    if (clean.includes("@")) {
+      const [local, domain] = clean.split("@");
+      const lead = local ? local.slice(0, 1) : "";
+      return `${lead}•••@${domain || ""}`;
+    }
+    const digits = clean.replace(/\D/g, "");
+    if (digits.length >= 4) {
+      return `•••• ${digits.slice(-4)}`;
+    }
+    return `•••• ${clean.slice(-2)}`;
   }
 
   /**
@@ -168,13 +268,27 @@
   }
 
   /**
-   * Produce a clean, secret-free JSON export of NVR settings, cameras, and live widget layout.
+   * Produce a clean, secret-free JSON report of NVR settings, cameras, and live widget layout.
+   * Strictly allowlists non-secret fields so webhook URLs, tokens, keys, and phone numbers never leak.
    * @param {object} globalSettings
    * @param {Array<object>} cameras
    * @param {object} layout
    * @returns {string}
    */
   function buildExportableConfigJson(globalSettings, cameras, layout) {
+    const gs = globalSettings && typeof globalSettings === "object" ? globalSettings : {};
+    const safeSettings = {
+      segment_sec: gs.segment_sec,
+      retention_days: gs.retention_days,
+      max_storage_gb: gs.max_storage_gb,
+      min_free_disk_gb: gs.min_free_disk_gb,
+      lock_quota_policy: gs.lock_quota_policy,
+      timezone: gs.timezone,
+      enable_raw_rpc: Boolean(gs.enable_raw_rpc),
+      webhook_kind: gs.webhook_kind || null,
+      webhook_configured: Boolean(gs.webhook_url_masked),
+      webhook_url: gs.webhook_url_masked ? "[REDACTED]" : null,
+    };
     const sanitizedCameras = (Array.isArray(cameras) ? cameras : []).map((cam) => ({
       id: cam.id,
       name: cam.name,
@@ -188,13 +302,15 @@
       retention_days_override: cam.retention_days_override,
       segment_sec_override: cam.segment_sec_override,
       timezone: cam.timezone,
+      timezone_confirmed: Boolean(cam.timezone_confirmed),
+      recording_mode: cam.recording_mode,
       enabled: cam.enabled,
     }));
     return JSON.stringify(
       {
         exported_at_utc: new Date().toISOString(),
         schema: "nvr-forge-config-v1",
-        settings: globalSettings || {},
+        settings: safeSettings,
         cameras: sanitizedCameras,
         live_layout: layout || { order: [], widgets: {} },
       },
@@ -234,6 +350,10 @@
 
   root.NVR_SETTINGS = Object.freeze({
     filterSettingsSections,
+    computeRetentionPlan,
+    validateRecordingDraft,
+    validateWebhookUrl,
+    maskAccountLabel,
     extractCapabilityFlags,
     hasLightCapability,
     mapIpcamSettingsToForm,

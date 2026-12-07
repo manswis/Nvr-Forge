@@ -16,9 +16,10 @@ from app.config import AppConstants
 from app.db.camera_repo import SqliteCameraRepository
 from app.db.database import SqliteDatabase
 from app.db.event_repo import SqliteEventRepository
+from app.db.recording_repo import SqliteRecordingRepository
 from app.domain.enums import FieldStatus, UserRole
 from app.domain.hw_registry import HW_ACTION_REGISTRY, HW_MODEL_PROFILES
-from app.domain.models import AuthPrincipal, CameraRecord, ClockSyncStatus
+from app.domain.models import AuthPrincipal, CameraRecord, ClockSyncStatus, RecordingClip
 from app.schemas.cameras import CameraResponse
 from app.services.camera_service import CameraCreateParams, CameraService, CameraUpdateParams
 from app.services.hardware_service import HardwareSettingsService
@@ -134,6 +135,19 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         ".ui-seg",
         ".ui-day",
         ".ui-savebar",
+        ".ui-settings-shell",
+        ".ui-settings-header",
+        ".ui-settings-sidebar",
+        ".ui-settings-nav",
+        ".ui-settings-column",
+        ".ui-panel-title",
+        ".ui-accent-swatch",
+        ".ui-savebar-inner",
+        ".ui-tz-trigger",
+        ".ui-tz-popover",
+        ".ui-tz-list",
+        ".ui-tz-option",
+        ".ui-disclosure-btn",
         "align-self: start",
         "container-type: inline-size",
         "@container (max-width: 360px)",
@@ -180,6 +194,19 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         ".ui-seg",
         ".ui-day",
         ".ui-savebar",
+        ".ui-settings-shell",
+        ".ui-settings-header",
+        ".ui-settings-sidebar",
+        ".ui-settings-nav",
+        ".ui-settings-column",
+        ".ui-panel-title",
+        ".ui-accent-swatch",
+        ".ui-savebar-inner",
+        ".ui-tz-trigger",
+        ".ui-tz-popover",
+        ".ui-tz-list",
+        ".ui-tz-option",
+        ".ui-disclosure-btn",
         "align-self:start",
         "container-type:inline-size",
         "@container (max-width: 360px)",
@@ -240,14 +267,20 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "Format TF card...",
         "Filter settings...",
         "Run Reconcile Now",
-        "Send Test Webhook",
-        "Export Configuration JSON",
+        "Send test",
+        "Export settings",
         "k.key_prefix",
         "Sync now",
         "Syncing...",
         "cameraHwLastSyncedLabel",
         "ui-modal-backdrop",
         "ui-modal-panel ui-modal-md ui-modal-glass",
+        "ui-settings-shell",
+        "ui-settings-nav",
+        "ui-accent-swatch",
+        'id="tz-popover"',
+        'id="cam-timezone-trigger"',
+        'id="display-timezone-trigger"',
         "ui-switch",
         "zoomLevelOptions",
         "absolute inset-0 origin-center",
@@ -256,7 +289,18 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "cameraConnectionTitle(cam)",
         "cameraVisualState(cam)",
         "animate-spin",
-        "Play All Audio Simultaneously",
+        "One camera plays sound at a time",
+        "Video compatibility",
+        "Recording &amp; Storage",
+        "Notifications",
+        "Users &amp; Access",
+        "Diagnostics",
+        "Allowlisted camera command inspector",
+        "openSettingsSubDialog('addUser')",
+        "openSettingsSubDialog('createKey')",
+        "settingsRetentionEstimate",
+        "settingsLockedPreview",
+        "settingsStorageUsedPct",
         "lastFrames[cam.id]",
         "Camera Disabled",
         "Enable Camera",
@@ -270,7 +314,7 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "cameraDegradedReason(",
         "Recording schedule",
         "collapsedScheduleGroups",
-        "cameraTimezoneOptions",
+        "filteredTzPopoverOptions",
         "needsCameraTimezoneConfirmation",
         "cameraCurrentTimeLabel",
         "+ Add interval",
@@ -329,6 +373,9 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
     assert "computeTimelineGaps" in rec_js and "Unexpected recording gap" in rec_js
     assert "NVR_CHARTS" in charts_js and "buildStorageDonut" in charts_js
     assert "NVR_SETTINGS" in cfg_js and "buildIpcamPatchPayload" in cfg_js
+    assert "filterSettingsSections" in cfg_js and "computeRetentionPlan" in cfg_js
+    assert "validateRecordingDraft" in cfg_js and "validateWebhookUrl" in cfg_js
+    assert "maskAccountLabel" in cfg_js and "buildExportableConfigJson" in cfg_js
     assert "NVR_SCHEDULE" in sched_js and "projectDayCoverageSegments" in sched_js
     assert "build5MinTimeOptions" in sched_js and "formatNextTransitionLabel" in sched_js
     assert "decomposeMinutes" in sched_js and "composeMinutes" in sched_js
@@ -348,6 +395,7 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
     assert "Session received" in layout_js
     assert "TILE_INFO_AUTO_HIDE: 5000" in constants_js
     assert "clearTileInfoTimer" in app_js and "C.TIMINGS_MS.TILE_INFO_AUTO_HIDE" in app_js
+    assert "cameraTimezoneOptions" in app_js and "openTzPopover" in app_js
 
 
 @pytest.mark.unit
@@ -1014,9 +1062,10 @@ def test_camera_settings_modal_design_and_contrast_contracts() -> None:
     assert ">Disruptive<" not in modal_slice
     assert "Camera Hardware..." not in index_html
 
-    # 4. Timezone uses full IANA <select> preserving .ui-select .ui-row-control (zero free typing)
-    assert 'id="cam-timezone-select"' in modal_slice
-    assert 'class="ui-select ui-row-control tabular-nums"' in modal_slice
+    # 4. Timezone uses reusable top-layer searchable popover trigger preserving .ui-row-control
+    assert 'id="cam-timezone-trigger"' in modal_slice
+    assert 'class="ui-tz-trigger ui-row-control tabular-nums"' in modal_slice
+    assert "openTzPopover('camera', $el)" in modal_slice
 
     # 5. Automated WCAG AA (>= 4.5:1) contrast verification on secondary text in Dark & Light modes
     dark_match = re.search(r'--rgb-text-secondary:\s*(\d+)\s+(\d+)\s+(\d+);', input_css)
@@ -1087,3 +1136,193 @@ async def test_camera_timezone_confirmed_migration_and_service_lifecycle(tmp_pat
         CameraUpdateParams(timezone="America/New_York"),
     )
     assert cam_ny.timezone == "America/New_York" and cam_ny.timezone_confirmed is True
+
+
+def _parse_rgb_triplet(block: str, var_name: str) -> tuple[int, int, int]:
+    """Extracts an `R G B` triplet for a CSS custom property."""
+    match = re.search(rf"{re.escape(var_name)}:\s*(\d+)\s+(\d+)\s+(\d+);", block)
+    assert match is not None, f"Missing CSS variable {var_name}"
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+
+
+def _css_escape_class(token: str) -> str:
+    """Escapes a Tailwind class name to match compiled CSS selector syntax."""
+    return re.sub(r"([:./\[\]])", r"\\\1", token)
+
+
+@pytest.mark.unit
+def test_system_settings_modal_design_contrast_and_secret_hygiene() -> None:
+    """Verifies 6-accent WCAG-AA contrast, shared tz-popover, secret hygiene, and compiled CSS."""
+    index_html = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    input_css = _FRONTEND_CSS.read_text(encoding="utf-8")
+    compiled_css = (_STATIC_DIR / "css" / "app.css").read_text(encoding="utf-8")
+    cfg_js = (_STATIC_DIR / "js" / "settings_ctrl.js").read_text(encoding="utf-8")
+    constants_js = (_STATIC_DIR / "js" / "constants.js").read_text(encoding="utf-8")
+
+    # 1. All 6 accents preserved and pass WCAG AA contrast in BOTH Dark and Light themes
+    accents = ("blue", "indigo", "emerald", "violet", "rose", "amber")
+    for accent_id in accents:
+        assert f'id: "{accent_id}"' in constants_js
+        light_re = re.search(
+            rf':root\[data-accent="{accent_id}"\]\s*\{{([^}}]+)\}}',
+            input_css,
+        )
+        dark_re = re.search(
+            rf':root\[data-theme="dark"\]\[data-accent="{accent_id}"\][^{{]*\{{([^}}]+)\}}',
+            input_css,
+        )
+        assert light_re is not None, f"Missing light CSS block for accent {accent_id}"
+        assert dark_re is not None, f"Missing dark CSS block for accent {accent_id}"
+
+        light_fill = _parse_rgb_triplet(light_re.group(1), "--rgb-accent")
+        light_fg = _parse_rgb_triplet(light_re.group(1), "--rgb-accent-fg")
+        light_txt = _parse_rgb_triplet(light_re.group(1), "--rgb-accent-text")
+        assert _contrast_ratio(light_fg, light_fill) >= 4.5, (
+            f"Light button fg contrast failed for {accent_id}"
+        )
+        assert _contrast_ratio(light_txt, (255, 255, 255)) >= 4.5, (
+            f"Light text contrast on card failed for {accent_id}"
+        )
+        assert _contrast_ratio(light_fill, (255, 255, 255)) >= 3.0, (
+            f"Light non-text UI contrast failed for {accent_id}"
+        )
+
+        dark_fill = _parse_rgb_triplet(dark_re.group(1), "--rgb-accent")
+        dark_fg = _parse_rgb_triplet(dark_re.group(1), "--rgb-accent-fg")
+        dark_txt = _parse_rgb_triplet(dark_re.group(1), "--rgb-accent-text")
+        assert _contrast_ratio(dark_fg, dark_fill) >= 4.5, (
+            f"Dark button fg contrast failed for {accent_id}"
+        )
+        assert _contrast_ratio(dark_txt, (44, 44, 48)) >= 4.5, (
+            f"Dark text contrast on group failed for {accent_id}"
+        )
+        assert _contrast_ratio(dark_fill, (44, 44, 48)) >= 3.0, (
+            f"Dark non-text UI contrast failed for {accent_id}"
+        )
+
+    # 2. Single reusable #tz-popover shared across View 4 (Camera) and View 5 (System)
+    assert index_html.count('id="tz-popover"') == 1
+    assert 'popover="auto"' in index_html
+    assert "openTzPopover('display', $el)" in index_html
+    assert "openTzPopover('camera', $el)" in index_html
+
+    # 3. View 5 structure: zero unbacked stubs, zero uncompiled Tailwind classes, switch a11y
+    v5_start = index_html.index("<!-- VIEW 5:")
+    v5_end = index_html.index("<!-- NON-BLOCKING TOAST STACK", v5_start)
+    v5_slice = index_html[v5_start:v5_end]
+
+    for forbidden_stub in (
+        "Change Password",
+        "Sign Out Other Sessions",
+        "Download Diagnostics",
+        "Import Configuration",
+        "Expiry",
+    ):
+        assert forbidden_stub not in v5_slice, f"Unbacked stub found in View 5: {forbidden_stub}"
+
+    for switch_tag in re.findall(r'<button\b[^>]*role="switch"[^>]*>', v5_slice):
+        assert "aria-labelledby=" in switch_tag, f"Switch missing aria-labelledby: {switch_tag}"
+
+    # Every SETTINGS_SECTIONS icon in constants.js must have a matching SVG template in View 5
+    sec_tail = constants_js.split("SETTINGS_SECTIONS:", maxsplit=1)[1]
+    sec_block = sec_tail.split("STORAGE_ESTIMATE:", maxsplit=1)[0]
+    section_icons = re.findall(r'icon:\s*"([^"]+)"', sec_block)
+    assert len(section_icons) == 6
+    for icon_name in section_icons:
+        assert f"sec.icon === '{icon_name}'" in v5_slice, (
+            f"Missing sidebar SVG icon template for {icon_name!r}"
+        )
+
+    for class_attr in re.findall(r'(?<![:\-])\bclass="([^"]+)"', v5_slice):
+        for token in class_attr.split():
+            escaped = "." + _css_escape_class(token)
+            assert escaped in compiled_css, (
+                f"Uncompiled CSS class {token!r} used in View 5 / #tz-popover"
+            )
+
+    # 4. Export JSON strictly allowlists non-secret fields and redacts webhook_url
+    assert 'webhook_url: gs.webhook_url_masked ? "[REDACTED]" : null' in cfg_js
+    assert "global_settings: globalSettings" not in cfg_js
+
+    # 5. Dynamic per-service webhook URL placeholders defined for all 5 services
+    wk_tail = constants_js.split("WEBHOOK_KINDS:", maxsplit=1)[1]
+    wk_block = wk_tail.split("LOCK_QUOTA_POLICIES:", maxsplit=1)[0]
+    assert len(re.findall(r'placeholder:\s*"https?://', wk_block)) == 5
+    assert ':placeholder="webhookUrlPlaceholder"' in v5_slice
+
+
+@pytest.mark.integration
+async def test_health_endpoint_exposes_real_storage_and_locked_bytes(tmp_path: Path) -> None:
+    """Verifies /api/health returns real total disk, recordings total, and locked clip bytes."""
+    storage_dir = tmp_path / "storage"
+    storage_dir.mkdir()
+    (storage_dir / AppConstants.USB_SENTINEL_FILENAME).write_text("ok\n", encoding="utf-8")
+
+    settings = load_runtime_settings(
+        {
+            "NVR_DATA_DIR": str(tmp_path / "data"),
+            "NVR_STORAGE_DIR": str(storage_dir),
+            "NVR_LEASES_DIR": str(tmp_path / "leases"),
+            "NVR_REQUIRE_SEPARATE_USB_MOUNT": "false",
+        }
+    )
+    container = build_web_container(settings)
+    app = create_web_app(container)
+
+    # Seed one camera and two recording rows (one unlocked, one locked) via typed repositories
+    admin = AuthPrincipal(
+        user_id="u_health", username="admin", role=UserRole.ADMIN, auth_method="session"
+    )
+    cam = await container.camera_service.create_camera(
+        admin,
+        CameraCreateParams(name="Driveway", device_id="DEV_HEALTH_1"),
+    )
+    rec_repo = SqliteRecordingRepository(
+        SqliteDatabase(settings.data_dir / AppConstants.DB_FILENAME)
+    )
+    rec_repo.upsert_clip(
+        RecordingClip(
+            id="r1",
+            camera_id=cam.id,
+            start_utc="2026-12-07T00:00:00Z",
+            end_utc="2026-12-07T00:03:00Z",
+            duration_sec=180.0,
+            size_bytes=1048576,
+            stream_type=1,
+            codec="hevc",
+            width=640,
+            height=360,
+            has_audio=True,
+            file_path=f"{cam.id}/1.mp4",
+            is_locked=False,
+            status="complete",
+        )
+    )
+    rec_repo.upsert_clip(
+        RecordingClip(
+            id="r2",
+            camera_id=cam.id,
+            start_utc="2026-12-07T00:03:00Z",
+            end_utc="2026-12-07T00:06:00Z",
+            duration_sec=180.0,
+            size_bytes=2097152,
+            stream_type=1,
+            codec="hevc",
+            width=640,
+            height=360,
+            has_audio=True,
+            file_path=f"{cam.id}/2.mp4",
+            is_locked=True,
+            status="complete",
+        )
+    )
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        resp = await client.get("/api/health")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["storage_healthy"] is True
+        assert isinstance(body["storage_total_bytes"], int) and body["storage_total_bytes"] > 0
+        assert body["recordings_total_bytes"] == 1048576 + 2097152
+        assert body["locked_clips_bytes"] == 2097152

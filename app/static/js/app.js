@@ -280,13 +280,54 @@
         isEndOfDay: false,
       },
 
-      // --- View 5: Full Split Settings Popup ---
+      // --- View 5: Two-Pane Frosted Global Settings & Reusable Timezone Popover ---
       settingsModalOpen: false,
-      settingsSection: "appearance",
+      settingsSection: "general",
       settingsSearch: "",
-      settingsMobileDiagOpen: false,
-      settingsMobileAboutOpen: false,
+      settingsIsMobile: typeof window !== "undefined" ? window.innerWidth < 768 : false,
+      settingsMobileDetailOpen: false,
+      settingsSubDialog: null,
+      settingsPendingTarget: null,
+      settingsAdvancedOpen: false,
       settingsBusy: false,
+      _settingsOpener: null,
+      _subDialogOpener: null,
+      displayTimezonePref: (() => {
+        try {
+          return root.localStorage.getItem(C.STORAGE_KEYS.DISPLAY_TIMEZONE_OVERRIDE) || "browser";
+        } catch (_e) {
+          return "browser";
+        }
+      })(),
+      tzPopover: {
+        target: null,
+        search: "",
+        triggerEl: null,
+      },
+      settingsRecSaved: {
+        segment_sec: 180,
+        retention_days: 7,
+        max_storage_gb: 500,
+        min_free_disk_gb: 10,
+        lock_quota_policy: "alert_only",
+      },
+      settingsRecDraft: {
+        segment_sec: 180,
+        retention_days: 7,
+        max_storage_gb: 500,
+        min_free_disk_gb: 10,
+        lock_quota_policy: "alert_only",
+      },
+      settingsNotifSaved: {
+        webhook_kind: "ntfy",
+        webhook_url: "",
+        replacing: false,
+      },
+      settingsNotifDraft: {
+        webhook_kind: "ntfy",
+        webhook_url: "",
+        replacing: false,
+      },
       settingsForm: {
         timezone: browserTz,
         segment_sec: 180,
@@ -305,6 +346,7 @@
       providerAccounts: [],
       reconcileBusy: false,
       webhookTestBusy: false,
+      webhookLastTestLabel: "",
 
       // --- Popovers, Add Camera Sheet & Toasts ---
       widgetsMenuOpen: false,
@@ -347,9 +389,13 @@
         });
 
         window.addEventListener("keydown", (ev) => this.handleGlobalKeydown(ev));
+        window.addEventListener("resize", () => {
+          this.settingsIsMobile = window.innerWidth < 768;
+        });
         window.addEventListener("popstate", () => {
           this.route = routeFromPathname();
           this.onRouteEntered(this.route);
+          this.syncSettingsFromHash();
         });
 
         this._tickTimer = setInterval(() => {
@@ -358,6 +404,9 @@
 
         try {
           await this.bootstrapSession();
+          if (this.authStatus.authenticated) {
+            this.syncSettingsFromHash();
+          }
         } finally {
           this.ready = true;
         }
@@ -368,8 +417,59 @@
         return this.authStatus.role === "admin";
       },
 
+      get effectiveTheme() {
+        return THEME.resolveEffectiveTheme(this.theme.mode);
+      },
+
       get displayTimezone() {
-        return (this.globalSettings && this.globalSettings.timezone) || browserTz || "UTC";
+        if (this.displayTimezonePref && this.displayTimezonePref !== "browser") {
+          return this.displayTimezonePref;
+        }
+        return this.browserTimezone || (this.globalSettings && this.globalSettings.timezone) || "UTC";
+      },
+
+      get displayCurrentTimeLabel() {
+        return SCHED.formatCurrentTimeInTimezone(
+          this.displayTimezone,
+          this.nowMs,
+          this.use24HourClock
+        );
+      },
+
+      get displayTimezoneButtonLabel() {
+        return this.displayTimezone;
+      },
+
+      get filteredTzPopoverOptions() {
+        if (!this.tzPopover || !this.tzPopover.target) {
+          return [];
+        }
+        const term = String(this.tzPopover.search || "").trim().toLowerCase();
+        const selected = this.tzPopoverSelectedValue;
+        const seen = new Set();
+        const list = [];
+        if (!term && selected) {
+          seen.add(selected);
+          list.push({ value: selected, label: selected });
+        }
+        for (const tz of this.cameraTimezoneOptions) {
+          if (seen.has(tz)) continue;
+          seen.add(tz);
+          list.push({ value: tz, label: tz });
+        }
+        if (selected && !seen.has(selected)) {
+          list.unshift({ value: selected, label: selected });
+        }
+        return term
+          ? list.filter((item) => item.label.toLowerCase().includes(term))
+          : list;
+      },
+
+      get tzPopoverSelectedValue() {
+        if (this.tzPopover && this.tzPopover.target === "display") {
+          return this.displayTimezone;
+        }
+        return (this.cameraNvrForm && this.cameraNvrForm.timezone) || "UTC";
       },
 
       get orderedCameras() {
@@ -500,22 +600,158 @@
       },
 
       // --- Settings Computed Getters ---
-      get filteredSettingsSections() {
-        return CFG.filterSettingsSections(C.SETTINGS_SECTIONS, this.settingsSearch);
+      get visibleSettingsSections() {
+        return CFG.filterSettingsSections(C.SETTINGS_SECTIONS, "", this.authStatus.role || "viewer");
       },
 
-      get groupedSettingsSections() {
-        const groups = [];
-        const byName = new Map();
-        for (const sec of this.filteredSettingsSections) {
-          if (!byName.has(sec.group)) {
-            const entry = { group: sec.group, items: [] };
-            byName.set(sec.group, entry);
-            groups.push(entry);
-          }
-          byName.get(sec.group).items.push(sec);
+      get filteredSettingsSections() {
+        return CFG.filterSettingsSections(
+          C.SETTINGS_SECTIONS,
+          this.settingsSearch,
+          this.authStatus.role || "viewer"
+        );
+      },
+
+      get settingsDirty() {
+        const recDirty =
+          JSON.stringify(this.settingsRecDraft) !== JSON.stringify(this.settingsRecSaved);
+        const notifDirty =
+          JSON.stringify(this.settingsNotifDraft) !== JSON.stringify(this.settingsNotifSaved);
+        return {
+          general: false,
+          cameras: false,
+          recording: recDirty,
+          notifications: notifDirty,
+          access: false,
+          diagnostics: false,
+        };
+      },
+
+      get settingsAnyDirty() {
+        return Object.values(this.settingsDirty).some(Boolean);
+      },
+
+      get settingsDirtyLabel() {
+        const key = Object.keys(this.settingsDirty).find((k) => this.settingsDirty[k]);
+        const found = C.SETTINGS_SECTIONS.find((s) => s.id === key);
+        return found ? found.label : "Settings";
+      },
+
+      get settingsRecValidationError() {
+        return CFG.validateRecordingDraft(this.settingsRecDraft);
+      },
+
+      get settingsNotifValidationError() {
+        const d = this.settingsNotifDraft;
+        if (!d) return null;
+        const hasUrl = Boolean(String(d.webhook_url || "").trim());
+        const kindChanged = d.webhook_kind !== this.settingsNotifSaved.webhook_kind;
+        if (d.replacing && !this.settingsNotifSaved.replacing && !hasUrl) {
+          return "Enter a replacement webhook URL.";
         }
-        return groups;
+        if ((d.replacing || kindChanged) && hasUrl) {
+          return CFG.validateWebhookUrl(d.webhook_url);
+        }
+        if ((d.replacing || kindChanged) && !hasUrl && !this.globalSettings.webhook_url_masked) {
+          return "Enter a webhook URL to save.";
+        }
+        if (hasUrl) {
+          return CFG.validateWebhookUrl(d.webhook_url);
+        }
+        return null;
+      },
+
+      get settingsCurrentSectionError() {
+        if (this.settingsSection === "recording") return this.settingsRecValidationError;
+        if (this.settingsSection === "notifications") return this.settingsNotifValidationError;
+        return null;
+      },
+
+      get webhookUrlPlaceholder() {
+        const kind = (this.settingsNotifDraft && this.settingsNotifDraft.webhook_kind) || "ntfy";
+        const match = C.WEBHOOK_KINDS.find((wk) => wk.id === kind);
+        return (match && match.placeholder) || "https://example.com/webhook";
+      },
+
+      get settingsAnySectionError() {
+        if (this.settingsDirty.recording && this.settingsRecValidationError) {
+          return this.settingsRecValidationError;
+        }
+        if (this.settingsDirty.notifications && this.settingsNotifValidationError) {
+          return this.settingsNotifValidationError;
+        }
+        return null;
+      },
+
+      get settingsStorageUsedPct() {
+        const total = Number(this.health && this.health.storage_total_bytes);
+        const free = Number(this.health && this.health.storage_free_bytes);
+        if (!(total > 0) || !Number.isFinite(free)) return null;
+        const used = Math.max(0, Math.min(total, total - free));
+        return Math.round((used / total) * 100);
+      },
+
+      get settingsStorageUsageLabel() {
+        const total = Number(this.health && this.health.storage_total_bytes);
+        const free = Number(this.health && this.health.storage_free_bytes);
+        if (total > 0 && Number.isFinite(free)) {
+          const used = Math.max(0, Math.min(total, total - free));
+          return `${formatBytes(used)} used of ${formatBytes(total)} · ${formatBytes(free)} free`;
+        }
+        return this.storageFreeLabel;
+      },
+
+      get settingsObservedMbps() {
+        const workers = (this.health && this.health.workers) || {};
+        let totalBps = 0;
+        for (const w of Object.values(workers)) {
+          if (w && w.state === "streaming" && Number(w.bytes_rx) > 0 && Number(w.uptime_sec) > 0) {
+            totalBps += Number(w.bytes_rx) / Number(w.uptime_sec);
+          }
+        }
+        return totalBps > 0 ? (totalBps * C.STORAGE_ESTIMATE.BITS_PER_BYTE) / 1e6 : 0;
+      },
+
+      get settingsRetentionEstimate() {
+        if (this.settingsRecValidationError) return null;
+        const freeBytes = Number(this.health && this.health.storage_free_bytes);
+        if (!Number.isFinite(freeBytes)) return null;
+        const recBytes = Number((this.health && this.health.recordings_total_bytes) || 0);
+        const plan = CFG.computeRetentionPlan({
+          avgMbps: this.settingsObservedMbps,
+          retentionDays: this.settingsRecDraft.retention_days,
+          capGB: this.settingsRecDraft.max_storage_gb,
+          floorGB: this.settingsRecDraft.min_free_disk_gb,
+          existingRecordingsGB: recBytes / C.STORAGE_ESTIMATE.BYTES_PER_DECIMAL_GB,
+          diskFreeGB: freeBytes / C.STORAGE_ESTIMATE.BYTES_PER_DECIMAL_GB,
+        });
+        if (!plan) return null;
+        let summaryLine = "Your storage limit covers the full retention window.";
+        if (plan.limitedBy === "cap") {
+          summaryLine = `Footage will be deleted after ~${Math.floor(plan.heldDays)} days, before the ${this.settingsRecDraft.retention_days}-day setting.`;
+        } else if (plan.limitedBy === "free_floor") {
+          summaryLine = `Free-space floor limits retention to ~${Math.floor(plan.heldDays)} days.`;
+        }
+        return Object.assign({}, plan, { summaryLine });
+      },
+
+      get settingsLockedPreview() {
+        const lockedBytes = Number((this.health && this.health.locked_clips_bytes) || 0);
+        if (lockedBytes <= 0) {
+          return "No locked clips currently stored.";
+        }
+        return `${formatBytes(lockedBytes)} of locked clips are eligible if the cap is exceeded.`;
+      },
+
+      get settingsHealthSummary() {
+        const camCount = Number((this.health && this.health.camera_count) || 0);
+        const storageTxt = this.health && this.health.storage_healthy ? "Storage OK" : "Storage fault";
+        const recTxt = this.health && this.health.recorder_connected ? "Recorder OK" : "Recorder offline";
+        return `${camCount} camera${camCount === 1 ? "" : "s"} · ${storageTxt} · ${recTxt}`;
+      },
+
+      get settingsAdminCount() {
+        return (this.usersList || []).filter((u) => u && u.role === "admin").length;
       },
 
       get activeCameraSheetRecord() {
@@ -835,6 +1071,22 @@
 
       applyGlobalSettingsSnapshot(snap) {
         this.globalSettings = snap;
+        const recSnap = {
+          segment_sec: snap.segment_sec,
+          retention_days: snap.retention_days,
+          max_storage_gb: snap.max_storage_gb,
+          min_free_disk_gb: snap.min_free_disk_gb,
+          lock_quota_policy: snap.lock_quota_policy,
+        };
+        const notifSnap = {
+          webhook_kind: snap.webhook_kind || "ntfy",
+          webhook_url: "",
+          replacing: !Boolean(snap.webhook_url_masked),
+        };
+        this.settingsRecSaved = Object.assign({}, recSnap);
+        this.settingsRecDraft = Object.assign({}, recSnap);
+        this.settingsNotifSaved = Object.assign({}, notifSnap);
+        this.settingsNotifDraft = Object.assign({}, notifSnap);
         this.settingsForm = {
           timezone: snap.timezone || browserTz,
           segment_sec: snap.segment_sec,
@@ -1018,6 +1270,10 @@
       },
 
       // --- Theme & Accessibility ---
+      accentSwatchFor(acc) {
+        if (!acc) return "#3B82F6";
+        return this.effectiveTheme === "light" ? acc.lightSwatch || acc.swatch : acc.darkSwatch || acc.swatch;
+      },
       setThemeMode(mode) {
         this.theme = THEME.saveThemePreferences(mode, this.theme.accent, this.theme.fontScale);
       },
@@ -1027,8 +1283,97 @@
       setFontScale(pct) {
         this.theme = THEME.saveThemePreferences(this.theme.mode, this.theme.accent, pct);
       },
+      stepFontScale(delta) {
+        const steps = C.FONT_SCALE.STEPS;
+        let idx = steps.indexOf(this.theme.fontScale);
+        if (idx < 0) {
+          idx = steps.reduce(
+            (best, val, i) =>
+              Math.abs(val - this.theme.fontScale) < Math.abs(steps[best] - this.theme.fontScale)
+                ? i
+                : best,
+            0
+          );
+        }
+        const next = steps[idx + delta];
+        if (next) this.setFontScale(next);
+      },
       resetFontScale() {
         this.setFontScale(C.FONT_SCALE.DEFAULT_PCT);
+      },
+      setDisplayTimezonePref(val) {
+        const clean = String(val || "browser").trim() || "browser";
+        this.displayTimezonePref = clean;
+        try {
+          root.localStorage.setItem(C.STORAGE_KEYS.DISPLAY_TIMEZONE_OVERRIDE, clean);
+        } catch (_err) {
+          // Ignore private-browsing quota failures.
+        }
+        if (this.isAdmin && clean !== "browser") {
+          this.saveGlobalSettings({ timezone: clean }, true);
+        }
+      },
+      setVideoCompatMode(mode) {
+        const nextCompat = mode === "compat";
+        if (this.preferH264Compat === nextCompat) return;
+        this.preferH264Compat = nextCompat;
+        writeBoolPref(C.STORAGE_KEYS.COMPAT_H264_PREF, this.preferH264Compat);
+        this.syncVisibleStreams(true);
+      },
+      toggleSingleAudioMode() {
+        this.toggleAllowMultiAudio();
+      },
+      openTzPopover(target, triggerEl) {
+        this.tzPopover.target = target;
+        this.tzPopover.search = "";
+        this.tzPopover.triggerEl = triggerEl || null;
+        const pop = document.getElementById("tz-popover");
+        if (!pop) return;
+        if (triggerEl && typeof triggerEl.getBoundingClientRect === "function") {
+          const rect = triggerEl.getBoundingClientRect();
+          const estHeight = 290;
+          const topPx =
+            rect.bottom + estHeight <= window.innerHeight
+              ? rect.bottom + 6
+              : Math.max(12, rect.top - estHeight - 6);
+          const leftPx = Math.max(12, Math.min(rect.right - 320, window.innerWidth - 332));
+          pop.style.top = `${Math.round(topPx)}px`;
+          pop.style.left = `${Math.round(leftPx)}px`;
+        }
+        if (typeof pop.showPopover === "function") {
+          try {
+            pop.showPopover();
+          } catch (_err) {
+            // Ignore already-open state.
+          }
+        }
+        this.$nextTick(() => {
+          const inp = pop.querySelector('input[type="search"]');
+          if (inp && typeof inp.focus === "function") inp.focus();
+        });
+      },
+      closeTzPopover() {
+        const pop = document.getElementById("tz-popover");
+        if (pop && typeof pop.hidePopover === "function") {
+          try {
+            if (pop.matches(":popover-open")) pop.hidePopover();
+          } catch (_err) {
+            // Ignore closed state.
+          }
+        }
+        this.tzPopover.target = null;
+        if (this.tzPopover.triggerEl && typeof this.tzPopover.triggerEl.focus === "function") {
+          this.tzPopover.triggerEl.focus();
+        }
+      },
+      selectTzPopoverValue(val) {
+        if (this.tzPopover.target === "display") {
+          this.setDisplayTimezonePref(val);
+        } else if (this.tzPopover.target === "camera") {
+          this.cameraNvrForm.timezone = val;
+          this.cameraNvrForm.timezone_confirmed = true;
+        }
+        this.closeTzPopover();
       },
 
       // --- View 1: Live Widget Window System ---
@@ -1149,11 +1494,20 @@
         LAYOUT.saveLayout(this.layout);
       },
       resetWidgetLayout() {
+        const prevLayout = JSON.parse(JSON.stringify(this.layout));
         this.maximizedCameraId = null;
         this.layout = LAYOUT.resetLayout(this.cameras);
         LAYOUT.saveLayout(this.layout);
         this.$nextTick(() => this.syncVisibleStreams());
-        this.pushToast("Live widget layout reset", "info");
+        this.pushToast("Live widget layout reset", "info", {
+          label: "Undo",
+          handler: () => {
+            this.layout = prevLayout;
+            LAYOUT.saveLayout(this.layout);
+            this.$nextTick(() => this.syncVisibleStreams());
+            this.pushToast("Layout restored", "info");
+          },
+        });
       },
 
       // --- Per-Camera Telemetry, Pause & WebRTC Controls ---
@@ -3095,13 +3449,132 @@
         }
       },
 
-      // --- View 5: Full Split Settings Popup ---
-      async openSettingsModal(sectionId = "appearance") {
-        this.settingsSection = sectionId;
+      // --- View 5: Two-Pane Frosted Global Settings Popup ---
+      _normalizeSettingsSectionId(rawId) {
+        const aliases = {
+          appearance: "general",
+          account: "access",
+          storage_alerts: "notifications",
+        };
+        const mapped = aliases[rawId] || rawId || "general";
+        const allowed = this.visibleSettingsSections;
+        return allowed.some((s) => s.id === mapped) ? mapped : "general";
+      },
+
+      syncSettingsFromHash() {
+        const m = /^#settings(?:\/([a-z-]+))?$/.exec(window.location.hash || "");
+        if (!m && this.settingsModalOpen && this.settingsAnyDirty) {
+          window.history.pushState({ settings: true }, "", `#settings/${this.settingsSection}`);
+          this.openSettingsSubDialog("unsaved");
+          return;
+        }
+        if (m) {
+          const nextSec = this._normalizeSettingsSectionId(m[1]);
+          const wasOpen = this.settingsModalOpen;
+          this.settingsSection = nextSec;
+          this.settingsModalOpen = true;
+          if (this.settingsIsMobile && m[1]) {
+            this.settingsMobileDetailOpen = true;
+          }
+          if (!wasOpen) {
+            this.loadSettingsModalData();
+          }
+        } else {
+          this.settingsModalOpen = false;
+          this.settingsSubDialog = null;
+        }
+      },
+
+      async openSettingsModal(sectionId = "general") {
+        this._settingsOpener = document.activeElement;
+        const target = this._normalizeSettingsSectionId(sectionId);
+        this.settingsSection = target;
         this.settingsSearch = "";
+        this.settingsMobileDetailOpen = false;
         this.mobileMenuOpen = false;
+        if (!this.settingsModalOpen) {
+          window.history.pushState({ settings: true }, "", `#settings/${target}`);
+        } else {
+          window.history.replaceState(window.history.state, "", `#settings/${target}`);
+        }
         this.settingsModalOpen = true;
         await this.loadSettingsModalData();
+      },
+
+      selectSettingsSection(id) {
+        const safe = this._normalizeSettingsSectionId(id);
+        this.settingsSection = safe;
+        if (this.settingsIsMobile) {
+          this.settingsMobileDetailOpen = true;
+        }
+        window.history.replaceState(window.history.state, "", `#settings/${safe}`);
+      },
+
+      handleSettingsTablistKeydown(ev) {
+        const nav = ev.currentTarget;
+        if (!nav) return;
+        const tabs = Array.from(nav.querySelectorAll('[role="tab"]'));
+        const idx = tabs.indexOf(document.activeElement);
+        if (idx === -1) return;
+        let nextIdx = null;
+        if (ev.key === "ArrowDown") nextIdx = (idx + 1) % tabs.length;
+        else if (ev.key === "ArrowUp") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+        else if (ev.key === "Home") nextIdx = 0;
+        else if (ev.key === "End") nextIdx = tabs.length - 1;
+        if (nextIdx === null) return;
+        ev.preventDefault();
+        tabs[nextIdx].focus();
+        tabs[nextIdx].click();
+      },
+
+      requestCloseSettingsModal() {
+        if (this.settingsAnyDirty) {
+          this.openSettingsSubDialog("unsaved");
+          return;
+        }
+        this.closeSettingsModalNow();
+      },
+
+      closeSettingsModalNow() {
+        this.settingsModalOpen = false;
+        this.settingsSubDialog = null;
+        this.settingsPendingTarget = null;
+        if (window.history.state && window.history.state.settings) {
+          window.history.back();
+        } else if (/^#settings/.test(window.location.hash || "")) {
+          window.history.replaceState(null, "", window.location.pathname + window.location.search);
+        }
+        this.$nextTick(() => {
+          if (this._settingsOpener && typeof this._settingsOpener.focus === "function") {
+            this._settingsOpener.focus();
+          }
+          this._settingsOpener = null;
+        });
+      },
+
+      openSettingsSubDialog(kind, target = null) {
+        this._subDialogOpener = document.activeElement;
+        this.settingsPendingTarget = target;
+        this.settingsSubDialog = kind;
+        if (kind === "addUser") {
+          this.newUserForm = { username: "", password: "", role: "viewer", busy: false, error: "" };
+        } else if (kind === "createKey") {
+          this.newKeyForm = { name: "", role: "viewer", busy: false, error: "", createdPlaintext: "" };
+        }
+      },
+
+      closeSettingsSubDialog() {
+        if (this.settingsSubDialog === "createKey") {
+          this.newKeyForm.createdPlaintext = "";
+        }
+        this.settingsSubDialog = null;
+        this.settingsPendingTarget = null;
+        this.$nextTick(() => {
+          if (this._subDialogOpener && typeof this._subDialogOpener.focus === "function") {
+            this._subDialogOpener.focus();
+          }
+          this._subDialogOpener = null;
+        });
       },
 
       onSettingsSearchInput() {
@@ -3111,10 +3584,50 @@
         }
       },
 
+      maskProviderAccountLabel(rawLabel) {
+        return CFG.maskAccountLabel(rawLabel);
+      },
+
+      formatRelativeSyncTime(isoUtc) {
+        return isoUtc ? HW.formatRelativeSynced(isoUtc, this.nowMs).replace(/^Updated/, "Synced") : "Never synced";
+      },
+
+      cameraSettingsRowSubtitle(cam) {
+        if (!cam) return "";
+        const net = cam.network_scope === "wan_4g" ? "4G" : "LAN";
+        const quality = cam.default_stream === 0 ? "HD quality" : "Standard quality";
+        if (!cam.enabled) return `Disabled · ${net}`;
+        if (this.isCameraPaused(cam)) return `Paused · ${net}`;
+        const eff = this.effectiveStateFor(cam.id);
+        const conn = eff && eff.connection ? eff.connection : "live";
+        const online = conn === "offline" || conn === "reconnecting" ? "Offline" : "Online";
+        return `${online} · ${net} · ${quality}`;
+      },
+
+      openCameraSettingsFromSettings(cam) {
+        if (!cam) return;
+        if (this.settingsAnyDirty) {
+          this.openSettingsSubDialog("unsaved");
+          return;
+        }
+        this.closeSettingsModalNow();
+        this.$nextTick(() => this.openCameraSheet(cam, "nvr"));
+      },
+
+      openAddCameraFromSettings() {
+        if (this.settingsAnyDirty) {
+          this.openSettingsSubDialog("unsaved");
+          return;
+        }
+        this.closeSettingsModalNow();
+        this.$nextTick(() => this.openAddCamera("truecloud"));
+      },
+
       async loadSettingsModalData() {
         const tasks = [
           API.getSettings().then((s) => this.applyGlobalSettingsSnapshot(s)).catch(() => {}),
           API.listApiKeys().then((k) => { this.apiKeysList = k; }).catch(() => {}),
+          this.refreshHealth(),
         ];
         if (this.isAdmin) {
           tasks.push(
@@ -3125,31 +3638,126 @@
         await Promise.all(tasks);
       },
 
-      async saveGlobalSettings(partialOverrides = null) {
-        if (!this.isAdmin) return;
+      async saveGlobalSettings(partialOverrides = null, silent = false) {
+        if (!this.isAdmin) return false;
         this.settingsBusy = true;
         try {
           const body = partialOverrides || {
-            timezone: this.settingsForm.timezone.trim() || "UTC",
-            segment_sec: Number(this.settingsForm.segment_sec),
-            retention_days: Number(this.settingsForm.retention_days),
-            max_storage_gb: Number(this.settingsForm.max_storage_gb),
-            min_free_disk_gb: Number(this.settingsForm.min_free_disk_gb),
-            lock_quota_policy: this.settingsForm.lock_quota_policy,
+            timezone: this.displayTimezone,
+            segment_sec: Number(this.settingsRecDraft.segment_sec),
+            retention_days: Number(this.settingsRecDraft.retention_days),
+            max_storage_gb: Number(this.settingsRecDraft.max_storage_gb),
+            min_free_disk_gb: Number(this.settingsRecDraft.min_free_disk_gb),
+            lock_quota_policy: this.settingsRecDraft.lock_quota_policy,
             enable_raw_rpc: Boolean(this.settingsForm.enable_raw_rpc),
           };
-          if (!partialOverrides && this.settingsForm.webhook_url.trim()) {
-            body.webhook_kind = this.settingsForm.webhook_kind;
-            body.webhook_url = this.settingsForm.webhook_url.trim();
-          }
           const updated = await API.updateSettings(body);
           this.applyGlobalSettingsSnapshot(updated);
-          this.pushToast("Settings saved", "info");
+          if (!silent) {
+            this.pushToast("Settings saved", "info");
+          }
+          return true;
         } catch (err) {
           this.pushToast(err.detail || "Failed to save settings", "error");
+          return false;
         } finally {
           this.settingsBusy = false;
         }
+      },
+
+      async saveSettingsSection(sectionId) {
+        if (sectionId === "recording") {
+          if (this.settingsRecValidationError) return false;
+          return this.saveGlobalSettings({
+            segment_sec: Number(this.settingsRecDraft.segment_sec),
+            retention_days: Number(this.settingsRecDraft.retention_days),
+            max_storage_gb: Number(this.settingsRecDraft.max_storage_gb),
+            min_free_disk_gb: Number(this.settingsRecDraft.min_free_disk_gb),
+            lock_quota_policy: this.settingsRecDraft.lock_quota_policy,
+          });
+        }
+        if (sectionId === "notifications") {
+          if (this.settingsNotifValidationError) return false;
+          const payload = { webhook_kind: this.settingsNotifDraft.webhook_kind };
+          const urlClean = String(this.settingsNotifDraft.webhook_url || "").trim();
+          if (urlClean) {
+            payload.webhook_url = urlClean;
+          }
+          return this.saveGlobalSettings(payload);
+        }
+        return true;
+      },
+
+      discardSettingsSection(sectionId) {
+        if (sectionId === "recording") {
+          this.settingsRecDraft = Object.assign({}, this.settingsRecSaved);
+        } else if (sectionId === "notifications") {
+          this.settingsNotifDraft = Object.assign({}, this.settingsNotifSaved);
+        }
+        this.pushToast("Changes discarded", "info");
+      },
+
+      async saveAllSettingsAndClose() {
+        if (this.settingsAnySectionError) return;
+        let ok = true;
+        if (this.settingsDirty.recording) ok = (await this.saveSettingsSection("recording")) && ok;
+        if (ok && this.settingsDirty.notifications) {
+          ok = (await this.saveSettingsSection("notifications")) && ok;
+        }
+        if (ok) {
+          this.closeSettingsSubDialog();
+          this.closeSettingsModalNow();
+        }
+      },
+
+      discardAllSettingsAndClose() {
+        this.settingsRecDraft = Object.assign({}, this.settingsRecSaved);
+        this.settingsNotifDraft = Object.assign({}, this.settingsNotifSaved);
+        this.closeSettingsSubDialog();
+        this.closeSettingsModalNow();
+      },
+
+      toggleRawRpcSetting() {
+        if (!this.isAdmin) return;
+        if (this.settingsForm.enable_raw_rpc) {
+          this.settingsForm.enable_raw_rpc = false;
+          this.saveGlobalSettings({ enable_raw_rpc: false });
+          return;
+        }
+        this.openSettingsSubDialog("confirmRpc");
+      },
+
+      async confirmEnableRawRpc() {
+        this.settingsForm.enable_raw_rpc = true;
+        this.closeSettingsSubDialog();
+        await this.saveGlobalSettings({ enable_raw_rpc: true });
+      },
+
+      async copyPlaintextSecret(text) {
+        let copied = false;
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+            copied = true;
+          }
+        } catch (_err) {
+          copied = false;
+        }
+        if (!copied) {
+          try {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            copied = document.execCommand("copy");
+            document.body.removeChild(ta);
+          } catch (_err) {
+            copied = false;
+          }
+        }
+        this.pushToast(copied ? "Copied to clipboard" : "Select text and copy manually", "info");
       },
 
       async clearWebhookConfig() {
@@ -3160,11 +3768,14 @@
         this.webhookTestBusy = true;
         try {
           const res = await API.testWebhook();
+          const ok = Boolean(res && res.delivered);
+          this.webhookLastTestLabel = ok ? "Last test: OK, just now" : "Last test: failed";
           this.pushToast(
-            res && res.delivered ? "Test webhook delivered" : "Webhook returned non-2xx status",
-            res && res.delivered ? "info" : "error"
+            ok ? "Test webhook delivered" : "Webhook returned non-2xx status",
+            ok ? "info" : "error"
           );
         } catch (err) {
+          this.webhookLastTestLabel = "Last test: failed";
           this.pushToast(err.detail || "Test webhook failed", "error");
         } finally {
           this.webhookTestBusy = false;
@@ -3196,12 +3807,22 @@
           this.newUserForm.username = "";
           this.newUserForm.password = "";
           this.usersList = await API.listUsers();
+          if (this.settingsSubDialog === "addUser") {
+            this.closeSettingsSubDialog();
+          }
           this.pushToast("User account created", "info");
         } catch (err) {
           this.newUserForm.error = err.detail || "Failed to create user";
         } finally {
           this.newUserForm.busy = false;
         }
+      },
+
+      async confirmRemoveUser() {
+        const user = this.settingsPendingTarget;
+        if (!user) return;
+        await this.removeUser(user);
+        this.closeSettingsSubDialog();
       },
 
       async removeUser(user) {
@@ -3249,6 +3870,13 @@
         } catch (err) {
           this.pushToast(err.detail || "Provider re-sync failed", "error");
         }
+      },
+
+      async confirmUnlinkProvider() {
+        const account = this.settingsPendingTarget;
+        if (!account) return;
+        await this.deleteProvider(account);
+        this.closeSettingsSubDialog();
       },
 
       async deleteProvider(account) {
@@ -3336,7 +3964,12 @@
         const isTyping = tag === "input" || tag === "textarea" || tag === "select";
 
         if (ev.key === "Escape") {
-          if (this.vodOpen) {
+          const tzPop = document.getElementById("tz-popover");
+          if (tzPop && typeof tzPop.matches === "function" && tzPop.matches(":popover-open")) {
+            this.closeTzPopover();
+          } else if (this.settingsSubDialog !== null) {
+            this.closeSettingsSubDialog();
+          } else if (this.vodOpen) {
             this.closeVodPlayer();
           } else if (this.timePicker.open) {
             this.closeTimePicker();
@@ -3361,7 +3994,7 @@
           } else if (this.addCameraModalOpen) {
             this.addCameraModalOpen = false;
           } else if (this.settingsModalOpen) {
-            this.settingsModalOpen = false;
+            this.requestCloseSettingsModal();
           } else if (this.widgetsMenuOpen) {
             this.widgetsMenuOpen = false;
           } else if (this.mobileMenuOpen) {

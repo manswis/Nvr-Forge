@@ -212,6 +212,7 @@ class UsbStorageGuard:
             detail="Storage healthy and writable",
             fs_type=fs_type,
             free_bytes=usage.free_bytes,
+            total_bytes=usage.total_bytes,
         )
 
     def assert_healthy(self) -> StorageHealthStatus:

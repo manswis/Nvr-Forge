@@ -106,6 +106,7 @@ async def get_health(container: ContainerDep) -> SystemHealthResponse:
         if eff.degraded_reason is not None:
             degraded_cameras[cam.id] = eff.degraded_reason
 
+    recordings_total_bytes, locked_clips_bytes = container.vod_service.storage_usage_summary()
     overall: Literal["ok", "degraded"] = (
         "ok" if (storage.healthy and not degraded_cameras) else "degraded"
     )
@@ -116,6 +117,9 @@ async def get_health(container: ContainerDep) -> SystemHealthResponse:
         storage_reason=storage.reason.value,
         storage_fs_type=storage.fs_type,
         storage_free_bytes=storage.free_bytes,
+        storage_total_bytes=storage.total_bytes,
+        recordings_total_bytes=recordings_total_bytes,
+        locked_clips_bytes=locked_clips_bytes,
         recorder_connected=recorder_connected,
         camera_count=len(cameras),
         enabled_camera_count=enabled_count,

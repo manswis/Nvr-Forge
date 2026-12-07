@@ -21,7 +21,7 @@
         var validAccents = { blue: 1, indigo: 1, emerald: 1, violet: 1, rose: 1, amber: 1 };
         if (!validAccents[accent]) accent = "blue";
         var scale = Number(localStorage.getItem("nvr_font_scale") || 100);
-        if (!Number.isFinite(scale) || scale < 85 || scale > 125) scale = 100;
+        if (!Number.isFinite(scale) || scale < 90 || scale > 150) scale = 100;
         var root = document.documentElement;
         root.setAttribute("data-theme", effective);
         root.setAttribute("data-accent", accent);
@@ -31,20 +31,20 @@
       } catch (_e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/css/app.css?v=l2c">
-  <script defer src="/static/js/constants.js?v=l2c"></script>
-  <script defer src="/static/js/theme.js?v=l2c"></script>
-  <script defer src="/static/js/api_client.js?v=l2c"></script>
-  <script defer src="/static/js/layout_store.js?v=l2c"></script>
-  <script defer src="/static/js/player.js?v=l2c"></script>
-  <script defer src="/static/js/auth.js?v=l2c"></script>
-  <script defer src="/static/js/recordings_ctrl.js?v=l2c"></script>
-  <script defer src="/static/js/charts.js?v=l2c"></script>
-  <script defer src="/static/js/settings_ctrl.js?v=l2c"></script>
-  <script defer src="/static/js/schedule_ctrl.js?v=l2c"></script>
-  <script defer src="/static/js/hardware_ctrl.js?v=l2c"></script>
-  <script defer src="/static/js/app.js?v=l2c"></script>
-  <script defer src="/static/js/vendor/alpine.min.js?v=l2c"></script>
+  <link rel="stylesheet" href="/static/css/app.css?v=l3c">
+  <script defer src="/static/js/constants.js?v=l3c"></script>
+  <script defer src="/static/js/theme.js?v=l3c"></script>
+  <script defer src="/static/js/api_client.js?v=l3c"></script>
+  <script defer src="/static/js/layout_store.js?v=l3c"></script>
+  <script defer src="/static/js/player.js?v=l3c"></script>
+  <script defer src="/static/js/auth.js?v=l3c"></script>
+  <script defer src="/static/js/recordings_ctrl.js?v=l3c"></script>
+  <script defer src="/static/js/charts.js?v=l3c"></script>
+  <script defer src="/static/js/settings_ctrl.js?v=l3c"></script>
+  <script defer src="/static/js/schedule_ctrl.js?v=l3c"></script>
+  <script defer src="/static/js/hardware_ctrl.js?v=l3c"></script>
+  <script defer src="/static/js/app.js?v=l3c"></script>
+  <script defer src="/static/js/vendor/alpine.min.js?v=l3c"></script>
 </head>
 <body class="min-h-[100dvh] bg-canvas text-text-primary">
   <div id="nvr-root" x-data="nvrApp()" class="min-h-[100dvh]">
@@ -2079,20 +2079,20 @@
 
                   <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
                     <div class="min-w-0">
-                      <label for="cam-timezone-select" class="ui-row__label">Timezone</label>
+                      <label for="cam-timezone-trigger" class="ui-row__label">Timezone</label>
                       <div class="ui-row__caption tabular-nums" x-text="'Now: ' + cameraCurrentTimeLabel"></div>
                     </div>
-                    <select
-                      id="cam-timezone-select"
-                      class="ui-select ui-row-control tabular-nums"
-                      x-model="cameraNvrForm.timezone"
-                      @change="cameraNvrForm.timezone_confirmed = true"
+                    <button
+                      id="cam-timezone-trigger"
+                      type="button"
+                      class="ui-tz-trigger ui-row-control tabular-nums"
+                      aria-haspopup="listbox"
                       :disabled="!isAdmin"
+                      @click="openTzPopover('camera', $el)"
                     >
-                      <template x-for="tz in cameraTimezoneOptions" :key="tz">
-                        <option :value="tz" :selected="tz === cameraNvrForm.timezone" x-text="tz"></option>
-                      </template>
-                    </select>
+                      <span class="truncate" x-text="cameraNvrForm.timezone || 'UTC'"></span>
+                      <svg class="w-3.5 h-3.5 shrink-0 opacity-60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
                   </div>
                 </div>
               </section>
@@ -3013,450 +3013,843 @@
   </template>
 
   <!-- ====================================================================== -->
-  <!-- VIEW 5: MKV-FORGE SPLIT SETTINGS DIALOG (FROSTED BACKDROP + 260px RAIL)-->
+  <!-- VIEW 5: TWO-PANE FROSTED SYSTEM SETTINGS MODAL                         -->
   <!-- ====================================================================== -->
   <template x-if="settingsModalOpen">
-    <div class="ui-modal-backdrop" @click.self="settingsModalOpen = false">
-      <div class="ui-split-settings" role="dialog" aria-modal="true" aria-label="Settings">
-        <div class="md:hidden py-2 flex justify-center shrink-0"><span class="w-9 h-1 rounded-full bg-text-muted/40"></span></div>
+    <div class="ui-modal-backdrop" @click.self="requestCloseSettingsModal()">
+      <div class="ui-settings-shell" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
 
-        <!-- MKV-Forge Top Header + Instant Filter Search -->
-        <div class="px-5 md:px-6 py-4 border-b border-subtle bg-surface flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div class="flex items-center gap-3 min-w-0">
-            <span class="w-9 h-9 rounded-lg bg-inset border border-subtle flex items-center justify-center shrink-0 text-text-secondary">
-              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            </span>
-            <div class="min-w-0">
-              <h2 class="text-sm font-semibold tracking-tight">Settings</h2>
-              <p class="text-xs text-text-secondary truncate">Appearance, accounts, cameras, retention policies, USB storage &amp; alerts</p>
-            </div>
+        <!-- Clean Header: Mobile Back + Title + Filter Search + Close -->
+        <header class="ui-settings-header">
+          <div class="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              class="ui-btn-ghost md:hidden px-2.5 gap-1 shrink-0"
+              x-show="settingsIsMobile && settingsMobileDetailOpen"
+              @click="settingsMobileDetailOpen = false"
+              aria-label="Back to settings sections"
+            >
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+              <span class="text-xs font-medium">Settings</span>
+            </button>
+            <h2
+              id="settings-modal-title"
+              class="text-sm font-semibold tracking-tight truncate"
+              x-show="!settingsIsMobile || !settingsMobileDetailOpen"
+            >Settings</h2>
           </div>
-          <div class="flex items-center gap-2 w-full sm:w-auto">
-            <div class="relative flex-1 sm:flex-none">
+
+          <div class="flex items-center gap-2 flex-1 sm:flex-none justify-end min-w-0">
+            <div class="relative flex-1 sm:flex-none min-w-0">
               <svg class="w-4 h-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
               <input
                 type="search"
-                class="ui-input sm:w-64 pl-9"
+                class="ui-input w-full sm:w-64 pl-9"
                 placeholder="Filter settings..."
                 aria-label="Filter settings"
                 x-model="settingsSearch"
                 @input="onSettingsSearchInput()"
               >
             </div>
-            <button type="button" class="ui-btn-ghost shrink-0" aria-label="Close settings" @click="settingsModalOpen = false">
+            <button type="button" class="ui-btn-ghost shrink-0" aria-label="Close settings" @click="requestCloseSettingsModal()">
               <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
             </button>
           </div>
-        </div>
+        </header>
 
-        <!-- Split Body: Desktop MKV-Forge Left Rail + Scrollable Content Pane -->
+        <!-- Split Body: Flat 6-Item Sidebar + Independent Scroll Detail Pane -->
         <div class="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
 
-          <!-- Desktop Left Category Rail -->
-          <aside class="hidden md:flex md:w-64 md:shrink-0 md:flex-col ui-settings-rail p-3.5 overflow-y-auto space-y-4">
-            <template x-for="grp in groupedSettingsSections" :key="grp.group">
-              <div class="space-y-1.5">
-                <div class="ui-group-label" x-text="grp.group"></div>
-                <div class="space-y-0.5">
-                  <template x-for="sec in grp.items" :key="sec.id">
-                    <button
-                      type="button"
-                      class="ui-nav-item w-full text-left"
-                      :data-active="settingsSection === sec.id"
-                      @click="settingsSection = sec.id"
-                    >
-                      <span class="text-xs font-medium truncate" x-text="sec.title"></span>
-                      <svg class="w-3.5 h-3.5 shrink-0 opacity-60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-                    </button>
+          <!-- Flat 220px Navigation Sidebar (Tablist with Roving Tabindex) -->
+          <aside
+            class="ui-settings-sidebar"
+            x-show="!settingsIsMobile || !settingsMobileDetailOpen"
+            role="tablist"
+            aria-label="Settings sections"
+            aria-orientation="vertical"
+            @keydown="handleSettingsTablistKeydown($event)"
+          >
+            <template x-for="sec in filteredSettingsSections" :key="sec.id">
+              <button
+                type="button"
+                class="ui-settings-nav"
+                role="tab"
+                :id="'settings-tab-' + sec.id"
+                :aria-selected="String(settingsSection === sec.id)"
+                :aria-controls="'settings-panel-' + sec.id"
+                :tabindex="settingsSection === sec.id ? 0 : -1"
+                @click="selectSettingsSection(sec.id)"
+              >
+                <span class="ui-settings-nav-icon">
+                  <template x-if="sec.icon === 'sliders'">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
                   </template>
-                </div>
-              </div>
+                  <template x-if="sec.icon === 'camera'">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/></svg>
+                  </template>
+                  <template x-if="sec.icon === 'drive'">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+                  </template>
+                  <template x-if="sec.icon === 'bell'">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                  </template>
+                  <template x-if="sec.icon === 'person'">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                  </template>
+                  <template x-if="sec.icon === 'wrench'">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                  </template>
+                </span>
+                <span class="truncate flex-1" x-text="sec.label"></span>
+                <span
+                  x-show="settingsDirty[sec.id]"
+                  class="w-2 h-2 rounded-full bg-status-warn shrink-0"
+                  title="Unsaved changes"
+                ></span>
+                <svg class="w-3.5 h-3.5 shrink-0 opacity-60 md:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
             </template>
             <template x-if="filteredSettingsSections.length === 0">
               <div class="p-3 text-xs text-text-muted">No matching settings sections.</div>
             </template>
           </aside>
 
-          <!-- Right Active Pane (Desktop active tab; Mobile flat iOS inset groups) -->
-          <div class="flex-1 min-w-0 overflow-y-auto p-5 md:p-7 space-y-6 pb-safe-modal bg-canvas/35">
+          <!-- Right Detail Pane (Independent Scroll + Sticky Save Bar inside Scroll Container) -->
+          <div
+            class="ui-modal-scroll"
+            x-show="!settingsIsMobile || settingsMobileDetailOpen"
+            role="tabpanel"
+            :id="'settings-panel-' + settingsSection"
+            :aria-labelledby="'settings-tab-' + settingsSection"
+          >
+            <div class="ui-settings-column">
 
-            <!-- SECTION 1: APPEARANCE & PLAYER -->
-            <section
-              x-show="filteredSettingsSections.some(s => s.id === 'appearance')"
-              :class="settingsSection === 'appearance' ? 'block' : 'block md:hidden'"
-              class="max-w-3xl space-y-4"
-            >
-              <div>
-                <h3 class="text-base font-semibold tracking-tight">Appearance &amp; Player</h3>
-                <p class="text-xs text-text-secondary">Theme mode, 6 WCAG-AA accents, font scale, timezone &amp; live player</p>
-              </div>
-              <div class="ui-list-group">
-                <div class="ui-row flex-wrap">
-                  <span class="text-xs font-medium">Theme Mode</span>
-                  <div class="ui-segmented">
-                    <template x-for="m in C.THEME_MODES" :key="m">
-                      <button type="button" class="ui-segmented-btn capitalize" :data-active="theme.mode === m" @click="setThemeMode(m)" x-text="m"></button>
-                    </template>
+              <!-- ============================================================ -->
+              <!-- SECTION 1: GENERAL (Instant Browser Preferences)             -->
+              <!-- ============================================================ -->
+              <section x-show="settingsSection === 'general'" class="space-y-5">
+                <h3 class="ui-panel-title">General</h3>
+
+                <div>
+                  <div class="ui-group-title">Appearance</div>
+                  <div class="ui-group">
+                    <div class="ui-row flex-wrap">
+                      <span id="lbl-theme-mode" class="ui-row__label">Theme</span>
+                      <div class="ui-seg" role="radiogroup" aria-labelledby="lbl-theme-mode">
+                        <template x-for="m in C.THEME_MODES" :key="m">
+                          <button
+                            type="button"
+                            role="radio"
+                            class="capitalize"
+                            :aria-checked="String(theme.mode === m)"
+                            @click="setThemeMode(m)"
+                            x-text="m"
+                          ></button>
+                        </template>
+                      </div>
+                    </div>
+
+                    <div class="ui-row flex-wrap">
+                      <span id="lbl-accent-color" class="ui-row__label">Accent</span>
+                      <div class="flex items-center gap-2.5 flex-wrap" role="radiogroup" aria-labelledby="lbl-accent-color">
+                        <template x-for="ac in accents" :key="ac.id">
+                          <button
+                            type="button"
+                            role="radio"
+                            class="ui-accent-swatch"
+                            :aria-checked="String(theme.accent === ac.id)"
+                            :aria-label="ac.label"
+                            :title="ac.label"
+                            :style="'background:' + accentSwatchFor(ac)"
+                            @click="setAccent(ac.id)"
+                          ></button>
+                        </template>
+                      </div>
+                    </div>
+
+                    <div class="ui-row flex-wrap">
+                      <span id="lbl-text-size" class="ui-row__label">Text size</span>
+                      <div class="flex items-center gap-2">
+                        <button
+                          type="button"
+                          class="ui-link-btn"
+                          x-show="theme.fontScale !== C.FONT_SCALE.DEFAULT_PCT"
+                          @click="resetFontScale()"
+                        >Reset</button>
+                        <div class="flex items-center gap-1.5" role="group" aria-labelledby="lbl-text-size">
+                          <button
+                            type="button"
+                            class="ui-btn-secondary px-2.5"
+                            aria-label="Decrease text size"
+                            :disabled="theme.fontScale <= C.FONT_SCALE.STEPS[0]"
+                            @click="stepFontScale(-1)"
+                          >A-</button>
+                          <span class="text-xs font-medium text-text-secondary tabular-nums px-1" x-text="theme.fontScale + '%'"></span>
+                          <button
+                            type="button"
+                            class="ui-btn-secondary px-2.5"
+                            aria-label="Increase text size"
+                            :disabled="theme.fontScale >= C.FONT_SCALE.STEPS[C.FONT_SCALE.STEPS.length - 1]"
+                            @click="stepFontScale(1)"
+                          >A+</button>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
-                <div class="ui-row flex-col items-stretch gap-2.5">
-                  <span class="text-xs font-medium">Accent Color</span>
-                  <div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                    <template x-for="ac in accents" :key="ac.id">
+
+                <div>
+                  <div class="ui-group-title">Time &amp; playback</div>
+                  <div class="ui-group">
+                    <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                      <div class="min-w-0">
+                        <label for="display-timezone-trigger" class="ui-row__label">Show times in</label>
+                        <div class="ui-row__caption tabular-nums" x-text="'Now: ' + displayCurrentTimeLabel"></div>
+                      </div>
+                      <button
+                        id="display-timezone-trigger"
+                        type="button"
+                        class="ui-tz-trigger ui-row-control tabular-nums"
+                        aria-haspopup="listbox"
+                        @click="openTzPopover('display', $el)"
+                      >
+                        <span class="truncate" x-text="displayTimezoneButtonLabel"></span>
+                        <svg class="w-3.5 h-3.5 shrink-0 opacity-60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                      </button>
+                    </div>
+
+                    <div class="ui-row">
+                      <div class="min-w-0 flex-1">
+                        <div id="lbl-single-audio" class="ui-row__label">One camera plays sound at a time</div>
+                        <div class="ui-row__caption">Unmuting a camera mutes the others.</div>
+                      </div>
                       <button
                         type="button"
-                        class="ui-btn-secondary justify-start gap-2 px-2.5"
-                        :class="theme.accent === ac.id ? 'border-accent' : ''"
-                        @click="setAccent(ac.id)"
+                        role="switch"
+                        class="ui-switch shrink-0"
+                        aria-labelledby="lbl-single-audio"
+                        :aria-checked="String(!allowMultiAudio)"
+                        :data-checked="!allowMultiAudio"
+                        @click="toggleSingleAudioMode()"
+                      ><span class="ui-switch-thumb"></span></button>
+                    </div>
+
+                    <div class="ui-row flex-wrap">
+                      <div class="min-w-0 flex-1">
+                        <div id="lbl-video-compat" class="ui-row__label">Video compatibility</div>
+                        <div class="ui-row__caption">Use H.264 fallback on browsers without HEVC support.</div>
+                      </div>
+                      <div class="ui-seg shrink-0" role="radiogroup" aria-labelledby="lbl-video-compat">
+                        <button
+                          type="button"
+                          role="radio"
+                          :aria-checked="String(!preferH264Compat)"
+                          @click="setVideoCompatMode('auto')"
+                        >Auto</button>
+                        <button
+                          type="button"
+                          role="radio"
+                          :aria-checked="String(preferH264Compat)"
+                          @click="setVideoCompatMode('compat')"
+                        >Always compatible</button>
+                      </div>
+                    </div>
+                  </div>
+                  <p class="ui-group-footer">Applies to Live, Recordings, and Telemetry in this browser. Recording schedules always use each camera's own timezone.</p>
+                </div>
+
+                <div>
+                  <div class="ui-group-title">Live view</div>
+                  <div class="ui-group">
+                    <div class="ui-row">
+                      <div class="min-w-0 flex-1">
+                        <div class="ui-row__label">Tile layout</div>
+                        <div class="ui-row__caption">Restore default tile order, sizes, and visibility on this browser.</div>
+                      </div>
+                      <button type="button" class="ui-btn-secondary shrink-0" @click="resetWidgetLayout()">Reset layout</button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <!-- ============================================================ -->
+              <!-- SECTION 2: CAMERAS & LINKED ACCOUNTS                         -->
+              <!-- ============================================================ -->
+              <section x-show="settingsSection === 'cameras'" class="space-y-5">
+                <div class="flex items-center justify-between gap-3">
+                  <h3 class="ui-panel-title" style="margin-bottom: 0;">Cameras</h3>
+                  <template x-if="isAdmin">
+                    <button type="button" class="ui-btn-primary shrink-0" @click="openAddCameraFromSettings()">+ Add camera</button>
+                  </template>
+                </div>
+
+                <div>
+                  <div class="ui-group">
+                    <template x-if="cameras.length === 0">
+                      <div class="ui-row text-xs text-text-muted">No cameras configured yet.</div>
+                    </template>
+                    <template x-for="cam in cameras" :key="cam.id">
+                      <button
+                        type="button"
+                        class="ui-row ui-row-btn"
+                        @click="openCameraSettingsFromSettings(cam)"
                       >
-                        <span class="w-3 h-3 rounded-full shrink-0" :style="'background:' + ac.swatch"></span>
-                        <span class="text-xs truncate" x-text="ac.label"></span>
+                        <div class="ui-cam-thumb">
+                          <template x-if="lastFrames[cam.id]">
+                            <img :src="lastFrames[cam.id]" :alt="cam.name">
+                          </template>
+                          <template x-if="!lastFrames[cam.id]">
+                            <svg class="w-4 h-4 text-text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/></svg>
+                          </template>
+                        </div>
+                        <div class="min-w-0 flex-1">
+                          <div class="ui-row__label truncate" x-text="cam.name"></div>
+                          <div class="ui-row__caption truncate" x-text="cameraSettingsRowSubtitle(cam)"></div>
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0">
+                          <span class="text-xs text-text-muted" x-text="isWidgetVisible(cam.id) ? 'Shown' : 'Hidden'"></span>
+                          <svg class="w-3.5 h-3.5 opacity-60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                        </div>
                       </button>
                     </template>
                   </div>
                 </div>
-                <div class="ui-row flex-col items-stretch gap-2">
-                  <div class="flex items-center justify-between">
-                    <span class="text-xs font-medium">Font Size Scale</span>
-                    <div class="flex items-center gap-2">
-                      <span class="text-xs text-text-secondary tabular-nums" x-text="theme.fontScale + '%'"></span>
-                      <button type="button" class="text-xs text-accent font-medium" @click="resetFontScale()">Reset</button>
-                    </div>
-                  </div>
-                  <input
-                    type="range"
-                    :min="C.FONT_SCALE.MIN_PCT"
-                    :max="C.FONT_SCALE.MAX_PCT"
-                    :step="C.FONT_SCALE.STEP_PCT"
-                    :value="theme.fontScale"
-                    @input="setFontScale($event.target.value)"
-                    class="w-full"
-                    aria-label="Font size scale percentage"
-                  >
-                </div>
-                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
-                  <span class="text-xs font-medium">Global Display Timezone</span>
-                  <div class="flex items-center gap-2">
-                    <input type="text" class="ui-input sm:w-48 ui-selectable" x-model="settingsForm.timezone" :disabled="!isAdmin">
-                    <template x-if="isAdmin">
-                      <button type="button" class="ui-btn-secondary shrink-0" :disabled="settingsBusy" @click="saveGlobalSettings({ timezone: settingsForm.timezone })">Save</button>
-                    </template>
-                  </div>
-                </div>
-                <div class="ui-row">
-                  <div class="min-w-0">
-                    <div class="text-xs font-medium">Play All Audio Simultaneously</div>
-                    <div class="text-xs text-text-secondary">OFF: unmuting one camera automatically mutes others. ON: allow multiple live audio feeds together.</div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    class="ui-switch"
-                    :aria-checked="allowMultiAudio"
-                    :data-checked="allowMultiAudio"
-                    @click="toggleAllowMultiAudio()"
-                  ><span class="ui-switch-thumb"></span></button>
-                </div>
-                <div class="ui-row">
-                  <div class="min-w-0">
-                    <div class="text-xs font-medium">Prefer H.264 Compat Player</div>
-                    <div class="text-xs text-text-secondary">Use on-demand H.264 fallback for non-HEVC browsers</div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    class="ui-switch"
-                    :aria-checked="preferH264Compat"
-                    :data-checked="preferH264Compat"
-                    @click="togglePreferH264Compat()"
-                  ><span class="ui-switch-thumb"></span></button>
-                </div>
-                <div class="ui-row">
-                  <span class="text-xs font-medium">Live Home Widgets</span>
-                  <button type="button" class="ui-btn-secondary" @click="resetWidgetLayout()">Reset Layout</button>
-                </div>
-              </div>
-            </section>
 
-            <!-- SECTION 2: ACCOUNT & SECURITY -->
-            <section
-              x-show="filteredSettingsSections.some(s => s.id === 'account')"
-              :class="settingsSection === 'account' ? 'block' : 'block md:hidden'"
-              class="max-w-3xl space-y-4"
-            >
-              <div>
-                <h3 class="text-base font-semibold tracking-tight">Account &amp; Security</h3>
-                <p class="text-xs text-text-secondary">Active session role, local Viewer/Admin accounts, and Bearer API keys</p>
-              </div>
-              <div class="ui-list-group">
-                <div class="ui-row">
-                  <span class="text-xs font-medium">Active Account</span>
-                  <span class="ui-tag capitalize" x-text="'@' + (authStatus.username || 'local') + ' · ' + (authStatus.role || 'viewer')"></span>
-                </div>
-              </div>
-
-              <!-- Admin User Management -->
-              <template x-if="isAdmin">
-                <div class="ui-panel p-4 space-y-3">
-                  <div class="text-xs font-semibold">Local Users</div>
-                  <div class="divide-y divide-subtle border border-subtle rounded-lg overflow-hidden">
-                    <template x-for="u in usersList" :key="u.id">
-                      <div class="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
-                        <span class="font-medium truncate" x-text="u.username"></span>
-                        <div class="flex items-center gap-2 shrink-0">
-                          <span class="ui-tag capitalize" x-text="u.role"></span>
-                          <button type="button" class="ui-btn-ghost" :disabled="u.username === authStatus.username" @click="removeUser(u)">Remove</button>
-                        </div>
-                      </div>
-                    </template>
-                  </div>
-                  <form @submit.prevent="submitCreateUser()" class="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                    <input type="text" class="ui-input" placeholder="Username" x-model="newUserForm.username" required minlength="3">
-                    <input type="password" class="ui-input" placeholder="Password (8+ chars)" x-model="newUserForm.password" required minlength="8">
-                    <select class="ui-select" x-model="newUserForm.role">
-                      <option value="viewer">Viewer</option>
-                      <option value="admin">Admin</option>
-                    </select>
-                    <button type="submit" class="ui-btn-primary" :disabled="newUserForm.busy">Add User</button>
-                  </form>
-                  <template x-if="newUserForm.error">
-                    <div class="text-xs ui-status-error rounded-lg px-3 py-2" x-text="newUserForm.error"></div>
-                  </template>
-                </div>
-              </template>
-
-              <!-- Bearer API Keys -->
-              <div class="ui-panel p-4 space-y-3">
-                <div class="text-xs font-semibold">Bearer API Keys</div>
-                <template x-if="newKeyForm.createdPlaintext">
-                  <div class="rounded-lg p-3 ui-status-ok text-xs space-y-1">
-                    <div class="font-semibold">New API Key (copy now — shown once):</div>
-                    <div class="font-mono break-all ui-selectable" x-text="newKeyForm.createdPlaintext"></div>
-                  </div>
-                </template>
-                <div class="divide-y divide-subtle border border-subtle rounded-lg overflow-hidden">
-                  <template x-if="apiKeysList.length === 0">
-                    <div class="px-3.5 py-2.5 text-xs text-text-muted">No API keys created yet.</div>
-                  </template>
-                  <template x-for="k in apiKeysList" :key="k.id">
-                    <div class="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
-                      <div class="min-w-0">
-                        <div class="font-medium truncate" x-text="k.name"></div>
-                        <div class="text-text-muted font-mono" x-text="k.key_prefix + '... · ' + k.role"></div>
-                      </div>
-                      <button type="button" class="ui-btn-ghost shrink-0" @click="revokeKey(k)">Revoke</button>
-                    </div>
-                  </template>
-                </div>
-                <form @submit.prevent="submitCreateApiKey()" class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <input type="text" class="ui-input" placeholder="Key label (e.g. Home Assistant)" x-model="newKeyForm.name" required>
-                  <select class="ui-select" x-model="newKeyForm.role" :disabled="!isAdmin">
-                    <option value="viewer">Viewer</option>
-                    <option value="admin" x-show="isAdmin">Admin</option>
-                  </select>
-                  <button type="submit" class="ui-btn-secondary" :disabled="newKeyForm.busy">Create API Key</button>
-                </form>
-              </div>
-            </section>
-
-            <!-- SECTION 3: CAMERAS & PROVIDERS -->
-            <section
-              x-show="filteredSettingsSections.some(s => s.id === 'cameras')"
-              :class="settingsSection === 'cameras' ? 'block' : 'block md:hidden'"
-              class="max-w-3xl space-y-4"
-            >
-              <div class="flex items-center justify-between gap-2">
-                <div>
-                  <h3 class="text-base font-semibold tracking-tight">Cameras &amp; Providers</h3>
-                  <p class="text-xs text-text-secondary">Configure individual cameras, Live Home visibility &amp; TrueCloud sync</p>
-                </div>
-                <template x-if="isAdmin">
-                  <button type="button" class="ui-btn-primary shrink-0" @click="settingsModalOpen = false; openAddCamera('truecloud')">Add Camera</button>
-                </template>
-              </div>
-
-              <div class="ui-list-group">
-                <template x-if="cameras.length === 0">
-                  <div class="ui-row text-xs text-text-muted">No cameras configured yet.</div>
-                </template>
-                <template x-for="cam in cameras" :key="cam.id">
-                  <div class="ui-row flex-wrap">
-                    <div class="min-w-0 flex-1">
-                      <div class="text-xs font-semibold truncate" x-text="cam.name"></div>
-                      <div class="text-xs text-text-secondary truncate" x-text="(cam.network_scope === 'wan_4g' ? '4G' : 'LAN') + ' · ' + (cam.default_stream === 0 ? 'HD' : 'SD') + ' · ' + (isWidgetVisible(cam.id) ? 'Shown' : 'Hidden')"></div>
-                    </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                      <button type="button" class="ui-btn-secondary" @click="settingsModalOpen = false; openCameraSheet(cam, 'nvr')">Configure</button>
-                      <button type="button" class="ui-btn-ghost" @click="settingsModalOpen = false; openCameraSheet(cam, 'hardware')">Hardware</button>
-                    </div>
-                  </div>
-                </template>
-              </div>
-
-              <template x-if="isAdmin && providerAccounts.length > 0">
-                <div class="ui-panel p-4 space-y-2.5">
-                  <div class="text-xs font-semibold">Linked Provider Accounts</div>
-                  <div class="divide-y divide-subtle border border-subtle rounded-lg overflow-hidden">
-                    <template x-for="acc in providerAccounts" :key="acc.id">
-                      <div class="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div class="min-w-0">
-                          <div class="font-medium truncate" x-text="acc.display_name + ' (' + acc.account_label + ')'"></div>
-                          <div class="text-text-muted tabular-nums" x-text="'Last sync: ' + (acc.last_sync_at || 'never')"></div>
-                        </div>
-                        <div class="flex items-center gap-1.5">
-                          <template x-if="acc.has_saved_credentials">
-                            <button type="button" class="ui-btn-secondary" @click="resyncProvider(acc)">Re-sync</button>
-                          </template>
-                          <button type="button" class="ui-btn-ghost" @click="deleteProvider(acc)">Remove</button>
-                        </div>
-                      </div>
-                    </template>
-                  </div>
-                </div>
-              </template>
-            </section>
-
-            <!-- SECTION 4: RECORDING & RETENTION -->
-            <section
-              x-show="filteredSettingsSections.some(s => s.id === 'recording')"
-              :class="settingsSection === 'recording' ? 'block' : 'block md:hidden'"
-              class="max-w-3xl space-y-4"
-            >
-              <div>
-                <h3 class="text-base font-semibold tracking-tight">Recording &amp; Retention</h3>
-                <p class="text-xs text-text-secondary">Crash-safe fMP4 segment length, rolling retention window &amp; locked-clip quota</p>
-              </div>
-              <div class="ui-list-group">
-                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
-                  <div class="min-w-0">
-                    <label class="text-xs font-medium">Segment Duration (Seconds)</label>
-                    <div class="text-xs text-text-secondary">Valid range: 30s to 3600s (default 180s)</div>
-                  </div>
-                  <input type="number" min="30" max="3600" class="ui-input ui-row-control tabular-nums" x-model.number="settingsForm.segment_sec" :disabled="!isAdmin">
-                </div>
-                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
-                  <div class="min-w-0">
-                    <label class="text-xs font-medium">Rolling Retention (Days)</label>
-                    <div class="text-xs text-text-secondary">Valid range: 1 to 365 days</div>
-                  </div>
-                  <input type="number" min="1" max="365" class="ui-input ui-row-control tabular-nums" x-model.number="settingsForm.retention_days" :disabled="!isAdmin">
-                </div>
-                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
-                  <label class="text-xs font-medium">Max Storage Cap (GB)</label>
-                  <input type="number" min="1" step="1" class="ui-input ui-row-control tabular-nums" x-model.number="settingsForm.max_storage_gb" :disabled="!isAdmin">
-                </div>
-                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
-                  <label class="text-xs font-medium">Min Free Disk Floor (GB)</label>
-                  <input type="number" min="1" step="0.5" class="ui-input ui-row-control tabular-nums" x-model.number="settingsForm.min_free_disk_gb" :disabled="!isAdmin">
-                </div>
-                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
-                  <label class="text-xs font-medium">Locked Clip Quota Policy</label>
-                  <select class="ui-select ui-row-control" x-model="settingsForm.lock_quota_policy" :disabled="!isAdmin">
-                    <template x-for="lp in C.LOCK_QUOTA_POLICIES" :key="lp.id">
-                      <option :value="lp.id" x-text="lp.label"></option>
-                    </template>
-                  </select>
-                </div>
-              </div>
-              <template x-if="isAdmin">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <button type="button" class="ui-btn-secondary" :disabled="reconcileBusy" @click="runStorageReconcile()" x-text="reconcileBusy ? 'Reconciling...' : 'Run Reconcile Now'"></button>
-                  <button type="button" class="ui-btn-primary" :disabled="settingsBusy" @click="saveGlobalSettings()">Save Recording Policy</button>
-                </div>
-              </template>
-            </section>
-
-            <!-- SECTION 5: USB STORAGE & ALERTS -->
-            <section
-              x-show="filteredSettingsSections.some(s => s.id === 'storage_alerts')"
-              :class="settingsSection === 'storage_alerts' ? 'block' : 'block md:hidden'"
-              class="max-w-3xl space-y-4"
-            >
-              <div>
-                <h3 class="text-base font-semibold tracking-tight">USB Storage &amp; Alerts</h3>
-                <p class="text-xs text-text-secondary">USB mount safety guard, encrypted webhook alerts &amp; advanced IPCam RPC gate</p>
-              </div>
-
-              <div class="ui-list-group">
-                <div class="ui-row">
-                  <span class="text-xs font-medium">USB Storage (/storage)</span>
-                  <span class="ui-tag tabular-nums" :class="health.storage_healthy ? 'ui-status-ok' : 'ui-status-warn'" x-text="health.storage_healthy ? ((health.storage_fs_type || 'mounted') + ' · ' + storageFreeLabel) : health.storage_reason"></span>
-                </div>
-                <div class="ui-row">
-                  <div class="min-w-0">
-                    <div class="text-xs font-medium">Enable Advanced Raw IPCam RPC</div>
-                    <div class="text-xs text-text-secondary">Unlocks the collapsed raw JSON inspector in Camera Hardware settings</div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    class="ui-switch"
-                    :disabled="!isAdmin"
-                    :aria-checked="settingsForm.enable_raw_rpc"
-                    :data-checked="settingsForm.enable_raw_rpc"
-                    @click="settingsForm.enable_raw_rpc = !settingsForm.enable_raw_rpc; saveGlobalSettings({ enable_raw_rpc: settingsForm.enable_raw_rpc })"
-                  ><span class="ui-switch-thumb"></span></button>
-                </div>
-              </div>
-
-              <div class="ui-panel p-4 space-y-3">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-xs font-semibold">Webhook Alerts</span>
-                  <span class="text-xs text-text-secondary font-mono truncate" x-text="globalSettings.webhook_url_masked || 'Not configured'"></span>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <select class="ui-select" x-model="settingsForm.webhook_kind" :disabled="!isAdmin">
-                    <template x-for="wk in C.WEBHOOK_KINDS" :key="wk.id">
-                      <option :value="wk.id" x-text="wk.label"></option>
-                    </template>
-                  </select>
-                  <input type="url" class="ui-input sm:col-span-2 ui-selectable" placeholder="https://ntfy.sh/your-topic (encrypted at rest)" x-model="settingsForm.webhook_url" :disabled="!isAdmin">
-                </div>
-                <template x-if="isAdmin">
-                  <div class="flex flex-wrap items-center justify-between gap-2">
-                    <div class="flex items-center gap-2">
-                      <button type="button" class="ui-btn-secondary" :disabled="webhookTestBusy" @click="sendTestWebhook()" x-text="webhookTestBusy ? 'Testing...' : 'Send Test Webhook'"></button>
-                      <button type="button" class="ui-btn-ghost" x-show="globalSettings.webhook_url_masked" @click="clearWebhookConfig()">Clear</button>
-                    </div>
-                    <button type="button" class="ui-btn-primary" :disabled="settingsBusy" @click="saveGlobalSettings()">Save Webhook</button>
-                  </div>
-                </template>
-              </div>
-            </section>
-
-            <!-- SECTION 6: DIAGNOSTICS & ABOUT -->
-            <section
-              x-show="filteredSettingsSections.some(s => s.id === 'diagnostics')"
-              :class="settingsSection === 'diagnostics' ? 'block' : 'block md:hidden'"
-              class="max-w-3xl space-y-4"
-            >
-              <div>
-                <h3 class="text-base font-semibold tracking-tight">Diagnostics &amp; About</h3>
-                <p class="text-xs text-text-secondary">Sanitized configuration backup, runtime version &amp; license</p>
-              </div>
-              <div class="ui-list-group">
-                <div class="ui-row flex-wrap">
+                <template x-if="isAdmin && providerAccounts.length > 0">
                   <div>
-                    <div class="text-xs font-medium">Export Configuration JSON</div>
-                    <div class="text-xs text-text-secondary">Downloads global policies, cameras &amp; live layout (zero secrets included)</div>
+                    <div class="ui-group-title">Linked accounts</div>
+                    <div class="ui-group">
+                      <template x-for="acc in providerAccounts" :key="acc.id">
+                        <div class="ui-row flex-wrap">
+                          <div class="min-w-0 flex-1">
+                            <div class="ui-row__label truncate" x-text="acc.display_name"></div>
+                            <div class="ui-row__caption tabular-nums truncate" x-text="maskProviderAccountLabel(acc.account_label) + ' · ' + formatRelativeSyncTime(acc.last_sync_at)"></div>
+                          </div>
+                          <div class="flex items-center gap-2 shrink-0">
+                            <template x-if="acc.has_saved_credentials">
+                              <button type="button" class="ui-btn-secondary" @click="resyncProvider(acc)">Sync now</button>
+                            </template>
+                            <button type="button" class="ui-btn-ghost" @click="openSettingsSubDialog('unlinkProvider', acc)">Unlink...</button>
+                          </div>
+                        </div>
+                      </template>
+                    </div>
                   </div>
-                  <button type="button" class="ui-btn-secondary" @click="exportConfigJson()">Export JSON</button>
+                </template>
+              </section>
+
+              <!-- ============================================================ -->
+              <!-- SECTION 3: RECORDING & STORAGE (Deferred Save)               -->
+              <!-- ============================================================ -->
+              <section x-show="settingsSection === 'recording'" class="space-y-5">
+                <h3 class="ui-panel-title">Recording &amp; Storage</h3>
+
+                <div>
+                  <div class="ui-group-title">Storage</div>
+                  <div class="ui-group">
+                    <div class="ui-group-block space-y-2.5">
+                      <div class="flex items-center justify-between gap-3">
+                        <span class="ui-row__label">Storage drive</span>
+                        <span
+                          class="text-xs font-medium tabular-nums"
+                          :class="health.storage_healthy ? 'text-text-secondary' : 'text-status-warn'"
+                          x-text="health.storage_healthy ? (health.storage_fs_type || 'Mounted') : (health.storage_reason || 'Unavailable')"
+                        ></span>
+                      </div>
+                      <template x-if="settingsStorageUsedPct !== null">
+                        <div class="w-full bg-inset" style="height: 6px; border-radius: 9999px; overflow: hidden;">
+                          <div
+                            :style="'height: 100%; border-radius: 9999px; transition: width 200ms ease; width: ' + settingsStorageUsedPct + '%; background-color: ' + (settingsStorageUsedPct >= 90 ? 'rgb(var(--rgb-status-warn))' : 'rgb(var(--rgb-accent))')"
+                          ></div>
+                        </div>
+                      </template>
+                      <div class="ui-row__caption tabular-nums" x-text="settingsStorageUsageLabel"></div>
+                    </div>
+
+                    <template x-if="isAdmin">
+                      <div class="ui-row">
+                        <div class="min-w-0 flex-1">
+                          <div class="ui-row__label">Index check</div>
+                          <div class="ui-row__caption">Scan storage files and repair missing recording entries.</div>
+                        </div>
+                        <button
+                          type="button"
+                          class="ui-btn-secondary shrink-0"
+                          :disabled="reconcileBusy"
+                          @click="runStorageReconcile()"
+                          x-text="reconcileBusy ? 'Reconciling...' : 'Run Reconcile Now'"
+                        ></button>
+                      </div>
+                    </template>
+                  </div>
                 </div>
-                <div class="ui-row">
-                  <span class="text-xs font-medium">NVR Forge Version</span>
-                  <span class="text-xs text-text-secondary tabular-nums" x-text="'v' + health.version"></span>
+
+                <div>
+                  <div class="ui-group-title">Recording policy</div>
+                  <div class="ui-group">
+                    <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                      <div class="min-w-0">
+                        <label for="rec-segment-sec" class="ui-row__label">Segment length (seconds)</label>
+                        <div class="ui-row__caption">30 to 3600 seconds.</div>
+                      </div>
+                      <input id="rec-segment-sec" type="number" min="30" max="3600" class="ui-input ui-row-control tabular-nums" x-model.number="settingsRecDraft.segment_sec" :disabled="!isAdmin">
+                    </div>
+
+                    <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                      <div class="min-w-0">
+                        <label for="rec-retention-days" class="ui-row__label">Keep recordings for (days)</label>
+                        <div class="ui-row__caption">1 to 365 days.</div>
+                      </div>
+                      <input id="rec-retention-days" type="number" min="1" max="365" class="ui-input ui-row-control tabular-nums" x-model.number="settingsRecDraft.retention_days" :disabled="!isAdmin">
+                    </div>
+
+                    <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                      <label for="rec-max-storage" class="ui-row__label shrink-0">Storage limit (GB)</label>
+                      <input id="rec-max-storage" type="number" min="1" step="1" class="ui-input ui-row-control tabular-nums" x-model.number="settingsRecDraft.max_storage_gb" :disabled="!isAdmin">
+                    </div>
+
+                    <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                      <label for="rec-free-floor" class="ui-row__label shrink-0">Always keep free (GB)</label>
+                      <input id="rec-free-floor" type="number" min="1" step="0.5" class="ui-input ui-row-control tabular-nums" x-model.number="settingsRecDraft.min_free_disk_gb" :disabled="!isAdmin">
+                    </div>
+
+                    <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                      <div class="min-w-0">
+                        <label for="rec-lock-policy" class="ui-row__label">When limit is reached</label>
+                        <template x-if="settingsRecDraft.lock_quota_policy === 'oldest_locked_override'">
+                          <div class="ui-row__caption" x-text="settingsLockedPreview"></div>
+                        </template>
+                      </div>
+                      <select id="rec-lock-policy" class="ui-select ui-row-control" x-model="settingsRecDraft.lock_quota_policy" :disabled="!isAdmin">
+                        <template x-for="lp in C.LOCK_QUOTA_POLICIES" :key="lp.id">
+                          <option :value="lp.id" x-text="lp.label"></option>
+                        </template>
+                      </select>
+                    </div>
+                  </div>
+
+                  <template x-if="settingsRecValidationError">
+                    <div class="text-xs ui-status-error rounded-lg px-3 py-2 mt-1" x-text="settingsRecValidationError"></div>
+                  </template>
+                  <template x-if="!settingsRecValidationError && settingsRetentionEstimate">
+                    <p class="ui-group-footer tabular-nums" x-text="settingsRetentionEstimate.summaryLine"></p>
+                  </template>
                 </div>
-                <div class="ui-row">
-                  <span class="text-xs font-medium">License &amp; Architecture</span>
-                  <span class="text-xs text-text-secondary">MIT · Self-hosted Local NVR</span>
+              </section>
+
+              <!-- ============================================================ -->
+              <!-- SECTION 4: NOTIFICATIONS (Deferred Save, Write-Only Secret)  -->
+              <!-- ============================================================ -->
+              <section x-show="settingsSection === 'notifications'" class="space-y-5">
+                <h3 class="ui-panel-title">Notifications</h3>
+
+                <div>
+                  <div class="ui-group-title">Webhook</div>
+                  <div class="ui-group">
+                    <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                      <label for="notif-webhook-kind" class="ui-row__label shrink-0">Service</label>
+                      <select id="notif-webhook-kind" class="ui-select ui-row-control" x-model="settingsNotifDraft.webhook_kind" :disabled="!isAdmin">
+                        <template x-for="wk in C.WEBHOOK_KINDS" :key="wk.id">
+                          <option :value="wk.id" x-text="wk.label"></option>
+                        </template>
+                      </select>
+                    </div>
+
+                    <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                      <div class="min-w-0">
+                        <label for="notif-webhook-url" class="ui-row__label">Endpoint URL</label>
+                        <div class="ui-row__caption">Stored encrypted. Shown masked once saved.</div>
+                      </div>
+                      <div class="flex items-center gap-2 min-w-0">
+                        <template x-if="globalSettings.webhook_url_masked && !settingsNotifDraft.replacing">
+                          <div class="flex items-center gap-2 min-w-0">
+                            <span class="text-xs font-mono text-text-secondary truncate" x-text="globalSettings.webhook_url_masked"></span>
+                            <template x-if="isAdmin">
+                              <button type="button" class="ui-btn-secondary shrink-0" @click="settingsNotifDraft.replacing = true">Replace</button>
+                            </template>
+                            <template x-if="isAdmin">
+                              <button type="button" class="ui-btn-ghost shrink-0" @click="clearWebhookConfig()">Clear</button>
+                            </template>
+                          </div>
+                        </template>
+                        <template x-if="!globalSettings.webhook_url_masked || settingsNotifDraft.replacing">
+                          <div class="flex items-center gap-2 w-full sm:w-auto">
+                            <input
+                              id="notif-webhook-url"
+                              type="url"
+                              class="ui-input ui-row-control ui-selectable"
+                              :placeholder="webhookUrlPlaceholder"
+                              x-model="settingsNotifDraft.webhook_url"
+                              :disabled="!isAdmin"
+                            >
+                            <template x-if="globalSettings.webhook_url_masked && settingsNotifDraft.replacing">
+                              <button
+                                type="button"
+                                class="ui-btn-ghost shrink-0"
+                                @click="settingsNotifDraft.replacing = false; settingsNotifDraft.webhook_url = ''"
+                              >Cancel</button>
+                            </template>
+                          </div>
+                        </template>
+                      </div>
+                    </div>
+
+                    <template x-if="isAdmin">
+                      <div class="ui-row">
+                        <div class="min-w-0 flex-1">
+                          <div class="ui-row__label">Test delivery</div>
+                          <div class="ui-row__caption" x-text="webhookLastTestLabel || 'Sends a sample alert to the saved endpoint.'"></div>
+                        </div>
+                        <button
+                          type="button"
+                          class="ui-btn-secondary shrink-0"
+                          :disabled="webhookTestBusy || !globalSettings.webhook_url_masked || settingsDirty.notifications"
+                          @click="sendTestWebhook()"
+                          x-text="webhookTestBusy ? 'Sending...' : 'Send test'"
+                        ></button>
+                      </div>
+                    </template>
+                  </div>
+                  <template x-if="settingsNotifValidationError">
+                    <div class="text-xs ui-status-error rounded-lg px-3 py-2 mt-1" x-text="settingsNotifValidationError"></div>
+                  </template>
+                </div>
+              </section>
+
+              <!-- ============================================================ -->
+              <!-- SECTION 5: USERS & ACCESS (Real Accounts + Bearer API Keys)  -->
+              <!-- ============================================================ -->
+              <section x-show="settingsSection === 'access'" class="space-y-5">
+                <h3 class="ui-panel-title">Users &amp; Access</h3>
+
+                <div>
+                  <div class="ui-group">
+                    <div class="ui-row">
+                      <span class="ui-row__label">Signed in as</span>
+                      <span class="ui-row__value capitalize" x-text="(authStatus.username || 'local') + ' · ' + (authStatus.role || 'viewer')"></span>
+                    </div>
+                  </div>
+                </div>
+
+                <template x-if="isAdmin">
+                  <div>
+                    <div class="ui-group-header">
+                      <div class="ui-group-title">Users</div>
+                      <button type="button" class="ui-link-btn" @click="openSettingsSubDialog('addUser')">+ Add user</button>
+                    </div>
+                    <div class="ui-group">
+                      <template x-for="u in usersList" :key="u.id">
+                        <div class="ui-row">
+                          <div class="min-w-0 flex-1">
+                            <div class="ui-row__label truncate" x-text="u.username"></div>
+                            <div class="ui-row__caption capitalize" x-text="u.role"></div>
+                          </div>
+                          <button
+                            type="button"
+                            class="ui-btn-ghost shrink-0"
+                            :disabled="u.username === authStatus.username || (u.role === 'admin' && settingsAdminCount <= 1)"
+                            :title="u.username === authStatus.username ? 'Cannot remove your own account' : (u.role === 'admin' && settingsAdminCount <= 1 ? 'At least one admin is required' : 'Remove user')"
+                            @click="openSettingsSubDialog('removeUser', u)"
+                          >Remove</button>
+                        </div>
+                      </template>
+                    </div>
+                  </div>
+                </template>
+
+                <div>
+                  <div class="ui-group-header">
+                    <div class="ui-group-title">API keys</div>
+                    <button type="button" class="ui-link-btn" @click="openSettingsSubDialog('createKey')">+ Create key</button>
+                  </div>
+                  <div class="ui-group">
+                    <template x-if="apiKeysList.length === 0">
+                      <div class="ui-row text-xs text-text-muted">No API keys created yet.</div>
+                    </template>
+                    <template x-for="k in apiKeysList" :key="k.id">
+                      <div class="ui-row">
+                        <div class="min-w-0 flex-1">
+                          <div class="ui-row__label truncate" x-text="k.name"></div>
+                          <div class="ui-row__caption font-mono truncate" x-text="k.key_prefix + '... · ' + k.role"></div>
+                        </div>
+                        <button type="button" class="ui-btn-ghost shrink-0" @click="revokeKey(k)">Revoke</button>
+                      </div>
+                    </template>
+                  </div>
+                </div>
+              </section>
+
+              <!-- ============================================================ -->
+              <!-- SECTION 6: DIAGNOSTICS (Health, Secret-Free Export, Advanced)-->
+              <!-- ============================================================ -->
+              <section x-show="settingsSection === 'diagnostics'" class="space-y-5">
+                <h3 class="ui-panel-title">Diagnostics</h3>
+
+                <div>
+                  <div class="ui-group-title">System</div>
+                  <div class="ui-group">
+                    <div class="ui-row">
+                      <span class="ui-row__label">Status</span>
+                      <span class="ui-row__value" x-text="settingsHealthSummary"></span>
+                    </div>
+                    <div class="ui-row flex-wrap">
+                      <div class="min-w-0 flex-1">
+                        <div class="ui-row__label">Export settings</div>
+                        <div class="ui-row__caption">Policies, cameras, and layout. Secrets and webhook URLs are excluded.</div>
+                      </div>
+                      <button type="button" class="ui-btn-secondary shrink-0" @click="exportConfigJson()">Export JSON</button>
+                    </div>
+                    <div class="ui-row">
+                      <span class="ui-row__label">Version</span>
+                      <span class="ui-row__value tabular-nums" x-text="'v' + health.version"></span>
+                    </div>
+                    <div class="ui-row">
+                      <span class="ui-row__label">License</span>
+                      <span class="ui-row__value">MIT · Self-hosted Local NVR</span>
+                    </div>
+                  </div>
+                </div>
+
+                <template x-if="isAdmin">
+                  <div class="space-y-2">
+                    <button
+                      type="button"
+                      class="ui-disclosure-btn"
+                      :aria-expanded="String(settingsAdvancedOpen)"
+                      aria-controls="settings-advanced-panel"
+                      @click="settingsAdvancedOpen = !settingsAdvancedOpen"
+                    >
+                      <svg class="w-3.5 h-3.5 ui-disclosure-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                      <span>Advanced</span>
+                    </button>
+
+                    <div id="settings-advanced-panel" x-show="settingsAdvancedOpen">
+                      <div class="ui-group">
+                        <div class="ui-row" :data-warn="settingsForm.enable_raw_rpc">
+                          <div class="min-w-0 flex-1">
+                            <div id="lbl-raw-rpc" class="ui-row__label">Allowlisted camera command inspector</div>
+                            <div class="ui-row__caption">Shows a read-only JSON inspector inside Camera Hardware settings.</div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            class="ui-switch shrink-0"
+                            aria-labelledby="lbl-raw-rpc"
+                            :aria-checked="String(settingsForm.enable_raw_rpc)"
+                            :data-checked="settingsForm.enable_raw_rpc"
+                            @click="toggleRawRpcSetting()"
+                          ><span class="ui-switch-thumb"></span></button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </template>
+              </section>
+            </div>
+
+            <!-- Sticky Save Bar inside Scroll Container (Zero Field Overlap) -->
+            <div class="ui-savebar" x-show="isAdmin && settingsDirty[settingsSection]">
+              <div class="ui-savebar-inner">
+                <span class="text-xs text-text-secondary">Unsaved changes</span>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    class="ui-btn-ghost"
+                    :disabled="settingsBusy"
+                    @click="discardSettingsSection(settingsSection)"
+                  >Discard</button>
+                  <button
+                    type="button"
+                    class="ui-btn-primary"
+                    :disabled="settingsBusy || Boolean(settingsCurrentSectionError)"
+                    @click="saveSettingsSection(settingsSection)"
+                    x-text="settingsBusy ? 'Saving...' : 'Save'"
+                  ></button>
                 </div>
               </div>
-            </section>
+            </div>
           </div>
         </div>
       </div>
     </div>
   </template>
+
+  <!-- VIEW 5 SUB-DIALOGS (Unsaved Guard, Add/Remove User, Create API Key, Unlink Provider, Raw RPC Confirm) -->
+  <template x-if="settingsSubDialog !== null">
+    <div class="ui-modal-backdrop" @click.self="closeSettingsSubDialog()">
+      <div class="ui-modal-panel ui-modal-sm ui-modal-glass p-5 space-y-4" role="dialog" aria-modal="true">
+
+        <!-- Unsaved Changes Guard -->
+        <template x-if="settingsSubDialog === 'unsaved'">
+          <div class="space-y-4">
+            <div class="space-y-1">
+              <h3 class="text-sm font-semibold">Unsaved changes</h3>
+              <p class="text-xs text-text-secondary" x-text="'Save changes in ' + settingsDirtyLabel + ' before closing?'"></p>
+            </div>
+            <template x-if="settingsAnySectionError">
+              <div class="text-xs ui-status-error rounded-lg px-3 py-2" x-text="settingsAnySectionError"></div>
+            </template>
+            <div class="flex items-center justify-end gap-2">
+              <button type="button" class="ui-btn-ghost" @click="closeSettingsSubDialog()">Cancel</button>
+              <button type="button" class="ui-btn-secondary" @click="discardAllSettingsAndClose()">Discard</button>
+              <button
+                type="button"
+                class="ui-btn-primary"
+                :disabled="settingsBusy || Boolean(settingsAnySectionError)"
+                @click="saveAllSettingsAndClose()"
+                x-text="settingsBusy ? 'Saving...' : 'Save'"
+              ></button>
+            </div>
+          </div>
+        </template>
+
+        <!-- Add User Sub-Dialog -->
+        <template x-if="settingsSubDialog === 'addUser'">
+          <form @submit.prevent="submitCreateUser()" class="space-y-4">
+            <h3 class="text-sm font-semibold">Add user</h3>
+            <div class="space-y-3">
+              <div class="space-y-1">
+                <label for="new-user-name" class="text-xs font-medium">Username</label>
+                <input id="new-user-name" type="text" class="ui-input w-full" placeholder="Username" x-model="newUserForm.username" required minlength="3" autocomplete="off">
+              </div>
+              <div class="space-y-1">
+                <label for="new-user-pass" class="text-xs font-medium">Password</label>
+                <input id="new-user-pass" type="password" class="ui-input w-full" placeholder="8+ characters" x-model="newUserForm.password" required minlength="8" autocomplete="new-password">
+              </div>
+              <div class="space-y-1">
+                <label for="new-user-role" class="text-xs font-medium">Role</label>
+                <select id="new-user-role" class="ui-select w-full" x-model="newUserForm.role">
+                  <option value="viewer">Viewer</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </div>
+              <template x-if="newUserForm.error">
+                <div class="text-xs ui-status-error rounded-lg px-3 py-2" x-text="newUserForm.error"></div>
+              </template>
+            </div>
+            <div class="flex items-center justify-end gap-2">
+              <button type="button" class="ui-btn-ghost" @click="closeSettingsSubDialog()">Cancel</button>
+              <button type="submit" class="ui-btn-primary" :disabled="newUserForm.busy" x-text="newUserForm.busy ? 'Creating...' : 'Create user'"></button>
+            </div>
+          </form>
+        </template>
+
+        <!-- Remove User Confirmation -->
+        <template x-if="settingsSubDialog === 'removeUser' && settingsPendingTarget">
+          <div class="space-y-4">
+            <div class="space-y-1">
+              <h3 class="text-sm font-semibold" x-text="'Remove ' + settingsPendingTarget.username + '?'"></h3>
+              <p class="text-xs text-text-secondary">This user will immediately lose access to NVR Forge.</p>
+            </div>
+            <div class="flex items-center justify-end gap-2">
+              <button type="button" class="ui-btn-ghost" @click="closeSettingsSubDialog()">Cancel</button>
+              <button type="button" class="ui-btn-danger" @click="confirmRemoveUser()">Remove user</button>
+            </div>
+          </div>
+        </template>
+
+        <!-- Create API Key Sub-Dialog -->
+        <template x-if="settingsSubDialog === 'createKey'">
+          <div class="space-y-4">
+            <h3 class="text-sm font-semibold" x-text="newKeyForm.createdPlaintext ? 'API key created' : 'Create API key'"></h3>
+
+            <template x-if="!newKeyForm.createdPlaintext">
+              <form @submit.prevent="submitCreateApiKey()" class="space-y-4">
+                <div class="space-y-3">
+                  <div class="space-y-1">
+                    <label for="new-key-name" class="text-xs font-medium">Label</label>
+                    <input id="new-key-name" type="text" class="ui-input w-full" placeholder="e.g. Home Assistant" x-model="newKeyForm.name" required>
+                  </div>
+                  <div class="space-y-1">
+                    <label for="new-key-role" class="text-xs font-medium">Role</label>
+                    <select id="new-key-role" class="ui-select w-full" x-model="newKeyForm.role" :disabled="!isAdmin">
+                      <option value="viewer">Viewer</option>
+                      <option value="admin" x-show="isAdmin">Admin</option>
+                    </select>
+                  </div>
+                  <template x-if="newKeyForm.error">
+                    <div class="text-xs ui-status-error rounded-lg px-3 py-2" x-text="newKeyForm.error"></div>
+                  </template>
+                </div>
+                <div class="flex items-center justify-end gap-2">
+                  <button type="button" class="ui-btn-ghost" @click="closeSettingsSubDialog()">Cancel</button>
+                  <button type="submit" class="ui-btn-primary" :disabled="newKeyForm.busy" x-text="newKeyForm.busy ? 'Creating...' : 'Create key'"></button>
+                </div>
+              </form>
+            </template>
+
+            <template x-if="newKeyForm.createdPlaintext">
+              <div class="space-y-4">
+                <p class="text-xs text-text-secondary">Copy this key now. It is shown once and cannot be retrieved again.</p>
+                <div class="rounded-lg p-3 ui-status-ok text-xs font-mono break-all ui-selectable" x-text="newKeyForm.createdPlaintext"></div>
+                <div class="flex items-center justify-end gap-2">
+                  <button type="button" class="ui-btn-secondary" @click="copyPlaintextSecret(newKeyForm.createdPlaintext)">Copy key</button>
+                  <button type="button" class="ui-btn-primary" @click="closeSettingsSubDialog()">Done</button>
+                </div>
+              </div>
+            </template>
+          </div>
+        </template>
+
+        <!-- Unlink Provider Account Confirmation -->
+        <template x-if="settingsSubDialog === 'unlinkProvider' && settingsPendingTarget">
+          <div class="space-y-4">
+            <div class="space-y-1">
+              <h3 class="text-sm font-semibold" x-text="'Unlink ' + settingsPendingTarget.display_name + '?'"></h3>
+              <p class="text-xs text-text-secondary">Saved provider credentials will be removed. Already imported cameras remain configured in NVR Forge.</p>
+            </div>
+            <div class="flex items-center justify-end gap-2">
+              <button type="button" class="ui-btn-ghost" @click="closeSettingsSubDialog()">Cancel</button>
+              <button type="button" class="ui-btn-danger" @click="confirmUnlinkProvider()">Unlink</button>
+            </div>
+          </div>
+        </template>
+
+        <!-- Raw RPC Inspector Confirmation -->
+        <template x-if="settingsSubDialog === 'confirmRpc'">
+          <div class="space-y-4">
+            <div class="space-y-1">
+              <h3 class="text-sm font-semibold">Enable camera command inspector?</h3>
+              <p class="text-xs text-text-secondary">Unlocks a read-only allowlisted JSON inspector inside Camera Hardware settings for diagnostics.</p>
+            </div>
+            <div class="flex items-center justify-end gap-2">
+              <button type="button" class="ui-btn-ghost" @click="closeSettingsSubDialog()">Cancel</button>
+              <button type="button" class="ui-btn-primary" @click="confirmEnableRawRpc()">Enable</button>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
+  </template>
+
+  <!-- REUSABLE TOP-LAYER SEARCHABLE TIMEZONE POPOVER (Shared by System Settings & Camera Settings) -->
+  <div id="tz-popover" class="ui-tz-popover" popover="auto" aria-label="Choose timezone">
+    <input
+      id="tz-popover-search"
+      type="search"
+      class="ui-input w-full"
+      placeholder="Search city or region..."
+      aria-label="Search timezones"
+      x-model="tzPopover.search"
+    >
+    <div class="ui-tz-list" role="listbox" aria-label="Timezones">
+      <template x-for="opt in filteredTzPopoverOptions" :key="opt.value">
+        <button
+          type="button"
+          class="ui-tz-option tabular-nums"
+          role="option"
+          :aria-selected="String(tzPopoverSelectedValue === opt.value)"
+          @click="selectTzPopoverValue(opt.value)"
+        >
+          <span class="truncate" x-text="opt.label"></span>
+          <svg x-show="tzPopoverSelectedValue === opt.value" class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+        </button>
+      </template>
+      <template x-if="filteredTzPopoverOptions.length === 0">
+        <div class="px-2.5 py-3 text-xs text-text-muted">No matching timezones.</div>
+      </template>
+    </div>
+  </div>
 
   <!-- NON-BLOCKING TOAST STACK WITH [UNDO] -->
   <div class="fixed right-3 left-3 md:left-auto md:w-96 bottom-20 md:bottom-6 z-50 space-y-2 pointer-events-none">

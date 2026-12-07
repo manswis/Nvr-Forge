@@ -426,3 +426,7 @@ class VodService:
                 self._leases.release(lease)
             output_path.unlink(missing_ok=True)
             raise
+
+    def storage_usage_summary(self) -> tuple[int, int]:
+        """Return ``(total_recording_bytes, locked_recording_bytes)`` from indexed clips."""
+        return self._recording_repo.total_bytes_summary()
