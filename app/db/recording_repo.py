@@ -6,6 +6,7 @@ Architectural Layer: Persistence Infrastructure.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 
 from app.db.database import SqliteDatabase
 from app.domain.errors import ValidationError
@@ -94,6 +95,81 @@ class SqliteRecordingRepository:
         with self._db.transaction() as tx:
             rows = tx.execute(sql, (camera_id, start_utc, end_utc)).fetchall()
         return [_row_to_clip(r) for r in rows]
+
+    def summarize_in_range(
+        self,
+        camera_id: str,
+        start_utc: str,
+        end_utc: str,
+        locked_only: bool = False,
+    ) -> tuple[int, int, float]:
+        """Return SQL aggregate ``(count, bytes, duration_sec)`` in ``[start, end)``."""
+        lock_clause = " AND is_locked = 1" if locked_only else ""
+        sql = f"""
+        SELECT
+            COUNT(*) AS clip_count,
+            COALESCE(SUM(size_bytes), 0) AS total_bytes,
+            COALESCE(SUM(duration_sec), 0.0) AS total_duration_sec
+        FROM recordings
+        WHERE camera_id = ? AND end_utc > ? AND start_utc < ?{lock_clause};
+        """
+        with self._db.transaction() as tx:
+            row = tx.execute(sql, (camera_id, start_utc, end_utc)).fetchone()
+        return int(row["clip_count"]), int(row["total_bytes"]), float(row["total_duration_sec"])
+
+    def list_in_range_for_cameras(
+        self,
+        camera_ids: Sequence[str],
+        start_utc: str,
+        end_utc: str,
+    ) -> dict[str, list[RecordingClip]]:
+        """Batch-fetch clips strictly overlapping ``[start_utc, end_utc)`` in one SQL query."""
+        unique_ids = list(dict.fromkeys(camera_ids))
+        grouped: dict[str, list[RecordingClip]] = {cid: [] for cid in unique_ids}
+        if not unique_ids:
+            return grouped
+        placeholders = ",".join("?" for _ in unique_ids)
+        sql = f"""
+        SELECT * FROM recordings
+        WHERE camera_id IN ({placeholders}) AND end_utc > ? AND start_utc < ?
+        ORDER BY camera_id ASC, start_utc ASC;
+        """
+        params: tuple[str, ...] = (*unique_ids, start_utc, end_utc)
+        with self._db.transaction() as tx:
+            rows = tx.execute(sql, params).fetchall()
+        for row in rows:
+            clip = _row_to_clip(row)
+            grouped[clip.camera_id].append(clip)
+        return grouped
+
+    def list_intervals_in_range(
+        self,
+        camera_ids: Sequence[str] | None,
+        start_utc: str,
+        end_utc: str,
+    ) -> list[tuple[str, str]]:
+        """Return lightweight ``(start_utc, end_utc)`` pairs overlapping ``[start_utc, end_utc)``."""
+        if camera_ids is not None:
+            unique_ids = list(dict.fromkeys(camera_ids))
+            if not unique_ids:
+                return []
+            placeholders = ",".join("?" for _ in unique_ids)
+            sql = f"""
+            SELECT start_utc, end_utc FROM recordings
+            WHERE camera_id IN ({placeholders}) AND end_utc > ? AND start_utc < ?
+            ORDER BY start_utc ASC;
+            """
+            params: tuple[str, ...] = (*unique_ids, start_utc, end_utc)
+        else:
+            sql = """
+            SELECT start_utc, end_utc FROM recordings
+            WHERE end_utc > ? AND start_utc < ?
+            ORDER BY start_utc ASC;
+            """
+            params = (start_utc, end_utc)
+        with self._db.transaction() as tx:
+            rows = tx.execute(sql, params).fetchall()
+        return [(str(r["start_utc"]), str(r["end_utc"])) for r in rows]
 
     def set_locked(self, clip_id: str, locked: bool) -> bool:
         """Set or clear the lock bit on a clip; returns True if clip existed."""

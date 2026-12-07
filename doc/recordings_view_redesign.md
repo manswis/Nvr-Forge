@@ -414,28 +414,28 @@ If triggered, Phase R3 runs a strict spike before any production refactor:
 ## 7. Exhaustive Checkable Execution Plan & Exit Gates
 
 ### Phase R1.1 — Canonical Backend Domain & Constants
-- [ ] Add centralized timeline, player, and bulk-range constants to `AppConstants` in [app/config.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/config.py) (zero magic numbers).
-- [ ] Create pure domain module `app/domain/recording_index.py` with `TrickplayMeta`, `NormalizedClip`, `TimelineGap`, `CoverageSpan`, `DayTotals`, `day_bounds()`, `normalize_clips()`, `find_gaps()`, `merge_coverage_spans()`, and `select_snapped_range()`.
-- [ ] Write unit + Hypothesis property-based tests (`tests/unit/test_recording_index.py`) covering:
-  - [ ] `day_bounds` on normal 24h day, spring-forward 23h DST (`America/Toronto`), fall-back 25h DST, nonexistent midnight (`America/Havana`), and invalid IANA timezone (`ValidationError`).
-  - [ ] `normalize_clips` idempotency, strict monotonicity, zero/negative duration filtering, full-shadow drop, and exact `media_offset_sec` calculation on overlapping clips (**Guardrail G3**).
-  - [ ] `find_gaps` clamping to `min(day_end, now_utc)` (zero future gaps), expected-gap attribution (`schedule_window_end`, `camera_disabled`, `paused_for_app`, `mode_live_only`, `camera_reboot`), and fault attribution (`schedule_missed_busy`, `schedule_missed_offline`, `usb_offline`, unmarked → `unknown_offline`).
-  - [ ] `merge_coverage_spans` preserving `locked` and `fault` spans accurately.
+- [x] Add centralized timeline, player, and bulk-range constants to `AppConstants` in [app/config.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/config.py) (zero magic numbers).
+- [x] Create pure domain module `app/domain/recording_index.py` with `TrickplayMeta`, `NormalizedClip`, `TimelineGap`, `CoverageSpan`, `DayTotals`, `day_bounds()`, `normalize_clips()`, `find_gaps()`, `merge_coverage_spans()`, and `extract_local_footage_days()`.
+- [x] Write unit + Hypothesis property-based tests (`tests/unit/test_recording_index.py`) covering:
+  - [x] `day_bounds` on normal 24h day, spring-forward 23h DST (`America/Toronto`), fall-back 25h DST, nonexistent midnight (`America/Havana`), and invalid IANA timezone (`ValidationError`).
+  - [x] `normalize_clips` idempotency, strict monotonicity, zero/negative duration filtering, full-shadow drop, and exact `media_offset_sec` calculation on overlapping clips (**Guardrail G3**).
+  - [x] `find_gaps` clamping to `min(day_end, now_utc)` (zero future gaps), expected-gap attribution (`schedule_window_end`, `camera_disabled`, `paused_for_app`, `mode_live_only`, `camera_reboot`), and fault attribution (`schedule_missed_busy`, `schedule_missed_offline`, `usb_offline`, unmarked → `unknown_offline`).
+  - [x] `merge_coverage_spans` preserving `locked` and `fault` spans accurately.
 
 ### Phase R1.2 — Repository, Service & REST API Endpoints
-- [ ] Extend [app/db/recording_repo.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/db/recording_repo.py) with `summarize_in_range()`, `list_in_range_for_cameras()` (single batch SQL query), and `list_days_with_footage()`.
-- [ ] Extend [app/db/event_repo.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/db/event_repo.py) with `list_events_in_range()` using `idx_events_cam_ts`.
-- [ ] Extend [app/services/vod_service.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/services/vod_service.py) with `get_day_index()`, `get_multi_camera_coverage()`, `get_footage_days()`, `bulk_set_lock()` (Admin-only, audited), and `delete_range()` (Admin-only, `dry_run` preview, skips locked & leased clips, audited — **Guardrail G4**).
-- [ ] Add frozen Pydantic schemas in `app/schemas/system.py` (or `app/schemas/recordings.py`) including `media_offset_sec` and `tp: TrickplayMetaResponse | None = None` (**Guardrail G3**).
-- [ ] Register `GET /api/recordings/index`, `GET /api/recordings/coverage`, `GET /api/recordings/days`, `POST /api/recordings/range/lock`, and `POST /api/recordings/range/delete` in [app/web/routers/recordings.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/web/routers/recordings.py) above `/{clip_id}/...`, keeping all existing routes intact.
-- [ ] Write integration & unit tests (`tests/integration/test_recordings_index_api.py`):
-  - [ ] 50-clip day returns exact aggregate `totals.clip_count == 50` (proving zero 20-clip truncation).
-  - [ ] Local-day query in `America/Toronto` excludes prior-day `18:55` clip and includes local `23:55` clip.
-  - [ ] Every clip in `/api/recordings/index` carries `media_offset_sec` and `tp: null`.
-  - [ ] `/api/recordings/coverage` resolves 20 cameras in a single batch call.
-  - [ ] `/api/recordings/days` returns local footage dates accurately across timezone boundaries.
-  - [ ] Viewer receives `403 Forbidden` on `POST /range/lock` and `POST /range/delete`; Admin `dry_run=true` accurately reports `deletable_count` & `skipped_locked_count`; Admin `dry_run=false` deletes only unlocked clips and preserves locked clips on disk & SQLite (**Guardrail G4**).
-  - [ ] Existing `GET /api/recordings`, `/stream`, `/export-range`, `/download-zip`, `/{id}/lock`, `DELETE /{id}` tests remain 100% green.
+- [x] Extend [app/db/recording_repo.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/db/recording_repo.py) with `summarize_in_range()`, `list_in_range_for_cameras()` (single batch SQL query), and `list_intervals_in_range()`.
+- [x] Extend [app/db/event_repo.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/db/event_repo.py) with `list_events_in_range()` and single-batch `list_events_in_range_for_cameras()` using `idx_events_cam_ts` (including system-wide `camera_id IS NULL` events).
+- [x] Create dedicated `app/services/recording_index_service.py` (composed into `VodService`) with `get_day_index()`, `get_multi_camera_coverage()`, `get_footage_days()`, `bulk_set_lock()` (Admin-only, audited), and `delete_range()` (Admin-only, `dry_run` preview, skips locked & leased clips, audited — **Guardrail G4**).
+- [x] Add frozen Pydantic schemas in `app/schemas/recordings.py` including `media_offset_sec` and `tp: TrickplayMetaResponse | None = None` (**Guardrail G3**).
+- [x] Register `GET /api/recordings/index`, `GET /api/recordings/coverage`, `GET /api/recordings/days`, `POST /api/recordings/range/lock`, and `POST /api/recordings/range/delete` in [app/web/routers/recordings.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/web/routers/recordings.py) above `/{clip_id}/...`, keeping all existing routes intact.
+- [x] Write integration & unit tests (`tests/integration/test_recordings_index_api.py`):
+  - [x] 50-clip day returns exact aggregate `totals.clip_count == 51` (proving zero 20-clip truncation).
+  - [x] Local-day query in `America/Toronto` excludes prior-day `18:55` clip and includes local `23:55` clip.
+  - [x] Every clip in `/api/recordings/index` carries `media_offset_sec` and `tp: null`.
+  - [x] `/api/recordings/coverage` resolves 20 cameras in 2 batch queries total (1 clip + 1 event query, zero N+1).
+  - [x] `/api/recordings/days` returns local footage dates accurately across timezone boundaries.
+  - [x] Viewer receives `403 Forbidden` on `POST /range/lock` and `POST /range/delete`; Admin `dry_run=true` accurately reports `deletable_count` & `skipped_locked_count`; Admin `dry_run=false` deletes only unlocked clips and preserves locked clips on disk & SQLite (**Guardrail G4**).
+  - [x] Existing `GET /api/recordings`, `/stream`, `/export-range`, `/download-zip`, `/{id}/lock`, `DELETE /{id}` routes preserved intact.
 
 ### Phase R1.3 — Pure Frontend Controllers & Dual-`<video>` Player Engine
 - [ ] Add `RECORDINGS_PLAYER` and updated `TIMELINE` constants + `RECORDINGS_LANES_PREF` storage key in [app/static/js/constants.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/constants.js).

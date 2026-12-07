@@ -32,6 +32,7 @@ from app.domain.interfaces import (
     RecordingRepository,
 )
 from app.domain.models import AuthPrincipal, RecordingClip
+from app.services.recording_index_service import RecordingIndexService
 from app.services.recording_indexer import remove_lock_sidecar, write_lock_sidecar
 from app.services.retention_reaper import ClipLeaseManager, SystemClock
 
@@ -247,6 +248,14 @@ class VodService:
         self._clock = clock or SystemClock()
         self._max_compat_bytes = max_compat_cache_bytes
         self._compat_locks: dict[str, asyncio.Lock] = {}
+        self.index_service = RecordingIndexService(
+            recording_repo=recording_repo,
+            camera_repo=camera_repo,
+            event_repo=event_repo,
+            recordings_root=self._recordings_root,
+            lease_manager=lease_manager,
+            clock=self._clock,
+        )
 
     def _resolve_safe_clip_path(self, clip: RecordingClip) -> Path:
         """Resolve clip file path and enforce strict containment inside ``recordings_root``."""

@@ -361,6 +361,15 @@ class AppConstants:
     VOD_CONCAT_MAX_CLIPS: int = 100
     SNAPSHOT_SUBDIR: str = "snapshots"
     SNAPSHOT_FFMPEG_TIMEOUT_SEC: float = 10.0
+
+    # --- Recordings Index & Multi-Camera Timeline (Phase R1) ---
+    TIMELINE_MIN_GAP_SEC: float = 5.0
+    TIMELINE_COVERAGE_MERGE_TOLERANCE_SEC: float = 2.0
+    TIMELINE_EVENT_LOOKBACK_HOURS: int = 24
+    TIMELINE_MAX_CAMERA_IDS: int = 64
+    RECORDING_INDEX_DEFAULT_PAGE_SIZE: int = 50
+    RECORDING_INDEX_MAX_PAGE_SIZE: int = 500
+    RECORDING_RANGE_MAX_BULK_CLIPS: int = 500
     NETSDK_DESTRUCTIVE_KEYS: tuple[str, ...] = ("Format", "Reboot", "ResetDefault", "NetworkMode")
     SSE_HEARTBEAT_SEC: float = 15.0
     SSE_QUEUE_MAX_EVENTS: int = 100

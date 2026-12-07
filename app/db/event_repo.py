@@ -5,6 +5,8 @@ Architectural Layer: Persistence Infrastructure.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from app.db.database import SqliteDatabase
 from app.domain.errors import ValidationError
 from app.domain.models import AuditEntry, EventEntry
@@ -55,6 +57,67 @@ class SqliteEventRepository:
             )
             for r in rows
         ]
+
+    def list_events_in_range(
+        self,
+        camera_id: str,
+        start_utc: str,
+        end_utc: str,
+    ) -> list[EventEntry]:
+        """Return chronological camera and system-wide events inside ``[start_utc, end_utc]``."""
+        sql = """
+        SELECT * FROM events
+        WHERE (camera_id = ? OR camera_id IS NULL) AND ts_utc >= ? AND ts_utc <= ?
+        ORDER BY ts_utc ASC, id ASC;
+        """
+        with self._db.transaction() as tx:
+            rows = tx.execute(sql, (camera_id, start_utc, end_utc)).fetchall()
+        return [
+            EventEntry(
+                id=int(r["id"]),
+                ts_utc=str(r["ts_utc"]),
+                camera_id=str(r["camera_id"]) if r["camera_id"] is not None else None,
+                event_type=str(r["event_type"]),
+                detail=str(r["detail"]),
+            )
+            for r in rows
+        ]
+
+    def list_events_in_range_for_cameras(
+        self,
+        camera_ids: Sequence[str],
+        start_utc: str,
+        end_utc: str,
+    ) -> dict[str, list[EventEntry]]:
+        """Batch-fetch camera and system-wide events for multiple cameras in one SQL query."""
+        unique_ids = list(dict.fromkeys(camera_ids))
+        grouped: dict[str, list[EventEntry]] = {cid: [] for cid in unique_ids}
+        if not unique_ids:
+            return grouped
+        placeholders = ",".join("?" for _ in unique_ids)
+        sql = f"""
+        SELECT * FROM events
+        WHERE (camera_id IN ({placeholders}) OR camera_id IS NULL)
+          AND ts_utc >= ? AND ts_utc <= ?
+        ORDER BY ts_utc ASC, id ASC;
+        """
+        params: tuple[str, ...] = (*unique_ids, start_utc, end_utc)
+        with self._db.transaction() as tx:
+            rows = tx.execute(sql, params).fetchall()
+        for r in rows:
+            entry = EventEntry(
+                id=int(r["id"]),
+                ts_utc=str(r["ts_utc"]),
+                camera_id=str(r["camera_id"]) if r["camera_id"] is not None else None,
+                event_type=str(r["event_type"]),
+                detail=str(r["detail"]),
+            )
+            if entry.camera_id is None:
+                for cid in unique_ids:
+                    grouped[cid].append(entry)
+            else:
+                grouped[entry.camera_id].append(entry)
+        return grouped
 
     def append_audit(
         self,

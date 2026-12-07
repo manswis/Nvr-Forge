@@ -14,9 +14,24 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
+from app.schemas.recordings import (
+    CameraCoverageResponse,
+    CoverageSpanResponse,
+    DayIndexResponse,
+    DayTotalsResponse,
+    FootageDaysResponse,
+    MultiCameraCoverageResponse,
+    NormalizedClipResponse,
+    RangeDeleteRequest,
+    RangeDeleteResponse,
+    RangeLockRequest,
+    RangeLockResponse,
+    TimelineGapResponse,
+)
 from app.schemas.system import RecordingResponse
 from app.services.vod_service import iter_file_range, parse_http_byte_range
 from app.services.zip_streamer import stream_zip_files
+from app.web.container import WebAppContainer
 from app.web.dependencies import AdminDep, ContainerDep, PrincipalDep
 
 router = APIRouter(prefix="/api/recordings", tags=["recordings"])
@@ -28,6 +43,166 @@ class LockToggleRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     locked: bool = True
+
+
+async def _active_recording_camera_ids(container: WebAppContainer) -> set[str]:
+    """Best-effort lookup of camera IDs actively writing segments via recorder IPC."""
+    if container.ipc_client is None:
+        return set()
+    try:
+        reply = await container.ipc_client.call("health")
+    except (OSError, TimeoutError):
+        return set()
+    data = reply.get("data")
+    if not reply.get("ok") or not isinstance(data, dict):
+        return set()
+    raw_workers = data.get("workers")
+    if not isinstance(raw_workers, dict):
+        return set()
+    return {
+        str(cid)
+        for cid, entry in raw_workers.items()
+        if isinstance(entry, dict) and bool(entry.get("mediamtx_recording", False))
+    }
+
+
+@router.get("/index", response_model=DayIndexResponse)
+async def get_recordings_index(
+    camera_id: str,
+    date: str,
+    container: ContainerDep,
+    _actor: PrincipalDep,
+    tz: str = Query(default="UTC"),
+    locked_only: bool = False,
+    page: int | None = Query(default=None),
+    page_size: int | None = Query(default=None),
+) -> DayIndexResponse:
+    """Return canonical local-day clips (with ``media_offset_sec`` & ``tp``), totals, and gaps."""
+    res = container.vod_service.index_service.get_day_index(
+        camera_id=camera_id,
+        date_str=date,
+        tz_name=tz,
+        locked_only=locked_only,
+        page=page,
+        page_size=page_size,
+    )
+    return DayIndexResponse(
+        camera_id=res.camera_id,
+        date=res.date,
+        tz=res.tz,
+        day_start_utc=res.day_start_utc,
+        day_end_utc=res.day_end_utc,
+        now_utc=res.now_utc,
+        totals=DayTotalsResponse.from_domain(res.totals),
+        clips=[NormalizedClipResponse.from_domain(c) for c in res.clips],
+        gaps=[TimelineGapResponse.from_domain(g) for g in res.gaps],
+    )
+
+
+@router.get("/coverage", response_model=MultiCameraCoverageResponse)
+async def get_recordings_coverage(
+    camera_ids: str,
+    date: str,
+    container: ContainerDep,
+    _actor: PrincipalDep,
+    tz: str = Query(default="UTC"),
+) -> MultiCameraCoverageResponse:
+    """Return merged coverage spans, recorded durations, and fault counts across cameras."""
+    parsed_ids = [part.strip() for part in camera_ids.split(",") if part.strip()]
+    active_ids = await _active_recording_camera_ids(container)
+    res = container.vod_service.index_service.get_multi_camera_coverage(
+        camera_ids=parsed_ids,
+        date_str=date,
+        tz_name=tz,
+        active_recording_camera_ids=active_ids,
+    )
+    return MultiCameraCoverageResponse(
+        date=res.date,
+        tz=res.tz,
+        day_start_utc=res.day_start_utc,
+        day_end_utc=res.day_end_utc,
+        now_utc=res.now_utc,
+        cameras={
+            cid: CameraCoverageResponse(
+                spans=[CoverageSpanResponse.from_domain(s) for s in cov.spans],
+                recorded_sec=cov.recorded_sec,
+                fault_count=cov.fault_count,
+                clip_count=cov.clip_count,
+                is_recording_now=cov.is_recording_now,
+            )
+            for cid, cov in res.cameras.items()
+        },
+    )
+
+
+@router.get("/days", response_model=FootageDaysResponse)
+async def get_recordings_days(
+    month: str,
+    container: ContainerDep,
+    _actor: PrincipalDep,
+    tz: str = Query(default="UTC"),
+    camera_ids: str | None = Query(default=None),
+) -> FootageDaysResponse:
+    """Return local ``YYYY-MM-DD`` dates in ``month`` containing at least one recording."""
+    parsed_ids: list[str] | None = None
+    if camera_ids is not None and camera_ids.strip():
+        parsed_ids = [part.strip() for part in camera_ids.split(",") if part.strip()]
+    days = container.vod_service.index_service.get_footage_days(
+        month_str=month,
+        tz_name=tz,
+        camera_ids=parsed_ids,
+    )
+    return FootageDaysResponse(month=month.strip(), tz=tz.strip(), days_with_footage=list(days))
+
+
+@router.post("/range/lock", response_model=RangeLockResponse)
+async def lock_recordings_range(
+    payload: RangeLockRequest,
+    container: ContainerDep,
+    actor: AdminDep,
+) -> RangeLockResponse:
+    """Lock or unlock all clips overlapping a time range (admin-only)."""
+    res = container.vod_service.index_service.bulk_set_lock(
+        actor=actor,
+        camera_id=payload.camera_id,
+        start_utc=payload.start_utc,
+        end_utc=payload.end_utc,
+        locked=payload.locked,
+    )
+    return RangeLockResponse(
+        matched_count=res.matched_count,
+        updated_count=res.updated_count,
+        skipped_count=res.skipped_count,
+        clip_ids=list(res.clip_ids),
+    )
+
+
+@router.post("/range/delete", response_model=RangeDeleteResponse)
+async def delete_recordings_range(
+    payload: RangeDeleteRequest,
+    container: ContainerDep,
+    actor: AdminDep,
+) -> RangeDeleteResponse:
+    """Preview (``dry_run=true``) or delete unlocked clips in a range (admin-only)."""
+    res = container.vod_service.index_service.delete_range(
+        actor=actor,
+        camera_id=payload.camera_id,
+        start_utc=payload.start_utc,
+        end_utc=payload.end_utc,
+        dry_run=payload.dry_run,
+    )
+    return RangeDeleteResponse(
+        dry_run=res.dry_run,
+        matched_count=res.matched_count,
+        deletable_count=res.deletable_count,
+        deleted_count=res.deleted_count,
+        skipped_locked_count=res.skipped_locked_count,
+        skipped_leased_count=res.skipped_leased_count,
+        total_duration_sec=res.total_duration_sec,
+        total_bytes=res.total_bytes,
+        snapped_start_utc=res.snapped_start_utc,
+        snapped_end_utc=res.snapped_end_utc,
+    )
 
 
 @router.get("", response_model=list[RecordingResponse])

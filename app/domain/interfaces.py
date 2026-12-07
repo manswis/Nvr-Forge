@@ -223,6 +223,34 @@ class RecordingRepository(Protocol):
         """Return clips overlapping ``[start_utc, end_utc]`` ordered chronologically."""
         ...
 
+    def summarize_in_range(
+        self,
+        camera_id: str,
+        start_utc: str,
+        end_utc: str,
+        locked_only: bool = False,
+    ) -> tuple[int, int, float]:
+        """Return SQL aggregate ``(clip_count, total_bytes, total_duration_sec)`` in range."""
+        ...
+
+    def list_in_range_for_cameras(
+        self,
+        camera_ids: Sequence[str],
+        start_utc: str,
+        end_utc: str,
+    ) -> dict[str, list[RecordingClip]]:
+        """Batch-fetch overlapping clips for multiple cameras in one SQL query."""
+        ...
+
+    def list_intervals_in_range(
+        self,
+        camera_ids: Sequence[str] | None,
+        start_utc: str,
+        end_utc: str,
+    ) -> list[tuple[str, str]]:
+        """Return lightweight ``(start_utc, end_utc)`` pairs overlapping a UTC range."""
+        ...
+
     def set_locked(self, clip_id: str, locked: bool) -> bool:
         """Toggle locked state on a clip; returns True if clip existed."""
         ...
@@ -257,6 +285,24 @@ class EventRepository(Protocol):
 
     def list_events(self, camera_id: str | None = None, limit: int = 100) -> list[EventEntry]:
         """Return recent events optionally filtered by camera_id."""
+        ...
+
+    def list_events_in_range(
+        self,
+        camera_id: str,
+        start_utc: str,
+        end_utc: str,
+    ) -> list[EventEntry]:
+        """Return chronological camera and system-wide events within ``[start_utc, end_utc]``."""
+        ...
+
+    def list_events_in_range_for_cameras(
+        self,
+        camera_ids: Sequence[str],
+        start_utc: str,
+        end_utc: str,
+    ) -> dict[str, list[EventEntry]]:
+        """Batch-fetch camera and system-wide events across multiple cameras in one SQL query."""
         ...
 
     def append_audit(self, ts_utc: str, actor: str, action: str, target: str, detail: str) -> None:
