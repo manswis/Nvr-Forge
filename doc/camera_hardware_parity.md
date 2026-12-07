@@ -185,8 +185,8 @@ All editable groups share the unified floating `[ Discard ] [ Save ]` extended p
 | `alarm.humanoid_enabled` | `AlarmSetting.HumanoidDetection.enable` | same | `{False, True}` | `live` | `(0.0, 0.5)` | None |
 | `alarm.siren_enabled` | `AlarmSetting.MotionDetection.MotionWarningTone` | same | `{False, True}` | `live` | `(0.0, 0.5)` | None (`risk: disruptive`) |
 | `alarm.white_light_enabled` | `AlarmSetting.MotionDetection.LightAlarm.Enabled` | same | `{False, True}` | `live` | `(0.0, 0.5)` | None (`risk: disruptive`) |
-| `video.flip_enabled` | `VideoManager.flipEnabled` | `videoManager.flipEnabled` | `{False, True}` | `live` | `(0.0, 0.5)` | None (write PascalCase, read camelCase) |
-| `video.mirror_enabled` | `VideoManager.mirrorEnabled` | `videoManager.mirrorEnabled` | `{False, True}` | `live` | `(0.0, 0.5)` | None (write PascalCase, read camelCase) |
+| `video.flip_enabled` | `videoManager.flipEnabled` | `videoManager.flipEnabled` | `{False, True}` | `live` | `(0.0, 0.5)` | Write lowercase `videoManager` alongside `mirrorEnabled` (rapid PascalCase `VideoManager` toggle reverted to `true` after reboot) |
+| `video.mirror_enabled` | `videoManager.mirrorEnabled` | `videoManager.mirrorEnabled` | `{False, True}` | `live` | `(0.0, 0.5)` | Write lowercase `videoManager` alongside `flipEnabled` |
 | `system.power_frequency` | `V2.System.PowerFrequency` | `V2.System.PowerFrequency` | `{0, 50, 60}` | `live` | `(0.0, 0.5)` | None |
 | `system.time_sync` | `SystemOperation.TimeSync` | `SystemOperation.TimeSync` | `UTCTime` + `LocalTime` + `TimeZone` (`HH*100+MM`) | `live` | `(0.0, 0.5)` | None (`resync_clock` verified) |
 | `system.network_mode` | *(Read-Only)* | `V2.System.NetworkMode` | Read-only (`opt`: `["Auto", "Wifi", "Gsm"]`) | n/a | n/a | Blocked from writes (zero transport calls) |
