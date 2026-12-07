@@ -127,7 +127,7 @@ def _sanitize_value(value: object, *, parent_key_norm: str, depth: int) -> objec
         return value
     if isinstance(value, str):
         return _sanitize_leaf_string(value, parent_key_norm)
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [
             _sanitize_value(item, parent_key_norm=parent_key_norm, depth=depth + 1)
             for item in value
@@ -190,7 +190,7 @@ def _scan_node(
                 HygieneFinding(path=path, pattern=detected[0], value_preview=node[:preview_len])
             )
         return
-    if isinstance(node, list):
+    if isinstance(node, (list, tuple)):
         for idx, item in enumerate(node):
             _scan_node(
                 item,

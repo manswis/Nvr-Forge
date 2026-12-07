@@ -389,6 +389,12 @@ class AppConstants:
         "PTZ",
     )
     HW_PROBE_DELAY_BETWEEN_NODES_SEC: float = 0.25
+    HW_PROBE_SETTLE_CHECK_DELAYS_SEC: tuple[float, ...] = (0.0, 0.5, 1.5)
+    HW_PROBE_CLOCK_MATCH_TOLERANCE_SEC: int = 5
+    HW_PROBE_REBOOT_POLL_INTERVAL_SEC: float = 5.0
+    HW_PROBE_REBOOT_MAX_WAIT_SEC: float = 180.0
+    HW_PROBE_SNAPSHOT_SCHEMA_VERSION: int = 1
+    HW_PROBE_WRITE_REPORT_SCHEMA_VERSION: int = 1
     HW_PROBE_SNTP_HOST: str = "pool.ntp.org"
     HW_PROBE_SNTP_PORT: int = 123
     HW_PROBE_SNTP_TIMEOUT_SEC: float = 3.0
@@ -500,6 +506,15 @@ class AppConstants:
         "node",
         "error_type",
         "error_detail",
+        "field_key",
+        "apply_mode",
+        "restore_strategy",
+        "accepted_values",
+        "candidate",
+        "readback_value",
+        "original_value",
+        "network_mode_options",
+        "option",
     )
     HW_FIXTURE_SENSITIVE_KEY_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (

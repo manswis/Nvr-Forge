@@ -23,6 +23,7 @@ def test_sanitize_preserves_safe_allowlisted_fields_and_versions() -> None:
         "Method": "get",
         "NetworkMode": "Lte",
         "SupportedModes": ["auto", "ir", "fullcolor"],
+        "Options": ("a", "b"),
         "Volume": 80,
         "Ratio": 1.5,
         "Enabled": True,
@@ -41,6 +42,7 @@ def test_sanitize_preserves_safe_allowlisted_fields_and_versions() -> None:
     assert sanitized["Version"] == "2.1.0"
     assert sanitized["NetworkMode"] == "Lte"
     assert sanitized["SupportedModes"] == ["auto", "ir", "fullcolor"]
+    assert sanitized["Options"] == ["a", "b"]
     assert sanitized["Volume"] == 80
     assert sanitized["Ratio"] == 1.5
     assert sanitized["Enabled"] is True

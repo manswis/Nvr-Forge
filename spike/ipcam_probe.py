@@ -270,10 +270,11 @@ def check_sntp_offset(
 
 
 class Kp2pLiveSetupSession:  # pragma: no cover - live 4G WebSocket relay session
-    """Single Stage 2 ``amconv`` session for live Phase H0a read-only probing."""
+    """Single Stage 2 ``amconv`` session (read-only by default unless ``allow_writes=True``)."""
 
-    def __init__(self, target: SpikeTargetConfig) -> None:
+    def __init__(self, target: SpikeTargetConfig, *, allow_writes: bool = False) -> None:
         self._target = target
+        self._allow_writes = allow_writes
         self._locator = NgwRelayLocator()
         self._client = Kp2pRelayClient(transport_factory=WebSocketsTransportFactory())
         self._transport: BinaryStreamTransport | None = None
@@ -307,7 +308,8 @@ class Kp2pLiveSetupSession:  # pragma: no cover - live 4G WebSocket relay sessio
             self._transport = None
 
     async def execute(self, request_body: dict[str, object]) -> dict[str, object]:
-        _assert_readonly_request(request_body)
+        if not self._allow_writes:
+            _assert_readonly_request(request_body)
         if self._transport is None:
             raise ValidationError("Kp2pLiveSetupSession must be entered before execute()")
         return await self._client.execute_setup_rpc(self._transport, self._sid, request_body)

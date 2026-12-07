@@ -1,0 +1,295 @@
+{
+  "all_restored_ok": true,
+  "capability_model": "C3-Q-APS-4G",
+  "device_model": "T18185-A",
+  "field_summaries": [
+    {
+      "accepted_values": [
+        false,
+        true
+      ],
+      "apply_mode": "live",
+      "audible": false,
+      "coerced_entries": [],
+      "field_key": "mode.led_enabled",
+      "original_value": true,
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "replay",
+      "restored_ok": true
+    },
+    {
+      "accepted_values": [
+        "smart",
+        "daylight",
+        "night",
+        "ir",
+        "light"
+      ],
+      "apply_mode": "live",
+      "audible": false,
+      "coerced_entries": [
+        {
+          "candidate": "auto",
+          "readback_value": "ir"
+        },
+        {
+          "candidate": "fullcolor",
+          "readback_value": "ir"
+        }
+      ],
+      "field_key": "mode.ir_cut_filter",
+      "original_value": "smart",
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "replay",
+      "restored_ok": true
+    },
+    {
+      "accepted_values": [
+        "outside",
+        "inside"
+      ],
+      "apply_mode": "live",
+      "audible": false,
+      "coerced_entries": [
+        {
+          "candidate": "indoor",
+          "readback_value": "inside"
+        },
+        {
+          "candidate": "outdoor",
+          "readback_value": "inside"
+        }
+      ],
+      "field_key": "mode.convenient_setting",
+      "original_value": "outside",
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "replay",
+      "restored_ok": true
+    },
+    {
+      "accepted_values": [
+        0,
+        50,
+        100
+      ],
+      "apply_mode": "live",
+      "audible": false,
+      "coerced_entries": [],
+      "field_key": "mode.audio_output_volume",
+      "original_value": 60,
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "replay",
+      "restored_ok": true
+    },
+    {
+      "accepted_values": [
+        0,
+        50,
+        100
+      ],
+      "apply_mode": "live",
+      "audible": false,
+      "coerced_entries": [],
+      "field_key": "mode.audio_input_volume",
+      "original_value": 68,
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "replay",
+      "restored_ok": true
+    },
+    {
+      "accepted_values": [
+        0,
+        50,
+        100
+      ],
+      "apply_mode": "live",
+      "audible": false,
+      "coerced_entries": [],
+      "field_key": "mode.alarm_volume",
+      "original_value": 60,
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "replay",
+      "restored_ok": true
+    },
+    {
+      "accepted_values": [
+        false,
+        true
+      ],
+      "apply_mode": "live",
+      "audible": false,
+      "coerced_entries": [],
+      "field_key": "prompt.enabled",
+      "original_value": true,
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "replay",
+      "restored_ok": true
+    },
+    {
+      "accepted_values": [
+        "english",
+        "chinese",
+        "japanese"
+      ],
+      "apply_mode": "live",
+      "audible": false,
+      "coerced_entries": [
+        {
+          "candidate": "invalid_probe",
+          "readback_value": "japanese"
+        }
+      ],
+      "field_key": "prompt.type",
+      "original_value": "english",
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "replay",
+      "restored_ok": true
+    },
+    {
+      "accepted_values": [
+        false,
+        true
+      ],
+      "apply_mode": "live",
+      "audible": false,
+      "coerced_entries": [],
+      "field_key": "alarm.motion_enabled",
+      "original_value": true,
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "replay",
+      "restored_ok": true
+    },
+    {
+      "accepted_values": [
+        "lowest",
+        "low",
+        "normal",
+        "high",
+        "highest"
+      ],
+      "apply_mode": "live",
+      "audible": false,
+      "coerced_entries": [
+        {
+          "candidate": "medium",
+          "readback_value": "lowest"
+        }
+      ],
+      "field_key": "alarm.sensitivity",
+      "original_value": "normal",
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "replay",
+      "restored_ok": true
+    },
+    {
+      "accepted_values": [
+        true,
+        false
+      ],
+      "apply_mode": "live",
+      "audible": false,
+      "coerced_entries": [],
+      "field_key": "alarm.humanoid_enabled",
+      "original_value": false,
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "replay",
+      "restored_ok": true
+    },
+    {
+      "accepted_values": [
+        true,
+        false
+      ],
+      "apply_mode": "live",
+      "audible": false,
+      "coerced_entries": [],
+      "field_key": "video.flip_enabled",
+      "original_value": false,
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "replay",
+      "restored_ok": true
+    },
+    {
+      "accepted_values": [
+        true,
+        false
+      ],
+      "apply_mode": "live",
+      "audible": false,
+      "coerced_entries": [],
+      "field_key": "video.mirror_enabled",
+      "original_value": false,
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "replay",
+      "restored_ok": true
+    },
+    {
+      "accepted_values": [
+        0,
+        50,
+        60
+      ],
+      "apply_mode": "live",
+      "audible": false,
+      "coerced_entries": [],
+      "field_key": "system.power_frequency",
+      "original_value": 0,
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "replay",
+      "restored_ok": true
+    },
+    {
+      "accepted_values": [
+        "__RESYNC_NOW__"
+      ],
+      "apply_mode": "live",
+      "audible": false,
+      "coerced_entries": [],
+      "field_key": "system.time_sync",
+      "original_value": {
+        "TimeZone": 530,
+        "UTCTime": "1796603192"
+      },
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "resync_clock",
+      "restored_ok": true
+    },
+    {
+      "accepted_values": [
+        true,
+        false
+      ],
+      "apply_mode": "live",
+      "audible": true,
+      "coerced_entries": [],
+      "field_key": "alarm.siren_enabled",
+      "original_value": false,
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "replay",
+      "restored_ok": true
+    },
+    {
+      "accepted_values": [
+        true,
+        false
+      ],
+      "apply_mode": "live",
+      "audible": true,
+      "coerced_entries": [],
+      "field_key": "alarm.white_light_enabled",
+      "original_value": false,
+      "recommended_settle_sec": 0.0,
+      "restore_strategy": "replay",
+      "restored_ok": true
+    }
+  ],
+  "firmware_version": "4.6.24.5",
+  "network_mode_options": [
+    "Auto",
+    "Wifi",
+    "Gsm"
+  ],
+  "probe_mode": "h0b_controlled_write",
+  "reboot_return_sec": 57.75,
+  "schema_version": 1
+}

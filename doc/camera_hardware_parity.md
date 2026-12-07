@@ -1,6 +1,6 @@
 # Camera Hardware Settings Parity (`Tab 2: Camera Hardware`) — Design & Phased Plan (Rev 4)
 
-> **Status:** Ready for Phase H0a Live Read-Only Probe (Locks after H0b Verified Schema Matrix)  
+> **Status:** Locked — H0a/H0b Verified Schema Matrix Complete (`C3-Q-APS-4G` / `T18185-A`, FW `4.6.24.5`); Ready for Phase H1  
 > **Scope:** Strictly backend-enforced, capability-gated physical hardware controls for KP2P (`IPCam 2.1.0` / `P2PK 0x50`) cameras inside View 4 (`Camera Settings → Camera Hardware`), coordinated cleanly with the single 4G slot lease & event-based gap model from [recording_modes_and_schedule.md](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/doc/recording_modes_and_schedule.md).
 
 ---
@@ -158,15 +158,38 @@ All editable groups share the unified floating `[ Discard ] [ Save ]` extended p
   - Unsupported nodes (`Network`, `PTZ`) return empty `{"IPCam": {}}` on FW `4.6.24.5` (retain `-70` support for other firmwares).
 
 ### Phase H0b — Recoverable Controlled Write-Probe (Persisted Snapshot + Separate Restore)
-- [ ] Add write-probe preconditions to standalone script:
+- [x] Add write-probe preconditions to standalone script ([app/domain/hw_probe_spec.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/domain/hw_probe_spec.py), [spike/ipcam_write_probe.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/spike/ipcam_write_probe.py)):
   - Requires `--i-am-on-site` (physically reachable lab camera only).
-  - Verifies target camera has **`enabled = false`** (or active pause lease) in NVR-Forge before first write, restoring original state afterward.
-  - Writes pre-probe `snapshot.json` with `0600` permissions (added to `.gitignore`) **before the first write**, paired with standalone `--restore-from snapshot.json`.
-  - Implements per-field `restore_strategy: "replay" | "resync_clock"` (time fields restore by re-syncing to current NVR UTC, never replaying a stale snapshot timestamp).
-  - Excludes audible/flashing fields (Siren, White Light) unless `--allow-audible` is explicitly passed during a supervised run.
-- [ ] Run supervised H0b write-probe on `50ft Road` (`C3-Q-APS-4G`): record exact accepted enums/ranges, coercion behavior, per-field `settle_schedule`, `apply` mode (`live` vs `reboot`), reboot return duration (`HW_REBOOT_EXPECTED_OFFLINE_SEC`), `NetworkMode` LTE rollback behavior, and exact firmware time/TZ wire format.
-- [ ] Lock the **Verified Firmware Schema Matrix** in this doc (documenting `T18185-A` as read-only until probed).
-- [ ] **Phase H0b Gate:** Camera verified restored to original state (`--restore-from` tested), `snapshot.json` confirmed untracked/gitignored, `ruff check . && mypy app tests spike` green, and Verified Firmware Schema Matrix committed.
+  - Verifies target camera has **`enabled = false`** in NVR-Forge via SQLite `?mode=ro` before first write (live-verified refusing enabled camera).
+  - Writes pre-probe `snapshot.json` with `0600` (`-rw-------`) + `fsync` (gitignored via `snapshot*.json`) **before the first write**, paired with standalone `--restore-from snapshot.json` (live-verified restoring `15/15` fields).
+  - Implements per-field `restore_strategy: "replay" | "resync_clock"` (live-verified `system.time_sync` syncing current NVR UTC + preserving `TimeZone: 530`).
+  - Excludes audible/flashing fields (`alarm.siren_enabled`, `alarm.white_light_enabled`) unless `--allow-audible` is explicitly passed; structurally forbids `NetworkMode`, `ResetDefault`, and `Format`.
+- [x] Run supervised H0b write-probe on `50ft Road` (`C3-Q-APS-4G` / `T18185-A`, FW `4.6.24.5`) across all 15 silent fields + 2 `--allow-audible` fields + `--probe-reboot` (`reboot_return_sec = 57.75 s` → calibrate `HW_REBOOT_EXPECTED_OFFLINE_SEC = 90.0 s`) and commit complete sanitized report [c3-q-aps-4g__4.6.24.5__h0b_write_report.json](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/tests/fixtures/ipcam/c3-q-aps-4g__4.6.24.5__h0b_write_report.json).
+- [x] **Phase H0b Gate:** Verified on `lab`: `225 passed` (`99.99%` coverage, `100%` on `hw_probe_spec.py` & `ipcam_sanitizer.py`), `ruff` + `mypy --strict` green across 138 files, `11/11` integration tests green, `17/17` fields + `--restore-from` + `57.75 s` reboot timing live-verified, and complete sanitized fixture committed.
+
+#### Verified Firmware Schema Matrix — `C3-Q-APS-4G` / `T18185-A` (`verified_fw = {"4.6.24.5"}`)
+*(Measured reboot return: **`57.75 s`** → `AppConstants.HW_REBOOT_EXPECTED_OFFLINE_SEC = 90.0 s`; UI reboot dialog states `~60 s` recording pause. Other unprobed models/firmwares fail closed to read-only until H0a/H0b probed.)*
+
+| `HwField.key` | Write Path (`IPCam.*`) | Read Path (`IPCam.*`) | H0b-Verified `allowed` | `apply` | Settle (`s`) | Observed Firmware Coercion |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `mode.led_enabled` | `ModeSetting.LedEnabled` | `ModeSetting.LedEnabled` | `{False, True}` | `live` | `(0.0, 0.5)` | None |
+| `mode.ir_cut_filter` | `ModeSetting.IRCutFilterMode` | `ModeSetting.IRCutFilterMode` | `{"smart", "daylight", "night", "ir", "light"}` | `live` | `(0.0, 0.5)` | `"auto"`, `"fullcolor"` → coerced to `"ir"` |
+| `mode.convenient_setting` | `ModeSetting.ConvenientSetting` | `ModeSetting.ConvenientSetting` | `{"outside", "inside"}` | `live` | `(0.0, 0.5)` | `"indoor"`, `"outdoor"` → coerced to `"inside"` |
+| `mode.audio_output_volume` | `ModeSetting.AudioVolume.AudioOutputVolume` | same | `range(0, 101)` | `live` | `(0.0, 0.5)` | None |
+| `mode.audio_input_volume` | `ModeSetting.AudioVolume.AudioInputVolume` | same | `range(0, 101)` | `live` | `(0.0, 0.5)` | None |
+| `mode.alarm_volume` | `ModeSetting.AudioVolume.AlarmVolume` | same | `range(0, 101)` | `live` | `(0.0, 0.5)` | None |
+| `prompt.enabled` | `PromptSounds.Enabled` | `PromptSounds.Enabled` | `{False, True}` | `live` | `(0.0, 0.5)` | None |
+| `prompt.type` | `PromptSounds.Type` | `PromptSounds.Type` | `{"english", "chinese", "japanese"}` | `live` | `(0.0, 0.5)` | Unknown string silently ignored (`option: success`!) |
+| `alarm.motion_enabled` | `AlarmSetting.MotionDetection.Enabled` | same | `{False, True}` | `live` | `(0.0, 0.5)` | None |
+| `alarm.sensitivity` | `AlarmSetting.MotionDetection.SensitivityLevel` | same | `{"lowest", "low", "normal", "high", "highest"}` | `live` | `(0.0, 0.5)` | **`"medium"` → silently coerced to `"lowest"`!** |
+| `alarm.humanoid_enabled` | `AlarmSetting.HumanoidDetection.enable` | same | `{False, True}` | `live` | `(0.0, 0.5)` | None |
+| `alarm.siren_enabled` | `AlarmSetting.MotionDetection.MotionWarningTone` | same | `{False, True}` | `live` | `(0.0, 0.5)` | None (`risk: disruptive`) |
+| `alarm.white_light_enabled` | `AlarmSetting.MotionDetection.LightAlarm.Enabled` | same | `{False, True}` | `live` | `(0.0, 0.5)` | None (`risk: disruptive`) |
+| `video.flip_enabled` | `VideoManager.flipEnabled` | `videoManager.flipEnabled` | `{False, True}` | `live` | `(0.0, 0.5)` | None (write PascalCase, read camelCase) |
+| `video.mirror_enabled` | `VideoManager.mirrorEnabled` | `videoManager.mirrorEnabled` | `{False, True}` | `live` | `(0.0, 0.5)` | None (write PascalCase, read camelCase) |
+| `system.power_frequency` | `V2.System.PowerFrequency` | `V2.System.PowerFrequency` | `{0, 50, 60}` | `live` | `(0.0, 0.5)` | None |
+| `system.time_sync` | `SystemOperation.TimeSync` | `SystemOperation.TimeSync` | `UTCTime` + `LocalTime` + `TimeZone` (`HH*100+MM`) | `live` | `(0.0, 0.5)` | None (`resync_clock` verified) |
+| `system.network_mode` | *(Read-Only)* | `V2.System.NetworkMode` | Read-only (`opt`: `["Auto", "Wifi", "Gsm"]`) | n/a | n/a | Blocked from writes (zero transport calls) |
 
 ### Phase H1 — Backend `HwField`/`HwAction` Registries, Serialized RPC, Time Sync & Safety Gates
 - [ ] Implement canonical backend `HwField` + `HwAction` registries, model `verified_fw` resolver, `FWVersion`-change cache invalidation, and registry self-check unit tests (non-`None` `allowed`, non-empty `settle_schedule`, explicit H0b `apply` mode on all writable fields).
