@@ -174,9 +174,14 @@
       zoomLevels: {},
       zoomPan: {},
       zoomMenuCamId: null,
+      tileInfoCamId: null,
+      tileMoreCamId: null,
+      tilePauseConfirmCamId: null,
       panningCamId: null,
+      _panMoved: false,
       hudVisible: {},
       hudTimers: {},
+      _tileInfoTimer: null,
       hdRevertDeadlines: {},
       nowMs: Date.now(),
       resizing: null,
@@ -806,6 +811,7 @@
           this.sseSource = null;
         }
         this.clearHwBusyCooldown();
+        this.clearAllHudTimers();
         playerPool.disconnectAll();
       },
 
@@ -1029,11 +1035,29 @@
       },
       toggleMaximize(cameraId) {
         this.maximizedCameraId = this.maximizedCameraId === cameraId ? null : cameraId;
+        this.pokeTileChrome(cameraId);
+      },
+      keyResizeWidget(cameraId, ev) {
+        const idx = C.WIDGET_SPAN_ORDER.indexOf(this.widgetState(cameraId).span);
+        const cur = idx >= 0 ? idx : 1;
+        let next = cur;
+        if (ev.key === "ArrowRight" || ev.key === "ArrowDown") {
+          next = Math.min(C.WIDGET_SPAN_ORDER.length - 1, cur + 1);
+        } else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") {
+          next = Math.max(0, cur - 1);
+        } else {
+          return;
+        }
+        ev.preventDefault();
+        this.setWidgetSpan(cameraId, C.WIDGET_SPAN_ORDER[next]);
+        this.pokeTileChrome(cameraId);
       },
       hideWidget(camera) {
         if (this.maximizedCameraId === camera.id) {
           this.maximizedCameraId = null;
         }
+        this.closeTileOverlays(camera.id);
+        this.hideTileChrome(camera.id);
         if (this.layout.widgets[camera.id]) {
           this.layout.widgets[camera.id].visible = false;
         }
@@ -1288,8 +1312,139 @@
       cameraZoom(cameraId) {
         return this.zoomLevels[cameraId] || C.LIVE_DEFAULT_ZOOM;
       },
+      clearTileInfoTimer() {
+        if (this._tileInfoTimer) {
+          clearTimeout(this._tileInfoTimer);
+          this._tileInfoTimer = null;
+        }
+      },
       toggleZoomMenu(cameraId) {
+        this.clearTileInfoTimer();
+        this.tileInfoCamId = null;
+        this.tileMoreCamId = null;
+        this.tilePauseConfirmCamId = null;
         this.zoomMenuCamId = this.zoomMenuCamId === cameraId ? null : cameraId;
+        this.pokeTileChrome(cameraId);
+      },
+      toggleTileInfo(cameraId) {
+        this.clearTileInfoTimer();
+        this.tileMoreCamId = null;
+        this.zoomMenuCamId = null;
+        this.tilePauseConfirmCamId = null;
+        const opening = this.tileInfoCamId !== cameraId;
+        this.tileInfoCamId = opening ? cameraId : null;
+        if (opening) {
+          this._tileInfoTimer = setTimeout(() => {
+            if (this.tileInfoCamId === cameraId) {
+              this.tileInfoCamId = null;
+            }
+            this._tileInfoTimer = null;
+          }, C.TIMINGS_MS.TILE_INFO_AUTO_HIDE);
+        }
+        this.pokeTileChrome(cameraId);
+      },
+      toggleTileMore(cameraId) {
+        this.clearTileInfoTimer();
+        this.tileInfoCamId = null;
+        this.zoomMenuCamId = null;
+        this.tilePauseConfirmCamId = null;
+        this.tileMoreCamId = this.tileMoreCamId === cameraId ? null : cameraId;
+        this.pokeTileChrome(cameraId);
+      },
+      closeTileOverlays(cameraId = null) {
+        if (cameraId === null || this.tileInfoCamId === cameraId) {
+          this.clearTileInfoTimer();
+          this.tileInfoCamId = null;
+        }
+        if (cameraId === null || this.tileMoreCamId === cameraId) this.tileMoreCamId = null;
+        if (cameraId === null || this.zoomMenuCamId === cameraId) this.zoomMenuCamId = null;
+        if (cameraId === null || this.tilePauseConfirmCamId === cameraId) {
+          this.tilePauseConfirmCamId = null;
+        }
+      },
+      isTileChromeVisible(camera) {
+        if (!camera) return true;
+        const eff = this.effectiveStateFor(camera.id);
+        const hasOpenOverlay = Boolean(
+          this.tileInfoCamId === camera.id ||
+            this.tileMoreCamId === camera.id ||
+            this.zoomMenuCamId === camera.id ||
+            this.tilePauseConfirmCamId === camera.id
+        );
+        if (
+          LAYOUT.shouldPinTileChrome({
+            visualState: this.cameraVisualState(camera),
+            recordingState: eff ? eff.recording : null,
+            hasOpenOverlay,
+            isPaused: this.isCameraPaused(camera),
+          })
+        ) {
+          return true;
+        }
+        return Boolean(this.hudVisible[camera.id]);
+      },
+      pokeTileChrome(cameraId) {
+        this.hudVisible = Object.assign({}, this.hudVisible, { [cameraId]: true });
+        if (this.hudTimers[cameraId]) clearTimeout(this.hudTimers[cameraId]);
+        this.hudTimers[cameraId] = setTimeout(() => {
+          this.hudVisible = Object.assign({}, this.hudVisible, { [cameraId]: false });
+        }, C.TIMINGS_MS.HUD_AUTO_HIDE);
+      },
+      hideTileChrome(cameraId) {
+        if (this.hudTimers[cameraId]) {
+          clearTimeout(this.hudTimers[cameraId]);
+          delete this.hudTimers[cameraId];
+        }
+        this.hudVisible = Object.assign({}, this.hudVisible, { [cameraId]: false });
+      },
+      clearAllHudTimers() {
+        this.clearTileInfoTimer();
+        for (const id of Object.keys(this.hudTimers || {})) {
+          clearTimeout(this.hudTimers[id]);
+        }
+        this.hudTimers = {};
+      },
+      handleTileStageClick(camera) {
+        if (this._panMoved) {
+          this._panMoved = false;
+          return;
+        }
+        const hasOpen =
+          this.tileInfoCamId === camera.id ||
+          this.tileMoreCamId === camera.id ||
+          this.zoomMenuCamId === camera.id ||
+          this.tilePauseConfirmCamId === camera.id;
+        if (hasOpen) {
+          this.closeTileOverlays(camera.id);
+          this.pokeTileChrome(camera.id);
+          return;
+        }
+        if (this.hudVisible[camera.id]) {
+          this.hideTileChrome(camera.id);
+        } else {
+          this.pokeTileChrome(camera.id);
+        }
+      },
+      tileDetailsRows(camera) {
+        return LAYOUT.buildTileDetailsSummary({
+          networkScope: camera.network_scope,
+          sessionDataLabel: this.cameraThroughputLabel(camera),
+          streamLabel: this.activeStreamProfile(camera) === 0 ? "Main HD" : "Sub SD",
+          hdRevertLabel: this.hdRevertLabel(camera),
+          recordingModeLabel: this.recordingModeLabel(camera.recording_mode),
+          statusLabel: this.cameraConnectionTitle(camera),
+        });
+      },
+      async requestPauseForAppFromTile(camera) {
+        if (!camera || !this.isAdmin) return;
+        const eff = this.effectiveStateFor(camera.id);
+        const isActivelyRecording = Boolean(eff && eff.recording === "recording");
+        if (isActivelyRecording && this.tilePauseConfirmCamId !== camera.id) {
+          this.tilePauseConfirmCamId = camera.id;
+          return;
+        }
+        this.closeTileOverlays(camera.id);
+        await this.pauseForApp(camera);
       },
       setCameraZoom(cameraId, level) {
         const numeric = Number(level);
@@ -1321,6 +1476,7 @@
         const z = this.cameraZoom(cameraId);
         if (z <= C.LIVE_DEFAULT_ZOOM) return;
         this.panningCamId = cameraId;
+        this._panMoved = false;
         const rect = event.currentTarget.getBoundingClientRect();
         const startX = event.clientX;
         const startY = event.clientY;
@@ -1328,6 +1484,12 @@
         const maxPanX = (rect.width * (z - 1)) / (2 * z);
         const maxPanY = (rect.height * (z - 1)) / (2 * z);
         const onMove = (mv) => {
+          if (
+            Math.hypot(mv.clientX - startX, mv.clientY - startY) >=
+            C.LIVE_TILE.PAN_DRAG_THRESHOLD_PX
+          ) {
+            this._panMoved = true;
+          }
           const dx = (mv.clientX - startX) / z;
           const dy = (mv.clientY - startY) / z;
           this.zoomPan = Object.assign({}, this.zoomPan, {
@@ -1443,6 +1605,7 @@
             }
             if (state === "playing") {
               this.unmutedCameraIds = playerPool.unmutedCameraIds;
+              this.pokeTileChrome(cameraId);
               const eff = this.effectiveStateFor(cameraId);
               if (!eff || eff.connection !== "live") {
                 this.refreshHealth();
@@ -1522,11 +1685,7 @@
         }
       },
       revealHud(cameraId) {
-        this.hudVisible[cameraId] = true;
-        if (this.hudTimers[cameraId]) clearTimeout(this.hudTimers[cameraId]);
-        this.hudTimers[cameraId] = setTimeout(() => {
-          this.hudVisible[cameraId] = false;
-        }, C.TIMINGS_MS.HUD_AUTO_HIDE);
+        this.pokeTileChrome(cameraId);
       },
       async switchStream(camera, profile) {
         try {
@@ -3083,6 +3242,12 @@
             this.rangeModalOpen = false;
           } else if (this.cameraSheetOpen) {
             this.requestCloseCameraSheet();
+          } else if (this.tilePauseConfirmCamId) {
+            this.tilePauseConfirmCamId = null;
+          } else if (this.tileMoreCamId) {
+            this.tileMoreCamId = null;
+          } else if (this.tileInfoCamId) {
+            this.tileInfoCamId = null;
           } else if (this.zoomMenuCamId) {
             this.zoomMenuCamId = null;
           } else if (this.maximizedCameraId) {

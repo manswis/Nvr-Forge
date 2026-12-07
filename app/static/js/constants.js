@@ -79,11 +79,17 @@
     AUTO_REVERT_DEFAULT_MIN: 15,
     LIVE_ZOOM_LEVELS: Object.freeze([1, 2, 4, 10]),
     LIVE_DEFAULT_ZOOM: 1,
+    LIVE_TILE: Object.freeze({
+      PAN_DRAG_THRESHOLD_PX: 6,
+      PINNED_VISUAL_STATES: Object.freeze(["paused", "disabled", "busy", "wake_timeout", "offline"]),
+      PINNED_RECORDING_STATES: Object.freeze(["fault"]),
+    }),
 
     TIMINGS_MS: Object.freeze({
       HEALTH_POLL: 10000,
       COUNTDOWN_TICK: 1000,
-      HUD_AUTO_HIDE: 3500,
+      HUD_AUTO_HIDE: 3000,
+      TILE_INFO_AUTO_HIDE: 5000,
       TOAST_TTL: 5000,
       SSE_RECONNECT_INITIAL: 1500,
       SSE_RECONNECT_MAX: 15000,

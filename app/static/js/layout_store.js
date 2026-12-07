@@ -136,6 +136,59 @@
     return reconcileLayout(null, cameras);
   }
 
+  /**
+   * Determine whether a live tile's overlay chrome must stay pinned instead of auto-hiding.
+   * Chrome stays visible during paused, fault, offline, busy, disabled, or open-popover states.
+   * @param {{visualState?: string, recordingState?: string, hasOpenOverlay?: boolean, isPaused?: boolean}} ctx
+   * @returns {boolean}
+   */
+  function shouldPinTileChrome(ctx) {
+    if (!ctx) return false;
+    if (ctx.isPaused || ctx.hasOpenOverlay) return true;
+    const pinnedVisual = (C.LIVE_TILE && C.LIVE_TILE.PINNED_VISUAL_STATES) || [];
+    const pinnedRec = (C.LIVE_TILE && C.LIVE_TILE.PINNED_RECORDING_STATES) || [];
+    if (ctx.visualState && pinnedVisual.includes(ctx.visualState)) return true;
+    if (ctx.recordingState && pinnedRec.includes(ctx.recordingState)) return true;
+    return false;
+  }
+
+  /**
+   * Build structured read-only details rows for the live tile Details (i) popover.
+   * @param {{networkScope?: string, sessionDataLabel?: string, streamLabel?: string, hdRevertLabel?: string, recordingModeLabel?: string, statusLabel?: string}} info
+   * @returns {Array<{key: string, label: string, value: string}>}
+   */
+  function buildTileDetailsSummary(info) {
+    const src = info || {};
+    const rows = [
+      {
+        key: "network",
+        label: "Network",
+        value: src.networkScope === "wan_4g" ? "4G LTE" : "Local LAN",
+      },
+      {
+        key: "session_data",
+        label: "Session received",
+        value: src.sessionDataLabel || "0 B",
+      },
+      {
+        key: "stream",
+        label: "Stream",
+        value: src.hdRevertLabel ? `${src.streamLabel || "HD"} (${src.hdRevertLabel})` : (src.streamLabel || "Sub SD"),
+      },
+      {
+        key: "recording",
+        label: "Recording",
+        value: src.recordingModeLabel || "24/7",
+      },
+      {
+        key: "status",
+        label: "Connection",
+        value: src.statusLabel || "Connecting",
+      },
+    ];
+    return rows;
+  }
+
   root.NVR_LAYOUT = Object.freeze({
     loadRawLayout,
     saveLayout,
@@ -144,5 +197,7 @@
     snapSpanFromDelta,
     moveWidget,
     resetLayout,
+    shouldPinTileChrome,
+    buildTileDetailsSummary,
   });
 })(typeof window !== "undefined" ? window : globalThis);

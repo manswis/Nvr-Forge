@@ -31,20 +31,20 @@
       } catch (_e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/css/app.css?v=h2g">
-  <script defer src="/static/js/constants.js?v=h2g"></script>
-  <script defer src="/static/js/theme.js?v=h2g"></script>
-  <script defer src="/static/js/api_client.js?v=h2g"></script>
-  <script defer src="/static/js/layout_store.js?v=h2g"></script>
-  <script defer src="/static/js/player.js?v=h2g"></script>
-  <script defer src="/static/js/auth.js?v=h2g"></script>
-  <script defer src="/static/js/recordings_ctrl.js?v=h2g"></script>
-  <script defer src="/static/js/charts.js?v=h2g"></script>
-  <script defer src="/static/js/settings_ctrl.js?v=h2g"></script>
-  <script defer src="/static/js/schedule_ctrl.js?v=h2g"></script>
-  <script defer src="/static/js/hardware_ctrl.js?v=h2g"></script>
-  <script defer src="/static/js/app.js?v=h2g"></script>
-  <script defer src="/static/js/vendor/alpine.min.js?v=h2g"></script>
+  <link rel="stylesheet" href="/static/css/app.css?v=l1c">
+  <script defer src="/static/js/constants.js?v=l1c"></script>
+  <script defer src="/static/js/theme.js?v=l1c"></script>
+  <script defer src="/static/js/api_client.js?v=l1c"></script>
+  <script defer src="/static/js/layout_store.js?v=l1c"></script>
+  <script defer src="/static/js/player.js?v=l1c"></script>
+  <script defer src="/static/js/auth.js?v=l1c"></script>
+  <script defer src="/static/js/recordings_ctrl.js?v=l1c"></script>
+  <script defer src="/static/js/charts.js?v=l1c"></script>
+  <script defer src="/static/js/settings_ctrl.js?v=l1c"></script>
+  <script defer src="/static/js/schedule_ctrl.js?v=l1c"></script>
+  <script defer src="/static/js/hardware_ctrl.js?v=l1c"></script>
+  <script defer src="/static/js/app.js?v=l1c"></script>
+  <script defer src="/static/js/vendor/alpine.min.js?v=l1c"></script>
 </head>
 <body class="min-h-[100dvh] bg-canvas text-text-primary">
   <div id="nvr-root" x-data="nvrApp()" class="min-h-[100dvh]">
@@ -499,81 +499,22 @@
               </div>
             </template>
 
-            <!-- 12-COLUMN RESPONSIVE SNAP GRID -->
-            <div x-show="visibleCount > 0" class="grid grid-cols-1 md:grid-cols-12 gap-4">
+            <!-- 12-COLUMN RESPONSIVE SNAP GRID (FULL-BLEED CUPERTINO WIDGET TILES) -->
+            <div x-show="visibleCount > 0" class="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
               <template x-for="cam in visibleCameras" :key="cam.id">
                 <article
-                  class="ui-panel overflow-hidden flex flex-col min-w-0"
+                  class="ui-live-tile flex flex-col min-w-0"
                   :class="[widgetSpanClass(cam.id), resizing && resizing.cameraId === cam.id ? 'live-widget-resizing' : '']"
+                  @mouseenter="pokeTileChrome(cam.id)"
+                  @mousemove="pokeTileChrome(cam.id)"
+                  @mouseleave="hideTileChrome(cam.id)"
+                  @focusin="pokeTileChrome(cam.id)"
                 >
-                  <!-- WIDGET TITLEBAR -->
-                  <header class="px-3 py-2 border-b border-subtle flex items-center justify-between gap-2 min-w-0">
-                    <div class="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
-                      <span
-                        class="w-2.5 h-2.5 rounded-full shrink-0 transition-colors"
-                        :title="cameraConnectionTitle(cam)"
-                        :class="cameraConnectionDotClass(cam)"
-                      ></span>
-                      <h2 class="text-xs font-semibold truncate min-w-0" x-text="cam.name" :title="cam.name"></h2>
-                      <span
-                        class="ui-tag shrink-0 tabular-nums"
-                        :class="cameraRecordingBadge(cam).cssClass"
-                        :title="cameraRecordingBadge(cam).title"
-                      >
-                        <span class="w-2 h-2 rounded-full shrink-0" :class="cameraRecordingBadge(cam).dotClass"></span>
-                        <span x-text="cameraRecordingBadge(cam).label"></span>
-                      </span>
-                      <span
-                        class="ui-tag shrink-0"
-                        x-text="cam.network_scope === 'wan_4g' ? '4G' : 'LAN'"
-                      ></span>
-                      <span class="hidden sm:inline-flex ui-tag tabular-nums shrink-0" x-text="cameraThroughputLabel(cam)"></span>
-                      <span
-                        x-show="hdRevertLabel(cam)"
-                        class="ui-tag ui-status-warn tabular-nums shrink-0"
-                        x-text="hdRevertLabel(cam)"
-                      ></span>
-                    </div>
-
-                    <div class="flex items-center gap-0.5 shrink-0">
-                      <button
-                        type="button"
-                        class="hidden md:inline-flex ui-btn-ghost tabular-nums"
-                        title="Cycle widget width"
-                        aria-label="Cycle widget width"
-                        @click="cycleWidgetSpan(cam.id)"
-                      >
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/></svg>
-                        <span class="text-xs" x-text="widgetSpanLabel(cam.id)"></span>
-                      </button>
-
-                      <button
-                        type="button"
-                        class="ui-btn-ghost"
-                        :title="maximizedCameraId === cam.id ? 'Restore (Esc)' : 'Maximize'"
-                        :aria-label="maximizedCameraId === cam.id ? 'Restore widget' : 'Maximize widget'"
-                        @click="toggleMaximize(cam.id)"
-                      >
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
-                      </button>
-
-                      <button
-                        type="button"
-                        class="ui-btn-ghost"
-                        title="Hide widget (recording continues)"
-                        aria-label="Hide widget"
-                        @click="hideWidget(cam)"
-                      >
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
-                      </button>
-                    </div>
-                  </header>
-
-                  <!-- PROPORTION-LOCKED 16:9 VIDEO STAGE -->
+                  <!-- EDGE-TO-EDGE PROPORTION-LOCKED 16:9 VIDEO STAGE -->
                   <div
-                    class="relative w-full aspect-video bg-black overflow-hidden flex-1"
-                    :class="cameraZoom(cam.id) > 1 ? 'cursor-grab active:cursor-grabbing touch-none' : ''"
-                    @click="revealHud(cam.id)"
+                    class="relative w-full bg-black overflow-hidden"
+                    :class="[maximizedCameraId === cam.id ? 'flex-1 h-full' : 'aspect-video', cameraZoom(cam.id) > 1 ? 'cursor-grab active:cursor-grabbing touch-none' : '']"
+                    @click="handleTileStageClick(cam)"
                     @dblclick="toggleMaximize(cam.id)"
                     @pointerdown="startVideoPan(cam.id, $event)"
                   >
@@ -591,6 +532,88 @@
                       ></video>
                     </div>
 
+                    <!-- TOP GRADIENT SCRIM: STATUS + WINDOW CONTROLS ONLY -->
+                    <header
+                      class="ui-live-scrim-top"
+                      :class="isTileChromeVisible(cam) ? '' : 'ui-live-chrome-hidden'"
+                      @pointerdown.stop
+                      @click.stop
+                    >
+                      <div class="flex items-center gap-2 min-w-0 flex-1">
+                        <span
+                          class="w-2.5 h-2.5 rounded-full shrink-0 transition-colors"
+                          :title="cameraConnectionTitle(cam)"
+                          :class="cameraConnectionDotClass(cam)"
+                        ></span>
+                        <h2 class="ui-live-title truncate min-w-0" x-text="cam.name" :title="cam.name"></h2>
+                        <span
+                          class="ui-tag shrink-0 tabular-nums"
+                          :class="cameraRecordingBadge(cam).cssClass"
+                          :title="cameraRecordingBadge(cam).title"
+                        >
+                          <span class="w-2 h-2 rounded-full shrink-0" :class="cameraRecordingBadge(cam).dotClass"></span>
+                          <span x-text="cameraRecordingBadge(cam).label"></span>
+                        </span>
+                      </div>
+
+                      <div class="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          class="ui-live-icon-btn"
+                          title="Stream &amp; network details"
+                          aria-label="Stream and network details"
+                          :aria-expanded="tileInfoCamId === cam.id"
+                          :aria-pressed="tileInfoCamId === cam.id"
+                          @click.stop="toggleTileInfo(cam.id)"
+                        >
+                          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+                        </button>
+
+                        <button
+                          type="button"
+                          class="ui-live-icon-btn"
+                          :title="maximizedCameraId === cam.id ? 'Exit full view (Esc)' : 'Maximize'"
+                          :aria-label="maximizedCameraId === cam.id ? 'Exit full view' : 'Maximize tile'"
+                          :aria-pressed="maximizedCameraId === cam.id"
+                          @click.stop="toggleMaximize(cam.id)"
+                        >
+                          <svg x-show="maximizedCameraId !== cam.id" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+                          <svg x-show="maximizedCameraId === cam.id" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M14 10l7-7"/><path d="M3 21l7-7"/></svg>
+                        </button>
+
+                        <button
+                          type="button"
+                          class="ui-live-icon-btn"
+                          title="Hide tile (recording continues)"
+                          aria-label="Hide tile (recording continues)"
+                          @click.stop="hideWidget(cam)"
+                        >
+                          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
+                        </button>
+                      </div>
+                    </header>
+
+                    <!-- DETAILS (i) POPOVER (4G/LAN, SESSION DATA, STREAM & RECORDING MODE) -->
+                    <template x-if="tileInfoCamId === cam.id">
+                      <div
+                        class="ui-live-popover ui-live-popover-top p-3 space-y-2"
+                        role="dialog"
+                        aria-label="Camera tile details"
+                        @pointerdown.stop
+                        @click.stop
+                      >
+                        <div class="text-xs font-semibold text-white truncate" x-text="cam.name + ' Details'"></div>
+                        <div class="space-y-1.5">
+                          <template x-for="row in tileDetailsRows(cam)" :key="row.key">
+                            <div class="flex items-center justify-between gap-3 text-xs">
+                              <span class="text-white/85 shrink-0" x-text="row.label"></span>
+                              <span class="font-medium tabular-nums truncate text-white" x-text="row.value"></span>
+                            </div>
+                          </template>
+                        </div>
+                      </div>
+                    </template>
+
                     <!-- Loading / Connecting State: Last Frame (when available) + Circular Spinner -->
                     <template x-if="cameraVisualState(cam) === 'loading'">
                       <div class="absolute inset-0 pointer-events-none">
@@ -602,7 +625,7 @@
                           >
                         </template>
                         <template x-if="lastFrames[cam.id]">
-                          <div class="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md text-xs text-white tabular-nums">
+                          <div class="ui-live-badge-tl inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md text-xs text-white tabular-nums">
                             <span class="w-2 h-2 rounded-full bg-status-error shrink-0"></span>
                             <svg class="w-3.5 h-3.5 animate-spin shrink-0 text-white/90" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"/><path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 0 1 8-8V2.5C6.75 2.5 2.5 6.75 2.5 12H4z"/></svg>
                             <span>Loading live...</span>
@@ -621,7 +644,7 @@
                     <template x-if="cameraZoom(cam.id) > 1">
                       <button
                         type="button"
-                        class="absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/15 text-xs font-semibold text-white tabular-nums"
+                        class="ui-live-badge-tr inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/15 text-xs font-semibold text-white tabular-nums"
                         title="Reset zoom to 1x"
                         @pointerdown.stop
                         @click.stop="setCameraZoom(cam.id, 1)"
@@ -632,14 +655,14 @@
                     <!-- Floating Digital Zoom Selector Pill (1x | 2x | 4x | 10x) -->
                     <template x-if="zoomMenuCamId === cam.id">
                       <div
-                        class="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 ui-segmented bg-surface/95 backdrop-blur-md border-default shadow-lg"
+                        class="ui-live-zoom-bar ui-live-glass-pill"
                         @pointerdown.stop
                         @click.stop
                       >
                         <template x-for="zl in zoomLevelOptions" :key="zl">
                           <button
                             type="button"
-                            class="ui-segmented-btn tabular-nums min-w-[2.75rem]"
+                            class="ui-live-segmented-btn tabular-nums min-w-[2.75rem]"
                             :data-active="cameraZoom(cam.id) === zl"
                             @click.stop="setCameraZoom(cam.id, zl)"
                             x-text="zl + 'x'"
@@ -716,138 +739,229 @@
                       </div>
                     </template>
 
-                    <!-- Tap-to-Reveal Translucent Mobile/Overlay HUD -->
-                    <div
-                      x-show="hudVisible[cam.id] && !isCameraPaused(cam) && zoomMenuCamId !== cam.id"
-                      x-transition.opacity
-                      class="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-surface/90 backdrop-blur-md border border-default"
-                      @click.stop
-                    >
-                      <template x-if="isAdmin && cam.network_scope === 'wan_4g'">
-                        <button type="button" class="ui-btn-ghost text-xs" @click="pauseForApp(cam)">Pause 15m (App)</button>
-                      </template>
-                      <button type="button" class="ui-btn-ghost text-xs" @click="openCameraSheet(cam, 'hardware')">Hardware</button>
-                    </div>
+                    <!-- MORE (...) OVERFLOW MENU POPOVER -->
+                    <template x-if="tileMoreCamId === cam.id">
+                      <div
+                        class="ui-live-popover ui-live-popover-bottom divide-y divide-subtle"
+                        role="menu"
+                        aria-label="More camera actions"
+                        @pointerdown.stop
+                        @click.stop
+                      >
+                        <!-- Container-Query Narrow-Tile Secondary Controls (<= 360px) -->
+                        <button
+                          type="button"
+                          role="menuitem"
+                          class="ui-live-menu-item ui-live-overflow-only"
+                          @click.stop="downloadSnapshot(cam); closeTileOverlays(cam.id)"
+                        >
+                          <span>Capture Snapshot</span>
+                          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          class="ui-live-menu-item ui-live-overflow-only"
+                          @click.stop="toggleZoomMenu(cam.id)"
+                        >
+                          <span x-text="'Digital Zoom (' + cameraZoom(cam.id) + 'x)'"></span>
+                          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/><path d="M11 8v6"/><path d="M8 11h6"/></svg>
+                        </button>
 
-                    <!-- Desktop Bottom-Right Corner Drag-to-Resize Grip -->
-                    <div
-                      x-show="maximizedCameraId !== cam.id"
-                      class="hidden md:flex live-resize-grip"
-                      title="Drag horizontally to snap 1/3, 1/2, or Full width"
-                      @pointerdown.stop="startResizeDrag(cam.id, $event)"
-                    >
-                      <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M14 6L6 14"/><path d="M14 11L11 14"/></svg>
-                    </div>
-                  </div>
+                        <!-- Desktop Grid Width Selector (1/3 | 1/2 | Full) -->
+                        <div class="hidden md:flex items-center justify-between gap-2 px-3 py-2">
+                          <span class="text-xs text-white/85">Tile Width</span>
+                          <div class="ui-live-segmented">
+                            <template x-for="sp in C.WIDGET_SPAN_ORDER" :key="sp">
+                              <button
+                                type="button"
+                                class="ui-live-segmented-btn tabular-nums"
+                                :data-active="widgetState(cam.id).span === sp"
+                                @click.stop="setWidgetSpan(cam.id, sp)"
+                                x-text="C.WIDGET_SPAN_LABELS[sp]"
+                              ></button>
+                            </template>
+                          </div>
+                        </div>
 
-                  <!-- WIDGET FOOTER: YIELDED PAUSE BAR OR TRUECLOUD-STYLE MATERIAL ICON TOOLBAR -->
-                  <footer class="px-3 py-2 border-t border-subtle bg-surface">
-                    <!-- Yielded Paused for Mobile App Full-Width Status Bar -->
-                    <template x-if="isCameraPaused(cam)">
-                      <div class="flex items-center justify-between gap-2 rounded-lg px-3 py-2 ui-status-warn">
-                        <span class="text-xs font-medium tabular-nums truncate" x-text="'Paused for Mobile App (' + pauseRemainingLabel(cam) + ' left)'"></span>
-                        <template x-if="isAdmin">
-                          <button type="button" class="ui-btn-secondary shrink-0" @click="resumeCamera(cam)">Resume NVR</button>
+                        <!-- Camera & Hardware Settings -->
+                        <button
+                          type="button"
+                          role="menuitem"
+                          class="ui-live-menu-item"
+                          @click.stop="closeTileOverlays(cam.id); openCameraSheet(cam, 'nvr')"
+                        >
+                          <span>Camera Settings...</span>
+                          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                        </button>
+
+                        <template x-if="cam.driver !== 'rtsp'">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            class="ui-live-menu-item"
+                            @click.stop="closeTileOverlays(cam.id); openCameraSheet(cam, 'hardware')"
+                          >
+                            <span>Camera Hardware...</span>
+                            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+                          </button>
+                        </template>
+
+                        <!-- Demoted Disruptive Action: Free 4G Camera for Mobile App (15 min) -->
+                        <template x-if="isAdmin && cam.network_scope === 'wan_4g' && !isCameraPaused(cam)">
+                          <div>
+                            <template x-if="tilePauseConfirmCamId !== cam.id">
+                              <button
+                                type="button"
+                                role="menuitem"
+                                class="ui-live-menu-item text-status-warn"
+                                @click.stop="requestPauseForAppFromTile(cam)"
+                              >
+                                <span>Free camera for mobile app (15 min)</span>
+                              </button>
+                            </template>
+                            <template x-if="tilePauseConfirmCamId === cam.id">
+                              <div class="p-3 space-y-2">
+                                <div class="text-xs font-medium text-status-warn">
+                                  Recording is active. Pause NVR for 15 min so the mobile app can connect?
+                                </div>
+                                <div class="flex items-center justify-end gap-1.5">
+                                  <button type="button" class="ui-btn-secondary" @click.stop="tilePauseConfirmCamId = null">Cancel</button>
+                                  <button type="button" class="ui-btn-danger" @click.stop="requestPauseForAppFromTile(cam)">Free 15m</button>
+                                </div>
+                              </div>
+                            </template>
+                          </div>
                         </template>
                       </div>
                     </template>
 
-                    <!-- Active Controls: [SD | HD] + Material Icons (Zoom 1x/2x/4x/10x, Capability-Gated Light, Speaker, Snapshot, Settings) -->
-                    <template x-if="!isCameraPaused(cam)">
-                      <div class="flex flex-wrap items-center justify-between gap-1.5">
-                        <div class="ui-segmented shrink-0">
-                          <button
-                            type="button"
-                            class="ui-segmented-btn"
-                            :data-active="activeStreamProfile(cam) === 1"
-                            :disabled="!isAdmin"
-                            @click="switchStream(cam, 1)"
-                          >SD</button>
-                          <button
-                            type="button"
-                            class="ui-segmented-btn"
-                            :data-active="activeStreamProfile(cam) === 0"
-                            :disabled="!isAdmin"
-                            @click="switchStream(cam, 0)"
-                          >HD</button>
-                        </div>
-
-                        <div class="flex items-center gap-0.5 sm:gap-1">
-                          <template x-if="isAdmin && cam.network_scope === 'wan_4g'">
-                            <button
-                              type="button"
-                              class="hidden lg:inline-flex ui-btn-secondary"
-                              @click="pauseForApp(cam)"
-                            >Pause 15m</button>
+                    <!-- BOTTOM GRADIENT SCRIM: PINNED PAUSE BAR OR FLOATING GLASS CONTROL PILL -->
+                    <footer
+                      class="ui-live-scrim-bottom"
+                      :class="isTileChromeVisible(cam) ? '' : 'ui-live-chrome-hidden'"
+                      @pointerdown.stop
+                      @click.stop
+                    >
+                      <!-- Yielded Paused for Mobile App Pinned Amber Pill -->
+                      <template x-if="isCameraPaused(cam)">
+                        <div class="ui-live-glass-pill px-3 py-1.5 gap-2.5">
+                          <span class="text-xs font-medium text-status-warn tabular-nums truncate" x-text="'Paused for Mobile App (' + pauseRemainingLabel(cam) + ' left)'"></span>
+                          <template x-if="isAdmin">
+                            <button type="button" class="ui-btn-primary rounded-full" @click.stop="resumeCamera(cam)">Resume NVR</button>
                           </template>
+                        </div>
+                      </template>
 
-                          <!-- Digital Zoom (Material zoom_in -> 1x / 2x / 4x / 10x) -->
+                      <!-- Primary Floating Frosted Glass Control Pill -->
+                      <template x-if="!isCameraPaused(cam)">
+                        <div class="ui-live-glass-pill" role="toolbar" aria-label="Camera live controls">
+                          <!-- Speaker / Live Audio Toggle (Filled speaker = Sound ON) -->
                           <button
                             type="button"
-                            class="ui-btn-ghost tabular-nums"
-                            :class="cameraZoom(cam.id) > 1 || zoomMenuCamId === cam.id ? 'text-accent' : ''"
-                            title="Digital Zoom (1x, 2x, 4x, 10x)"
-                            aria-label="Digital Zoom"
-                            @click="toggleZoomMenu(cam.id)"
+                            class="ui-live-icon-btn"
+                            :aria-pressed="isCameraUnmuted(cam.id)"
+                            :title="isCameraUnmuted(cam.id) ? 'Sound on — click to mute' : 'Muted — click to unmute'"
+                            :aria-label="isCameraUnmuted(cam.id) ? 'Mute live audio' : 'Unmute live audio'"
+                            @click.stop="toggleMute(cam.id); pokeTileChrome(cam.id)"
                           >
-                            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14zm.5-7H9v2H7v1h2v2h1v-2h2V9h-2V7z"/></svg>
-                            <span x-show="cameraZoom(cam.id) > 1" class="text-xs font-semibold" x-text="cameraZoom(cam.id) + 'x'"></span>
+                            <svg x-show="!isCameraUnmuted(cam.id)" class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
+                            <svg x-show="isCameraUnmuted(cam.id)" class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
                           </button>
 
-                          <!-- Light / Spotlight Toggle (Material lightbulb — strictly capability-gated from DB) -->
+                          <!-- Snapshot (Folds into ... below 360px container width) -->
+                          <button
+                            type="button"
+                            class="ui-live-icon-btn ui-live-secondary-ctrl"
+                            title="Capture JPEG snapshot"
+                            aria-label="Capture JPEG snapshot"
+                            @click.stop="downloadSnapshot(cam); pokeTileChrome(cam.id)"
+                          >
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                          </button>
+
+                          <!-- Capability-Gated Spotlight Toggle -->
                           <template x-if="cameraHasLight(cam)">
                             <button
                               type="button"
-                              class="ui-btn-ghost disabled:opacity-40 disabled:cursor-not-allowed"
-                              :class="isCameraLightOn(cam) ? 'text-status-warn' : ''"
+                              class="ui-live-icon-btn"
+                              :aria-pressed="isCameraLightOn(cam)"
+                              :data-active-warn="isCameraLightOn(cam)"
                               :disabled="!isAdmin || Boolean(lightBusy[cam.id])"
-                              :title="isCameraLightOn(cam) ? 'Turn camera light off' : 'Turn camera light on'"
+                              :title="isCameraLightOn(cam) ? 'Camera light on — click to turn off' : 'Turn camera light on'"
                               aria-label="Toggle camera light"
-                              @click="toggleCameraLight(cam)"
+                              @click.stop="toggleCameraLight(cam); pokeTileChrome(cam.id)"
                             >
-                              <svg x-show="isCameraLightOn(cam)" class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"/></svg>
-                              <svg x-show="!isCameraLightOn(cam)" class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7zm2.85 11.1l-.85.6V16h-4v-2.3l-.85-.6A4.997 4.997 0 0 1 7 9c0-2.76 2.24-5 5-5s5 2.24 5 5c0 1.63-.8 3.16-2.15 4.1z"/></svg>
+                              <svg x-show="isCameraLightOn(cam)" class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"/></svg>
+                              <svg x-show="!isCameraLightOn(cam)" class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7zm2.85 11.1l-.85.6V16h-4v-2.3l-.85-.6A4.997 4.997 0 0 1 7 9c0-2.76 2.24-5 5-5s5 2.24 5 5c0 1.63-.8 3.16-2.15 4.1z"/></svg>
                             </button>
                           </template>
 
-                          <!-- Speaker / Live Audio Toggle (Material volume_off / volume_up) -->
+                          <!-- Digital Zoom Selector (Folds into ... below 360px container width) -->
                           <button
                             type="button"
-                            class="ui-btn-ghost"
-                            :class="isCameraUnmuted(cam.id) ? 'text-accent' : ''"
-                            :title="isCameraUnmuted(cam.id) ? 'Mute audio' : 'Unmute live audio'"
-                            :aria-label="isCameraUnmuted(cam.id) ? 'Mute audio' : 'Unmute audio'"
-                            @click="toggleMute(cam.id)"
+                            class="ui-live-icon-btn ui-live-secondary-ctrl tabular-nums"
+                            :aria-pressed="cameraZoom(cam.id) > 1 || zoomMenuCamId === cam.id"
+                            title="Digital Zoom (1x, 2x, 4x, 10x)"
+                            aria-label="Digital Zoom"
+                            @click.stop="toggleZoomMenu(cam.id)"
                           >
-                            <svg x-show="!isCameraUnmuted(cam.id)" class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
-                            <svg x-show="isCameraUnmuted(cam.id)" class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/><path d="M11 8v6"/><path d="M8 11h6"/></svg>
+                            <span x-show="cameraZoom(cam.id) > 1" x-text="cameraZoom(cam.id) + 'x'"></span>
                           </button>
 
-                          <!-- Camera Snapshot (Material photo_camera) -->
-                          <button
-                            type="button"
-                            class="ui-btn-ghost"
-                            title="Capture JPEG Snapshot"
-                            aria-label="Download Snapshot"
-                            @click="downloadSnapshot(cam)"
-                          >
-                            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="3.2"/><path d="M9 2L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/></svg>
-                          </button>
+                          <!-- Stream Quality Segmented Toggle (SD | HD) -->
+                          <div class="ui-live-segmented shrink-0" role="group" aria-label="Stream quality">
+                            <button
+                              type="button"
+                              class="ui-live-segmented-btn"
+                              :data-active="activeStreamProfile(cam) === 1"
+                              :disabled="!isAdmin"
+                              title="Sub-Stream SD (Low 4G data)"
+                              @click.stop="switchStream(cam, 1); pokeTileChrome(cam.id)"
+                            >SD</button>
+                            <button
+                              type="button"
+                              class="ui-live-segmented-btn tabular-nums"
+                              :data-active="activeStreamProfile(cam) === 0"
+                              :disabled="!isAdmin"
+                              :title="hdRevertLabel(cam) ? ('Main Stream HD (' + hdRevertLabel(cam) + ')') : 'Main Stream HD'"
+                              @click.stop="switchStream(cam, 0); pokeTileChrome(cam.id)"
+                              x-text="hdRevertLabel(cam) ? 'HD ·' : 'HD'"
+                            ></button>
+                          </div>
 
-                          <!-- Unified Camera Settings (Material settings) -->
+                          <!-- More Overflow Menu (...) -->
                           <button
                             type="button"
-                            class="ui-btn-ghost"
-                            title="Camera & Hardware Settings"
-                            aria-label="Camera Settings"
-                            @click="openCameraSheet(cam, 'nvr')"
+                            class="ui-live-icon-btn"
+                            title="More actions &amp; settings"
+                            aria-label="More actions and settings"
+                            aria-haspopup="menu"
+                            :aria-expanded="tileMoreCamId === cam.id"
+                            :aria-pressed="tileMoreCamId === cam.id"
+                            @click.stop="toggleTileMore(cam.id)"
                           >
-                            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
                           </button>
                         </div>
-                      </div>
-                    </template>
-                  </footer>
+                      </template>
+                    </footer>
+
+                    <!-- Desktop Bottom-Right Corner Drag/Keyboard Resize Grip -->
+                    <div
+                      x-show="maximizedCameraId !== cam.id"
+                      class="hidden md:flex live-resize-grip"
+                      role="separator"
+                      tabindex="0"
+                      aria-label="Resize tile width (arrow keys or drag)"
+                      title="Drag or press arrow keys to snap 1/3, 1/2, or Full width"
+                      @pointerdown.stop="startResizeDrag(cam.id, $event)"
+                      @keydown="keyResizeWidget(cam.id, $event)"
+                    >
+                      <svg class="w-3.5 h-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M14 6L6 14"/><path d="M14 11L11 14"/></svg>
+                    </div>
+                  </div>
                 </article>
               </template>
             </div>

@@ -112,9 +112,23 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         ".ui-hw-empty",
         ".ui-hw-chip-grid",
         ".ui-btn-danger:disabled",
+        ".ui-live-tile",
+        ".ui-live-scrim-top",
+        ".ui-live-scrim-bottom",
+        ".ui-live-glass-pill",
+        ".ui-live-icon-btn",
+        ".ui-live-popover",
+        ".ui-live-badge-tl",
+        ".ui-live-badge-tr",
+        "align-self: start",
+        "container-type: inline-size",
+        "@container (max-width: 360px)",
         "appearance: none",
     ):
         assert css_token in input_css, f"Missing Batch 3B / Phase R4b / H2 CSS class: {css_token}"
+    assert input_css.index(".live-widget-maximized") > input_css.index(".ui-live-tile"), (
+        ".live-widget-maximized must follow .ui-live-tile in input.css so position:fixed wins"
+    )
     for compiled_token in (
         ".ui-week-matrix",
         ".ui-week-row",
@@ -134,10 +148,27 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         ".ui-hw-empty",
         ".ui-hw-chip-grid",
         ".ui-btn-danger:disabled",
+        ".ui-live-tile",
+        ".ui-live-scrim-top",
+        ".ui-live-scrim-bottom",
+        ".ui-live-glass-pill",
+        ".ui-live-icon-btn",
+        ".ui-live-popover",
+        ".ui-live-badge-tl",
+        ".ui-live-badge-tr",
+        "align-self:start",
+        "container-type:inline-size",
+        "@container (max-width: 360px)",
     ):
         assert compiled_token in compiled_css, (
             f"Uncompiled Phase R4b / H2 CSS class: {compiled_token}"
         )
+    assert compiled_css.index(".live-widget-maximized") > compiled_css.index(".ui-live-tile"), (
+        ".live-widget-maximized must follow .ui-live-tile in app.css so position:fixed wins"
+    )
+    assert "grid-cols-1 md:grid-cols-12 gap-4 items-start" in index_html, (
+        "Live grid must use items-start so mixed-width tiles never stretch vertically"
+    )
 
     # 3. Deferred modular scripts loaded in deterministic dependency order before alpine.min.js
     expected_scripts = [
@@ -240,6 +271,16 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "Copy Recording Config...",
         "Timezone Mismatch Warning",
         "toggleCameraEnabled(",
+        "ui-live-tile",
+        "ui-live-scrim-top",
+        "ui-live-scrim-bottom",
+        "ui-live-glass-pill",
+        "Hide tile (recording continues)",
+        "Free camera for mobile app (15 min)",
+        "tileDetailsRows(cam)",
+        "isTileChromeVisible(cam)",
+        "keyResizeWidget(cam.id, $event)",
+        "aria-pressed",
     ):
         assert marker in index_html, f"Missing required Batch 3B / Phase R4 UI marker: {marker}"
 
@@ -272,6 +313,13 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
     assert "answerSdpHasActiveAudio" in player_js
     assert "entry.hasAudioTrack = answerSdpHasActiveAudio(answerSdp)" in player_js
     assert "x-nvr-wake-status" in player_js and "mapWakeStatusHeader" in player_js
+    layout_js = (_STATIC_DIR / "js" / "layout_store.js").read_text(encoding="utf-8")
+    constants_js = (_STATIC_DIR / "js" / "constants.js").read_text(encoding="utf-8")
+    app_js = (_STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")
+    assert "shouldPinTileChrome" in layout_js and "buildTileDetailsSummary" in layout_js
+    assert "Session received" in layout_js
+    assert "TILE_INFO_AUTO_HIDE: 5000" in constants_js
+    assert "clearTileInfoTimer" in app_js and "C.TIMINGS_MS.TILE_INFO_AUTO_HIDE" in app_js
 
 
 @pytest.mark.unit
