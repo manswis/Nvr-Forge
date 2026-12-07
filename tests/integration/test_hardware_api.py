@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -13,11 +14,20 @@ from app.config import AppConstants
 from app.db.camera_repo import SqliteCameraRepository
 from app.db.database import SqliteDatabase
 from app.db.event_repo import SqliteEventRepository
-from app.domain.enums import FieldStatus, HwApplyMode, HwRiskTier, UserRole
+from app.db.recording_repo import SqliteRecordingRepository
+from app.domain.enums import (
+    CameraEventType,
+    FieldStatus,
+    HwApplyMode,
+    HwRiskTier,
+    UserRole,
+)
 from app.domain.hw_registry import HW_MODEL_PROFILES, HwField
-from app.domain.models import ClockSyncStatus
+from app.domain.models import ClockSyncStatus, ProbedMediaInfo
 from app.services.hardware_service import HardwareSettingsService
+from app.services.mediamtx_manager import render_mediamtx_config
 from app.services.recorder_ipc import RecorderIpcServer
+from app.services.recording_indexer import RecordingIndexer
 from app.services.vault import AesGcmVault
 from app.web.app_factory import create_web_app
 from app.web.container import UdsRecorderIpcClient
@@ -278,5 +288,168 @@ async def test_phase_h1_hardware_api_http_status_matrix_rbac_and_reboot_grace(
             r503 = await admin_c.get(f"/api/cameras/{cam_id}/hardware?refresh=true")
             assert r503.status_code == 503 and r503.json()["code"] == "busy"
             assert int(r503.headers["retry-after"]) >= 1
+    finally:
+        await ipc_server.stop()
+
+
+class _MutableClock:
+    """Deterministic clock allowing DST boundary verification in integration tests."""
+
+    def __init__(self, epoch: int, mono: float = 200.0) -> None:
+        self.epoch = epoch
+        self.mono = mono
+
+    def now_epoch_sec(self) -> int:
+        return self.epoch
+
+    def monotonic(self) -> float:
+        return self.mono
+
+
+class _StubSegmentProber:
+    """Fixed-duration MediaProber simulating 180s HEVC+AAC MediaMTX fMP4 segments."""
+
+    def probe(self, file_path: Path) -> ProbedMediaInfo:
+        return ProbedMediaInfo(
+            duration_sec=180.0,
+            codec=AppConstants.CODEC_H265,
+            width=800,
+            height=448,
+            has_audio=True,
+        )
+
+
+@pytest.mark.integration
+async def test_phase_h3_mid_recording_sync_time_preserves_segment_ordering_and_path(
+    tmp_path: Path,
+) -> None:
+    """Mid-recording Sync Time updates camera OSD only — zero MediaMTX segment rename/disorder."""
+    storage_dir = tmp_path / "storage"
+    recordings_root = storage_dir / "recordings"
+    sent_timesync_payloads: list[dict[str, object]] = []
+
+    async def _run_rpc_handler(params: dict[str, object]) -> dict[str, object]:
+        body = params["request_body"]
+        assert isinstance(body, dict)
+        if body.get("Method") == "set":
+            ipcam = body.get("IPCam")
+            if isinstance(ipcam, dict) and "SystemOperation" in ipcam:
+                sent_timesync_payloads.append(ipcam)
+        return {"status": "ok", "in_band": True, "reply": {"option": "success"}, "rtt_sec": 0.08}
+
+    async def _health_handler(_p: dict[str, object]) -> dict[str, object]:
+        return {"storage_healthy": True, "now_mono": 500.0, "workers": {}}
+
+    async def _reload_handler(_p: dict[str, object]) -> dict[str, object]:
+        return {"active_camera_ids": []}
+
+    sock_path = tmp_path / "h3_sync_recorder.sock"
+    ipc_server = RecorderIpcServer(
+        sock_path,
+        {"run_rpc": _run_rpc_handler, "health": _health_handler, "reload_cameras": _reload_handler},
+    )
+    await ipc_server.start()
+    try:
+        base_container, _ = _build_test_container(tmp_path, sock_path=sock_path)
+        db = SqliteDatabase(tmp_path / "nvr.db")
+        cam_repo = SqliteCameraRepository(db)
+        ev_repo = SqliteEventRepository(db)
+        rec_repo = SqliteRecordingRepository(db)
+        vault = AesGcmVault(b"W" * AppConstants.VAULT_KEY_BYTES)
+        winter_epoch = int(datetime(2026, 12, 6, 12, 2, 15, tzinfo=UTC).timestamp())
+        clock = _MutableClock(epoch=winter_epoch)
+
+        hw_svc = HardwareSettingsService(
+            camera_repo=cam_repo,
+            event_repo=ev_repo,
+            vault=vault,
+            ipc_client=UdsRecorderIpcClient(sock_path),
+            clock_sync_checker=_OkClockChecker(),
+            clock=clock,
+        )
+        container = replace(base_container, hardware_service=hw_svc)
+        app = create_web_app(container)
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            assert (
+                await client.post(
+                    "/api/auth/setup",
+                    json={"username": "admin", "password": "AdminPassword123"},
+                )
+            ).status_code == 201
+            cam_r = await client.post(
+                "/api/cameras",
+                json={
+                    "name": "50ft Road",
+                    "device_id": "6233744713",
+                    "username": "admin",
+                    "password": "CamPassword123",
+                    "timezone": "America/Toronto",
+                },
+            )
+            assert cam_r.status_code == 201
+            cam_id = cam_r.json()["id"]
+
+            # 1. MediaMTX YAML anchors recordPath to host UTC clock (%Y-%m-%d_%H-%M-%S-%f)
+            yaml_cfg = render_mediamtx_config([cam_id], "secretpass", storage_dir=storage_dir)
+            assert "%Y-%m-%d_%H-%M-%S-%f" in yaml_cfg
+
+            # 2. Index segment 1 before mid-recording Sync Time
+            cam_dir = recordings_root / f"cam_{cam_id}"
+            cam_dir.mkdir(parents=True, exist_ok=True)
+            seg1 = cam_dir / "2026-12-06_12-00-00-000000.mp4"
+            seg1.write_bytes(b"ftypmp42-seg1")
+            indexer = RecordingIndexer(recordings_root, rec_repo, prober=_StubSegmentProber())
+            idx1 = indexer.index_segment(cam_id, seg1)
+            assert idx1.clip is not None and idx1.action == "indexed_complete"
+            seg1_bytes_before = seg1.read_bytes()
+
+            # 3. Execute Sync Time mid-recording (EST = -500) -> updates OSD only
+            sync_winter = await client.post(f"/api/cameras/{cam_id}/sync-time")
+            assert sync_winter.status_code == 200
+            winter_body = sync_winter.json()
+            assert winter_body["status"] == FieldStatus.APPLIED.value
+            assert winter_body["ntp_verified"] is True
+            assert winter_body["applied_tz_code"] == -500
+            assert seg1.is_file() and seg1.read_bytes() == seg1_bytes_before
+
+            # 4. Subsequent segments continue monotonically anchored to NVR host UTC clock
+            seg2 = cam_dir / "2026-12-06_12-03-00-000000.mp4"
+            seg3 = cam_dir / "2026-12-06_12-06-00-000000.mp4"
+            seg2.write_bytes(b"ftypmp42-seg2")
+            seg3.write_bytes(b"ftypmp42-seg3")
+            assert indexer.index_segment(cam_id, seg2).action == "indexed_complete"
+            assert indexer.index_segment(cam_id, seg3).action == "indexed_complete"
+
+            clips = rec_repo.list_in_range(
+                cam_id, "2026-12-06T00:00:00Z", "2026-12-06T23:59:59Z"
+            )
+            assert [c.file_path for c in clips] == [
+                str(seg1.resolve()),
+                str(seg2.resolve()),
+                str(seg3.resolve()),
+            ]
+            assert [c.start_utc for c in clips] == [
+                "2026-12-06T12:00:00Z",
+                "2026-12-06T12:03:00Z",
+                "2026-12-06T12:06:00Z",
+            ]
+            assert [c.end_utc for c in clips] == [
+                "2026-12-06T12:03:00Z",
+                "2026-12-06T12:06:00Z",
+                "2026-12-06T12:09:00Z",
+            ]
+
+            # 5. Verify camera_time_synced event emitted and DST spring-forward yields EDT (-400)
+            events = ev_repo.list_events(camera_id=cam_id, limit=20)
+            assert any(ev.event_type == CameraEventType.CAMERA_TIME_SYNCED.value for ev in events)
+
+            clock.epoch = int(datetime(2026, 3, 9, 12, 0, 0, tzinfo=UTC).timestamp())
+            sync_dst = await client.post(f"/api/cameras/{cam_id}/sync-time")
+            assert sync_dst.status_code == 200
+            assert sync_dst.json()["applied_tz_code"] == -400
+            assert len(sent_timesync_payloads) == 2
     finally:
         await ipc_server.stop()

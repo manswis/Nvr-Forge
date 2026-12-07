@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -16,8 +17,9 @@ from app.db.database import SqliteDatabase
 from app.db.event_repo import SqliteEventRepository
 from app.domain.enums import FieldStatus, UserRole
 from app.domain.hw_registry import HW_ACTION_REGISTRY, HW_MODEL_PROFILES
-from app.domain.models import AuthPrincipal, CameraRecord
+from app.domain.models import AuthPrincipal, CameraRecord, ClockSyncStatus
 from app.schemas.cameras import CameraResponse
+from app.services.hardware_service import HardwareSettingsService
 from app.services.kp2p.netsdk_client import (
     Kp2pNetSdkTransport,
     NetSdkClient,
@@ -406,6 +408,94 @@ def test_phase_h2_camera_hardware_ui_contract_and_backend_parity() -> None:
         "expected offline window",
     ):
         assert app_marker in app_js, f"Missing Phase H2 coordinator wiring in app.js: {app_marker}"
+
+
+@pytest.mark.unit
+async def test_phase_h3_ui_dto_fixture_projection_and_zero_signal_omission(
+    tmp_path: Path,
+) -> None:
+    """Verifies Tab 2 DTO projection for never-probed, unsupported FW, and omitted signal."""
+    fixture_path = _REPO_ROOT / AppConstants.HW_FIXTURE_DIR_RELATIVE / "c3-q-aps-4g__4.6.24.5.json"
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    cap_reply = json.loads(json.dumps(fixture["capability_probe"]))
+    nodes = json.loads(json.dumps(fixture["nodes"]))
+    omit_signal = {"flag": False}
+
+    class _FixtureUiIpc:
+        async def call(
+            self, action: str, params: dict[str, object] | None = None
+        ) -> dict[str, object]:
+            assert action == "run_rpc" and params is not None
+            body = params["request_body"]
+            assert isinstance(body, dict)
+            if "CapabilitySet" in body:
+                return {"ok": True, "data": {"status": "ok", "reply": cap_reply, "rtt_sec": 0.1}}
+            ipcam = body.get("IPCam")
+            assert isinstance(ipcam, dict)
+            if "ChannelStatus" in ipcam and omit_signal["flag"]:
+                return {"ok": True, "data": {"status": "ok", "reply": {"IPCam": {}}, "rtt_sec": 0.1}}
+            for key, node_key in (
+                ("ModeSetting", "ModeSetting"),
+                ("AlarmSetting", "AlarmSetting.MotionDetection"),
+                ("PromptSounds", "PromptSounds"),
+                ("VideoManager", "VideoManager"),
+                ("V2", "V2.System"),
+                ("SystemOperation", "SystemOperation.TimeSync"),
+                ("TfcardManager", "TfcardManager"),
+                ("ChannelStatus", "ChannelStatus"),
+                ("DeviceInfo", "DeviceInfo"),
+            ):
+                if key in ipcam:
+                    return {
+                        "ok": True,
+                        "data": {"status": "ok", "reply": nodes[node_key], "rtt_sec": 0.1},
+                    }
+            return {"ok": True, "data": {"status": "ok", "reply": {"IPCam": {}}, "rtt_sec": 0.1}}
+
+    class _OkClock:
+        async def check(self) -> ClockSyncStatus:
+            return ClockSyncStatus(True, "sntp", 0.001, "SNTP verified")
+
+    db = SqliteDatabase(tmp_path / "nvr.db")
+    db.initialize()
+    cam_repo = SqliteCameraRepository(db)
+    ev_repo = SqliteEventRepository(db)
+    vault = AesGcmVault(load_or_create_master_key(tmp_path))
+    cam_repo.upsert(CameraRecord("c_ui", "50ft", "6233744713", 0, "admin", vault.encrypt("pw")))
+    admin = AuthPrincipal("u1", "admin", UserRole.ADMIN, "cookie")
+    svc = HardwareSettingsService(
+        camera_repo=cam_repo,
+        event_repo=ev_repo,
+        vault=vault,
+        ipc_client=_FixtureUiIpc(),
+        clock_sync_checker=_OkClock(),
+    )
+
+    # 1. Never-probed empty state DTO
+    st_empty = await svc.get_hardware_state(admin, "c_ui", refresh=False)
+    assert st_empty.never_probed is True
+    assert st_empty.fields == []
+    assert st_empty.signal_strength is None
+
+    # 2. Live refresh with ChannelStatus omitted by fixture -> signal omitted (no row rendered)
+    omit_signal["flag"] = True
+    st_no_sig = await svc.get_hardware_state(admin, "c_ui", refresh=True)
+    assert st_no_sig.never_probed is False
+    assert st_no_sig.supported_for_edit is True
+    assert st_no_sig.signal_strength is None and st_no_sig.signal_as_of_utc is None
+    assert len(st_no_sig.fields) == len(HW_MODEL_PROFILES[0].fields)
+
+    # 3. Live refresh with ChannelStatus present -> real signal + as-of timestamp populated
+    omit_signal["flag"] = False
+    st_sig = await svc.get_hardware_state(admin, "c_ui", refresh=True)
+    assert st_sig.signal_strength == 100 and st_sig.signal_as_of_utc is not None
+
+    # 4. Unsupported firmware -> read-only banner metadata populated, zero writable fields
+    cap_reply["IPCam"]["DeviceInfo"]["FWVersion"] = "9.9.9.9"
+    st_ro = await svc.get_hardware_state(admin, "c_ui", refresh=True)
+    assert st_ro.supported_for_edit is False
+    assert st_ro.read_only_notice is not None and "read-only" in st_ro.read_only_notice
+    assert all(not f.writable for f in st_ro.fields)
 
 
 @pytest.mark.integration
