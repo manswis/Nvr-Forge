@@ -65,7 +65,7 @@ def test_app_constants_invariants() -> None:
     assert AppConstants.KEEPALIVE_INTERVAL_SEC == 10.0
     assert AppConstants.BACKOFF_STEPS_SEC == (8, 15, 30, 60)
     assert len(AppConstants.KP2P_AES_KEY) == 16
-    assert AppConstants.DB_LATEST_SCHEMA_VERSION == 4
+    assert AppConstants.DB_LATEST_SCHEMA_VERSION == 5
     assert AppConstants.SCHEDULE_SLOT_MIN == 5
     assert AppConstants.SCHEDULE_SLOTS_PER_WEEK == 2016
 

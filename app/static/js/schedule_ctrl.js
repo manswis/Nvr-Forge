@@ -224,6 +224,109 @@
   }
 
   /**
+   * Format a sorted list of weekday indices (0=Mon..6=Sun) into a concise human range.
+   * @param {number[]} days
+   * @returns {string}
+   */
+  function _formatCollapsedDayLabel(days) {
+    const key = days.join(",");
+    if (days.length === S.WEEKDAYS.length) return "Every day";
+    if (key === "0,1,2,3,4") return "Mon – Fri";
+    if (key === "5,6") return "Sat – Sun";
+    return days
+      .map((d) => {
+        const found = S.WEEKDAYS.find((w) => w.id === d);
+        return found ? found.label : String(d);
+      })
+      .join(", ");
+  }
+
+  /**
+   * Collapse identical weekdays into unified summary rows (1 row when uniform, grouped when mixed).
+   * @param {Array<{id: string, start_min: number, end_min: number, days: number[]}>} intervals
+   * @param {boolean} [use24h]
+   * @returns {Array<{key: string, dayLabel: string, summaryText: string, segments: Array<{key: string, leftPct: number, widthPct: number, overnight: boolean}>}>}
+   */
+  function buildCollapsedScheduleGroups(intervals, use24h = false) {
+    const dayBuckets = new Map();
+    for (const wd of S.WEEKDAYS) {
+      const segs = projectDayCoverageSegments(intervals, wd.id);
+      const dayIntervals = (intervals || [])
+        .filter((iv) => Array.isArray(iv.days) && iv.days.includes(wd.id))
+        .sort((a, b) => Number(a.start_min) - Number(b.start_min));
+      const sig = segs.map((s) => `${s.leftPct}:${s.widthPct}`).join("|");
+      if (!dayBuckets.has(sig)) {
+        dayBuckets.set(sig, {
+          days: [],
+          segments: segs,
+          intervals: dayIntervals,
+        });
+      }
+      dayBuckets.get(sig).days.push(wd.id);
+    }
+
+    const out = [];
+    for (const [sig, entry] of dayBuckets.entries()) {
+      const summaryText =
+        entry.intervals.length > 0
+          ? entry.intervals.map((iv) => formatIntervalRange(iv, use24h)).join(", ")
+          : entry.segments.length > 0
+            ? "Overnight carryover"
+            : "Off";
+      out.push({
+        key: `${entry.days.join("-")}_${sig}`,
+        dayLabel: _formatCollapsedDayLabel(entry.days),
+        summaryText,
+        segments: entry.segments,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Return sorted list of all supported IANA timezone identifiers (always includes UTC + extraTz).
+   * @param {string|null|undefined} [extraTz]
+   * @returns {string[]}
+   */
+  function listAllTimezones(extraTz = null) {
+    let raw = [];
+    try {
+      if (typeof Intl !== "undefined" && typeof Intl.supportedValuesOf === "function") {
+        raw = Intl.supportedValuesOf("timeZone");
+      }
+    } catch (_err) {
+      raw = [];
+    }
+    const set = new Set(raw && raw.length > 0 ? raw : C.FALLBACK_TIMEZONES);
+    set.add("UTC");
+    if (extraTz && typeof extraTz === "string" && extraTz.trim()) {
+      set.add(extraTz.trim());
+    }
+    return Array.from(set).sort((a, b) => (a === "UTC" ? -1 : b === "UTC" ? 1 : a.localeCompare(b)));
+  }
+
+  /**
+   * Format live clock "Now: HH:MM" in the target camera timezone.
+   * @param {string} timezone
+   * @param {number} [nowMs]
+   * @param {boolean} [use24h]
+   * @returns {string}
+   */
+  function formatCurrentTimeInTimezone(timezone, nowMs = Date.now(), use24h = false) {
+    const dt = new Date(Number.isFinite(nowMs) ? nowMs : Date.now());
+    try {
+      return new Intl.DateTimeFormat(undefined, {
+        timeZone: timezone || "UTC",
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: !use24h,
+      }).format(dt);
+    } catch (_err) {
+      return dt.toISOString().slice(11, 16) + " UTC";
+    }
+  }
+
+  /**
    * Construct a fresh unsaved default interval (09:00 AM - 05:00 PM, Every Day) with unique ID.
    * @param {Array<{id?: string}>} [existing]
    * @returns {{id: string, start_min: number, end_min: number, days: number[], kind: string}}
@@ -380,6 +483,9 @@
     buildSmartNextInterval,
     projectDayCoverageSegments,
     buildWeeklyMatrix,
+    buildCollapsedScheduleGroups,
+    listAllTimezones,
+    formatCurrentTimeInTimezone,
     formatNextTransitionLabel,
     serializeIntervalsForApi,
     modeLabel,

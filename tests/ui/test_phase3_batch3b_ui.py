@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from app.domain.enums import FieldStatus, UserRole
 from app.domain.hw_registry import HW_ACTION_REGISTRY, HW_MODEL_PROFILES
 from app.domain.models import AuthPrincipal, CameraRecord, ClockSyncStatus
 from app.schemas.cameras import CameraResponse
+from app.services.camera_service import CameraCreateParams, CameraService, CameraUpdateParams
 from app.services.hardware_service import HardwareSettingsService
 from app.services.kp2p.netsdk_client import (
     Kp2pNetSdkTransport,
@@ -120,6 +122,18 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         ".ui-live-popover",
         ".ui-live-badge-tl",
         ".ui-live-badge-tr",
+        ".ui-modal-glass",
+        ".ui-modal-glass-header",
+        ".ui-modal-scroll",
+        ".ui-cam-thumb",
+        ".ui-tabs",
+        ".ui-group",
+        ".ui-group-title",
+        ".ui-group-footer",
+        ".ui-group-header",
+        ".ui-seg",
+        ".ui-day",
+        ".ui-savebar",
         "align-self: start",
         "container-type: inline-size",
         "@container (max-width: 360px)",
@@ -130,8 +144,6 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         ".live-widget-maximized must follow .ui-live-tile in input.css so position:fixed wins"
     )
     for compiled_token in (
-        ".ui-week-matrix",
-        ".ui-week-row",
         ".ui-week-track",
         ".ui-time-pill",
         ".ui-time-picker",
@@ -156,6 +168,18 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         ".ui-live-popover",
         ".ui-live-badge-tl",
         ".ui-live-badge-tr",
+        ".ui-modal-glass",
+        ".ui-modal-glass-header",
+        ".ui-modal-scroll",
+        ".ui-cam-thumb",
+        ".ui-tabs",
+        ".ui-group",
+        ".ui-group-title",
+        ".ui-group-footer",
+        ".ui-group-header",
+        ".ui-seg",
+        ".ui-day",
+        ".ui-savebar",
         "align-self:start",
         "container-type:inline-size",
         "@container (max-width: 360px)",
@@ -199,29 +223,31 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "Daily Recording Volume (14-Day Bars)",
         "ui-kpi-grid",
         "openCameraSheet(cam, 'nvr')",
-        "Show Widget on Live Home",
+        "Show on Live Home",
+        "Camera on",
         "Load hardware settings from camera",
-        "Unsupported firmware — read-only",
-        "About This Device",
-        "Camera Alerts",
-        "Screen &amp; Sound",
-        "Advanced Device Settings",
-        "Hardware Maintenance",
-        "Carrier / Local IP",
-        "MAC Address",
-        "Signal Strength",
-        "Sync Device Time Now",
-        "Raw JSON Inspector (Read-Only)",
-        "Format TF Card...",
+        "Unsupported firmware (read-only)",
+        "About this device",
+        "Camera alerts",
+        "Screen &amp; sound",
+        "Advanced device settings",
+        "Hardware maintenance",
+        "IP address",
+        "MAC address",
+        "Signal strength",
+        "Sync device time now",
+        "Raw JSON inspector (read-only)",
+        "Format TF card...",
         "Filter settings...",
         "Run Reconcile Now",
         "Send Test Webhook",
         "Export Configuration JSON",
         "k.key_prefix",
-        "Refresh from Camera",
-        "cameraHwCacheBadge",
+        "Sync now",
+        "Syncing...",
+        "cameraHwLastSyncedLabel",
         "ui-modal-backdrop",
-        "ui-modal-panel ui-modal-md",
+        "ui-modal-panel ui-modal-md ui-modal-glass",
         "ui-switch",
         "zoomLevelOptions",
         "absolute inset-0 origin-center",
@@ -242,12 +268,12 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "timelineGapsForCamera(cam.id)",
         "degradedCameraEntries",
         "cameraDegradedReason(",
-        "Recording Schedule",
-        "Weekly Overview",
-        "weeklyScheduleMatrix",
-        "Schedule Rules",
-        "ui-week-matrix",
-        "+ Add Interval",
+        "Recording schedule",
+        "collapsedScheduleGroups",
+        "cameraTimezoneOptions",
+        "needsCameraTimezoneConfirmation",
+        "cameraCurrentTimeLabel",
+        "+ Add interval",
         "openTimePicker(idx, 'start_min')",
         "openTimePicker(idx, 'end_min')",
         "ui-time-picker",
@@ -267,8 +293,8 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "cameraDiscardAlertOpen",
         "Unsaved Changes",
         "Discard Changes",
-        "Danger Zone",
-        "Copy Recording Config...",
+        "Danger zone",
+        "Copy configuration...",
         "Timezone Mismatch Warning",
         "toggleCameraEnabled(",
         "ui-live-tile",
@@ -288,7 +314,7 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
     sched_marker = 'id="nvr-schedule-section"'
     assert sched_marker in index_html
     sched_tail = index_html.split(sched_marker, maxsplit=1)[1]
-    sched_slice = sched_tail.split("Stream &amp; Identity", maxsplit=1)[0]
+    sched_slice = sched_tail.split("Stream &amp; identity", maxsplit=1)[0]
     assert 'type="time"' not in sched_slice, "Schedule editor must not use <input type='time'>"
     assert "<select" not in sched_slice, "Schedule editor must use Option C picker, not <select>"
 
@@ -307,6 +333,8 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
     assert "build5MinTimeOptions" in sched_js and "formatNextTransitionLabel" in sched_js
     assert "decomposeMinutes" in sched_js and "composeMinutes" in sched_js
     assert "hour12To24" in sched_js and "buildWeeklyMatrix" in sched_js
+    assert "buildCollapsedScheduleGroups" in sched_js and "listAllTimezones" in sched_js
+    assert "formatCurrentTimeInTimezone" in sched_js
     assert "matchDayPreset" in sched_js and "buildSmartNextInterval" in sched_js
     assert "validateSchedule" in api_js and "copyRecordingConfig" in api_js
     assert "new MediaStream()" in player_js and "onAudioBlocked" in player_js
@@ -360,7 +388,7 @@ def test_phase_h2_camera_hardware_ui_contract_and_backend_parity() -> None:
         "cameraHw.dto.never_probed",
         "Load hardware settings from camera",
         "!cameraHw.dto.supported_for_edit",
-        "Unsupported firmware — read-only",
+        "Unsupported firmware (read-only)",
         "cameraHw.busyRetryAfterSec > 0",
         "cameraHwPendingRebootKeys.length > 0",
         "cameraHw.rebootVerifications.length > 0",
@@ -374,17 +402,18 @@ def test_phase_h2_camera_hardware_ui_contract_and_backend_parity() -> None:
         "hwAdvancedFields",
         "hwIsChildField",
         "hwIsFieldVisible",
+        "hwIsMotionDisabled",
+        "hwIsFieldWarnActive",
         "hwFieldNotice(field.key)",
-        "Clock &amp; OSD Time",
-        "Sync Device Time Now",
+        "Sync device time now",
         "NVR host NTP unverified",
         "cameraHw.rebootConfirmOpen",
         "Confirm Save &amp; Reboot",
         "cameraHwRebootPauseSec",
         "Reboot...",
-        "Raw JSON Inspector (Read-Only)",
+        "Raw JSON inspector (read-only)",
         "C.HARDWARE.RAW_INSPECT_SECTIONS",
-        "Inspect Selected Sections",
+        "Inspect selected sections",
     ):
         assert marker in hw_slice, f"Missing Phase H2 Tab 2 UI marker: {marker}"
 
@@ -405,6 +434,10 @@ def test_phase_h2_camera_hardware_ui_contract_and_backend_parity() -> None:
         "mergeStaleSnapshot",
         "formatTimeHm",
         "formatSyncedAt",
+        "formatRelativeSynced",
+        "fieldDisplayLabel",
+        "isMotionGatedDisabled",
+        "isFieldActiveWarning",
         "formatClockDrift",
         "formatTfStatus",
         "isTfCardFormattable",
@@ -876,3 +909,181 @@ async def test_kp2p_inband_rpc_transport_slash_escaping_and_ipc_timeout(
     await uds.call("health")
     await uds.call("setup_rpc", {"camera_id": "c1", "request_body": {}})
     assert recorded_timeouts == [3.0, AppConstants.WEB_RECORDER_IPC_RPC_TIMEOUT_SEC]
+
+
+def _relative_luminance(rgb: tuple[int, int, int]) -> float:
+    """Compute WCAG 2.1 relative luminance for an sRGB triplet."""
+    channels: list[float] = []
+    for raw in rgb:
+        srgb = raw / 255.0
+        channels.append(srgb / 12.92 if srgb <= 0.03928 else ((srgb + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+
+def _contrast_ratio(fg: tuple[int, int, int], bg: tuple[int, int, int]) -> float:
+    """Compute WCAG 2.1 contrast ratio between foreground and background sRGB colors."""
+    l1 = _relative_luminance(fg)
+    l2 = _relative_luminance(bg)
+    hi, lo = (l1, l2) if l1 >= l2 else (l2, l1)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+class _CameraModalDomInspector(HTMLParser):
+    """Lightweight HTML parser verifying Cupertino modal structural invariants."""
+
+    _VOID_TAGS = frozenset({"img", "input", "br", "hr", "meta", "link"})
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.text_chunks: list[str] = []
+        self.max_group_depth = 0
+        self._group_depth = 0
+        self._seg_depth = 0
+        self._scroll_depth = 0
+        self._stack: list[tuple[bool, bool, bool]] = []
+        self.seg_accent_buttons: list[str] = []
+        self.savebar_inside_scroll = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        classes = set((attr_map.get("class") or "").split())
+        is_group = "ui-group" in classes
+        is_seg = "ui-seg" in classes
+        is_scroll = "ui-modal-scroll" in classes
+        if self._seg_depth > 0 and tag == "button" and "bg-accent" in classes:
+            self.seg_accent_buttons.append(attr_map.get("class") or "")
+        if self._scroll_depth > 0 and "ui-savebar" in classes:
+            self.savebar_inside_scroll = True
+        if tag in self._VOID_TAGS:
+            return
+        self._stack.append((is_group, is_seg, is_scroll))
+        if is_group:
+            self._group_depth += 1
+            self.max_group_depth = max(self.max_group_depth, self._group_depth)
+        if is_seg:
+            self._seg_depth += 1
+        if is_scroll:
+            self._scroll_depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self._VOID_TAGS or not self._stack:
+            return
+        was_group, was_seg, was_scroll = self._stack.pop()
+        if was_group:
+            self._group_depth = max(0, self._group_depth - 1)
+        if was_seg:
+            self._seg_depth = max(0, self._seg_depth - 1)
+        if was_scroll:
+            self._scroll_depth = max(0, self._scroll_depth - 1)
+
+    def handle_data(self, data: str) -> None:
+        stripped = data.strip()
+        if stripped:
+            self.text_chunks.append(stripped)
+
+
+@pytest.mark.unit
+def test_camera_settings_modal_design_and_contrast_contracts() -> None:
+    """Guards against jargon, nested groups, accent overload, overlap, and low contrast."""
+    index_html = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    input_css = _FRONTEND_CSS.read_text(encoding="utf-8")
+
+    modal_start = index_html.index('id="camera-settings-modal"')
+    modal_end = index_html.index("<!-- UNSAVED CHANGES ALERT DIALOG", modal_start)
+    modal_slice = index_html[modal_start:modal_end]
+
+    inspector = _CameraModalDomInspector()
+    inspector.feed(modal_slice)
+    visible_text = " ".join(inspector.text_chunks)
+
+    # 1. Zero implementation jargon or em-dash copy in user-visible Camera Settings text
+    banned_copy = ("kp2p_", "fMP4", "Mux", "Cached in DB", "TZ:", " — ")
+    for banned in banned_copy:
+        assert banned not in visible_text, f"Banned settings copy found: {banned!r}"
+
+    # 2. Zero nested .ui-group inside .ui-group, neutral .ui-seg, sticky savebar inside scroll
+    assert inspector.max_group_depth == 1, "Nested .ui-group containers are forbidden"
+    assert not inspector.seg_accent_buttons, ".ui-seg active selection must remain neutral"
+    assert inspector.savebar_inside_scroll, ".ui-savebar must live inside .ui-modal-scroll"
+
+    # 3. Header decluttered: no header Snapshot, no header retry-stream button, no static Disruptive
+    header_slice = modal_slice.split("</header>", maxsplit=1)[0]
+    assert "downloadSnapshot" not in header_slice
+    assert "connectCameraStream" not in header_slice
+    assert "pauseForApp" not in header_slice
+    assert ">Disruptive<" not in modal_slice
+    assert "Camera Hardware..." not in index_html
+
+    # 4. Timezone uses full IANA <select> preserving .ui-select .ui-row-control (zero free typing)
+    assert 'id="cam-timezone-select"' in modal_slice
+    assert 'class="ui-select ui-row-control tabular-nums"' in modal_slice
+
+    # 5. Automated WCAG AA (>= 4.5:1) contrast verification on secondary text in Dark & Light modes
+    dark_match = re.search(r'--rgb-text-secondary:\s*(\d+)\s+(\d+)\s+(\d+);', input_css)
+    assert dark_match is not None
+    dark_sec = (int(dark_match.group(1)), int(dark_match.group(2)), int(dark_match.group(3)))
+    assert _contrast_ratio(dark_sec, (44, 44, 48)) >= 4.5
+    assert _contrast_ratio(dark_sec, (24, 24, 28)) >= 4.5
+
+    light_block = input_css.split(':root[data-theme="light"]', maxsplit=1)[1]
+    light_match = re.search(r'--rgb-text-secondary:\s*(\d+)\s+(\d+)\s+(\d+);', light_block)
+    assert light_match is not None
+    light_sec = (int(light_match.group(1)), int(light_match.group(2)), int(light_match.group(3)))
+    assert _contrast_ratio(light_sec, (255, 255, 255)) >= 4.5
+    assert _contrast_ratio(light_sec, (244, 244, 247)) >= 4.5
+
+
+@pytest.mark.unit
+async def test_camera_timezone_confirmed_migration_and_service_lifecycle(tmp_path: Path) -> None:
+    """Verifies SQLite v5 timezone_confirmed backfill and CameraService CRUD persistence."""
+    db = SqliteDatabase(tmp_path / "tz.sqlite3")
+    db.initialize()
+    cam_repo = SqliteCameraRepository(db)
+    ev_repo = SqliteEventRepository(db)
+    vault = AesGcmVault(load_or_create_master_key(tmp_path / "master.key"))
+    svc = CameraService(camera_repo=cam_repo, event_repo=ev_repo, vault=vault)
+    admin = AuthPrincipal(
+        user_id="u1", username="admin", role=UserRole.ADMIN, auth_method="session"
+    )
+
+    # 1. Default UTC creation leaves timezone_confirmed=False
+    cam_utc = await svc.create_camera(
+        admin,
+        CameraCreateParams(name="Front Gate", device_id="DEV_UTC_1"),
+    )
+    assert cam_utc.timezone == "UTC" and cam_utc.timezone_confirmed is False
+    assert CameraResponse.from_record(cam_utc).timezone_confirmed is False
+
+    # 2. Non-UTC creation automatically marks timezone_confirmed=True
+    cam_ist = await svc.create_camera(
+        admin,
+        CameraCreateParams(name="Back Gate", device_id="DEV_IST_1", timezone="Asia/Kolkata"),
+    )
+    assert cam_ist.timezone == "Asia/Kolkata" and cam_ist.timezone_confirmed is True
+
+    # 3. Unrelated update preserves timezone_confirmed=False
+    cam_toggled = await svc.update_camera(admin, cam_utc.id, CameraUpdateParams(enabled=False))
+    assert cam_toggled.timezone_confirmed is False
+
+    # 4. Explicit Keep UTC persists timezone_confirmed=True across reloads
+    cam_confirmed = await svc.update_camera(
+        admin,
+        cam_utc.id,
+        CameraUpdateParams(timezone="UTC", timezone_confirmed=True),
+    )
+    assert cam_confirmed.timezone == "UTC" and cam_confirmed.timezone_confirmed is True
+    reloaded = cam_repo.get_by_id(cam_utc.id)
+    assert reloaded is not None and reloaded.timezone_confirmed is True
+
+    # 5. Changing timezone without explicit flag also marks timezone_confirmed=True
+    cam_utc2 = await svc.create_camera(
+        admin,
+        CameraCreateParams(name="Side Gate", device_id="DEV_UTC_2"),
+    )
+    assert cam_utc2.timezone_confirmed is False
+    cam_ny = await svc.update_camera(
+        admin,
+        cam_utc2.id,
+        CameraUpdateParams(timezone="America/New_York"),
+    )
+    assert cam_ny.timezone == "America/New_York" and cam_ny.timezone_confirmed is True

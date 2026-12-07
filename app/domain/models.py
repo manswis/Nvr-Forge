@@ -278,6 +278,7 @@ class CameraRecord:
     recording_mode: str = RecordingMode.CONTINUOUS.value
     recording_schedule_json: str = "[]"
     expected_offline_until_utc: str | None = None
+    timezone_confirmed: bool = False
 
     def __repr__(self) -> str:
         """Return safe representation redacting encrypted secret blobs."""

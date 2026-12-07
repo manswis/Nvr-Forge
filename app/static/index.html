@@ -31,20 +31,20 @@
       } catch (_e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/css/app.css?v=l1c">
-  <script defer src="/static/js/constants.js?v=l1c"></script>
-  <script defer src="/static/js/theme.js?v=l1c"></script>
-  <script defer src="/static/js/api_client.js?v=l1c"></script>
-  <script defer src="/static/js/layout_store.js?v=l1c"></script>
-  <script defer src="/static/js/player.js?v=l1c"></script>
-  <script defer src="/static/js/auth.js?v=l1c"></script>
-  <script defer src="/static/js/recordings_ctrl.js?v=l1c"></script>
-  <script defer src="/static/js/charts.js?v=l1c"></script>
-  <script defer src="/static/js/settings_ctrl.js?v=l1c"></script>
-  <script defer src="/static/js/schedule_ctrl.js?v=l1c"></script>
-  <script defer src="/static/js/hardware_ctrl.js?v=l1c"></script>
-  <script defer src="/static/js/app.js?v=l1c"></script>
-  <script defer src="/static/js/vendor/alpine.min.js?v=l1c"></script>
+  <link rel="stylesheet" href="/static/css/app.css?v=l2c">
+  <script defer src="/static/js/constants.js?v=l2c"></script>
+  <script defer src="/static/js/theme.js?v=l2c"></script>
+  <script defer src="/static/js/api_client.js?v=l2c"></script>
+  <script defer src="/static/js/layout_store.js?v=l2c"></script>
+  <script defer src="/static/js/player.js?v=l2c"></script>
+  <script defer src="/static/js/auth.js?v=l2c"></script>
+  <script defer src="/static/js/recordings_ctrl.js?v=l2c"></script>
+  <script defer src="/static/js/charts.js?v=l2c"></script>
+  <script defer src="/static/js/settings_ctrl.js?v=l2c"></script>
+  <script defer src="/static/js/schedule_ctrl.js?v=l2c"></script>
+  <script defer src="/static/js/hardware_ctrl.js?v=l2c"></script>
+  <script defer src="/static/js/app.js?v=l2c"></script>
+  <script defer src="/static/js/vendor/alpine.min.js?v=l2c"></script>
 </head>
 <body class="min-h-[100dvh] bg-canvas text-text-primary">
   <div id="nvr-root" x-data="nvrApp()" class="min-h-[100dvh]">
@@ -784,7 +784,7 @@
                           </div>
                         </div>
 
-                        <!-- Camera & Hardware Settings -->
+                        <!-- Camera Settings -->
                         <button
                           type="button"
                           role="menuitem"
@@ -794,18 +794,6 @@
                           <span>Camera Settings...</span>
                           <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
                         </button>
-
-                        <template x-if="cam.driver !== 'rtsp'">
-                          <button
-                            type="button"
-                            role="menuitem"
-                            class="ui-live-menu-item"
-                            @click.stop="closeTileOverlays(cam.id); openCameraSheet(cam, 'hardware')"
-                          >
-                            <span>Camera Hardware...</span>
-                            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
-                          </button>
-                        </template>
 
                         <!-- Demoted Disruptive Action: Free 4G Camera for Mobile App (15 min) -->
                         <template x-if="isAdmin && cam.network_scope === 'wan_4g' && !isCameraPaused(cam)">
@@ -1689,223 +1677,265 @@
   </template>
 
   <!-- ====================================================================== -->
-  <!-- VIEW 4: UNIFIED PER-CAMERA SETTINGS MODAL (CUPERTINO CENTERED DIALOG)  -->
+  <!-- VIEW 4: UNIFIED PER-CAMERA SETTINGS MODAL (CUPERTINO FROSTED INSET)    -->
   <!-- ====================================================================== -->
   <template x-if="cameraSheetOpen && activeCameraSheetRecord">
-    <div class="ui-modal-backdrop" @click.self="requestCloseCameraSheet()">
-      <div class="ui-modal-panel ui-modal-md relative" role="dialog" aria-modal="true" aria-label="Camera Settings">
+    <div id="camera-settings-modal" class="ui-modal-backdrop" @click.self="requestCloseCameraSheet()">
+      <div class="ui-modal-panel ui-modal-md ui-modal-glass relative" role="dialog" aria-modal="true" aria-label="Camera Settings">
         <div class="md:hidden py-2 flex justify-center shrink-0"><span class="w-9 h-1 rounded-full bg-text-muted/40"></span></div>
 
-        <!-- Sticky Modal Header -->
-        <div class="px-5 md:px-6 py-4 border-b border-subtle bg-surface shrink-0 space-y-3">
-          <div class="flex items-start justify-between gap-3">
+        <!-- Clean Modal Header: Cached Snapshot Thumbnail + Identity + Single Badge + Underline Tabs -->
+        <header class="ui-modal-glass-header">
+          <div class="ui-modal-header-top">
             <div class="flex items-center gap-3 min-w-0">
-              <span class="w-9 h-9 rounded-lg bg-inset border border-subtle flex items-center justify-center shrink-0 text-text-secondary">
-                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/></svg>
-              </span>
-              <div class="min-w-0">
-                <div class="flex items-center gap-2 min-w-0 flex-wrap">
-                  <span
-                    class="w-2 h-2 rounded-full shrink-0"
-                    :class="cameraConnectionDotClass(activeCameraSheetRecord)"
-                  ></span>
-                  <h2 class="text-sm font-semibold tracking-tight truncate" x-text="activeCameraSheetRecord.name"></h2>
+              <!-- 40x40 Cached Snapshot Thumbnail (Zero 4G wake; camera fallback when uncached) -->
+              <div class="ui-cam-thumb">
+                <template x-if="lastFrames[activeCameraSheetRecord.id]">
+                  <img
+                    :src="lastFrames[activeCameraSheetRecord.id]"
+                    :alt="activeCameraSheetRecord.name + ' preview'"
+                  >
+                </template>
+                <template x-if="!lastFrames[activeCameraSheetRecord.id]">
+                  <svg class="w-5 h-5 text-text-secondary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+                </template>
+              </div>
+
+              <div class="min-w-0 space-y-0.5">
+                <div class="flex items-center gap-2.5 min-w-0 flex-wrap">
+                  <h2 class="text-base font-semibold tracking-tight truncate" x-text="cameraNvrForm.name.trim() || activeCameraSheetRecord.name"></h2>
                   <span
                     class="ui-tag shrink-0 tabular-nums"
                     :class="cameraRecordingBadge(activeCameraSheetRecord).cssClass"
                     x-text="cameraRecordingBadge(activeCameraSheetRecord).label"
                   ></span>
-                  <span class="ui-tag shrink-0" x-text="activeCameraSheetRecord.network_scope === 'wan_4g' ? '4G' : 'LAN'"></span>
                 </div>
-                <p class="text-xs text-text-muted font-mono ui-selectable truncate" x-text="activeCameraSheetRecord.device_id + ' · ' + activeCameraSheetRecord.driver"></p>
+                <p class="text-xs text-text-secondary truncate" x-text="cameraModalSubtitle"></p>
               </div>
             </div>
+
             <button type="button" class="ui-btn-ghost shrink-0" aria-label="Close camera settings" @click="requestCloseCameraSheet()">
-              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
             </button>
           </div>
 
-          <!-- Segmented Switcher + Quick Actions -->
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="ui-segmented">
-              <template x-for="tb in C.CAMERA_SHEET_TABS" :key="tb.id">
-                <button
-                  type="button"
-                  class="ui-segmented-btn"
-                  :data-active="cameraSheetTab === tb.id"
-                  @click="switchCameraSheetTab(tb.id)"
-                  x-text="tb.label"
-                ></button>
-              </template>
-            </div>
-            <div class="flex flex-wrap items-center gap-1.5">
-              <template x-if="isAdmin && activeCameraSheetRecord.network_scope === 'wan_4g'">
-                <button type="button" class="ui-btn-secondary" @click="pauseForApp(activeCameraSheetRecord)">Pause 15m</button>
-              </template>
-              <button type="button" class="ui-btn-secondary" @click="downloadSnapshot(activeCameraSheetRecord)">Snapshot</button>
-              <button type="button" class="ui-btn-ghost" title="Retry live stream" aria-label="Retry live stream" @click="connectCameraStream(activeCameraSheetRecord.id)">
-                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
-              </button>
-            </div>
+          <!-- Underline Navigation Tabs (Distinct from segmented setting controls) -->
+          <div class="ui-tabs" role="tablist" aria-label="Camera settings sections">
+            <template x-for="tb in C.CAMERA_SHEET_TABS" :key="tb.id">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="cameraSheetTab === tb.id"
+                @click="switchCameraSheetTab(tb.id)"
+                x-text="tb.label"
+              ></button>
+            </template>
           </div>
-        </div>
+        </header>
 
-        <!-- Scrollable Modal Body -->
-        <div
-          class="flex-1 min-h-0 overflow-y-auto p-5 md:p-6 space-y-5 bg-canvas/40 pb-safe-modal"
-          :class="isCameraFloatingSaveVisible ? 'pb-24' : ''"
-        >
+        <!-- Scrollable Modal Body + Sticky Bottom Save Bar (Reserves height, zero field overlap) -->
+        <div class="ui-modal-scroll">
+          <div class="ui-modal-scroll-inner p-5 space-y-6">
 
-          <!-- TAB 1: NVR & STREAM -->
-          <div x-show="cameraSheetTab === 'nvr'" class="space-y-5">
-            <template x-if="cameraNvrForm.error">
-              <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-error" x-text="cameraNvrForm.error"></div>
-            </template>
+            <!-- TAB 1: NVR & STREAM -->
+            <div x-show="cameraSheetTab === 'nvr'" class="space-y-6">
+              <template x-if="cameraNvrForm.error">
+                <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-error" x-text="cameraNvrForm.error"></div>
+              </template>
 
-            <template x-if="cameraDegradedReason(activeCameraSheetRecord.id)">
-              <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-warn">
-                <span class="font-semibold">Fail-Safe Schedule Alert:</span>
-                <span x-text="cameraDegradedReason(activeCameraSheetRecord.id) === 'bad_timezone' ? ' Invalid camera timezone — recording 24/7 until timezone is fixed.' : ' Corrupt schedule data — recording 24/7 until schedule is re-saved.'"></span>
-              </div>
-            </template>
-
-            <!-- Instant Power & Visibility Switches -->
-            <div class="space-y-2">
-              <div class="ui-group-label">Quick Controls (Applies Immediately)</div>
-              <div class="ui-list-group">
-                <div class="ui-row">
-                  <div class="min-w-0">
-                    <div class="text-xs font-medium">Show Widget on Live Home</div>
-                    <div class="text-xs text-text-secondary">Hide tile without changing background recording</div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    class="ui-switch"
-                    :aria-checked="isWidgetVisible(activeCameraSheetRecord.id)"
-                    :data-checked="isWidgetVisible(activeCameraSheetRecord.id)"
-                    @click="toggleWidgetVisibility(activeCameraSheetRecord)"
-                  ><span class="ui-switch-thumb"></span></button>
+              <template x-if="cameraDegradedReason(activeCameraSheetRecord.id)">
+                <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-warn">
+                  <span class="font-semibold">Fail-safe recording active:</span>
+                  <span x-text="cameraDegradedReason(activeCameraSheetRecord.id) === 'bad_timezone' ? ' Invalid camera timezone. Recording 24/7 until timezone is fixed.' : ' Corrupt schedule data. Recording 24/7 until schedule is saved again.'"></span>
                 </div>
+              </template>
 
-                <div class="ui-row">
-                  <div class="min-w-0">
-                    <div class="text-xs font-medium">Enable Camera</div>
-                    <div class="text-xs text-text-secondary">Master switch — turning off stops live view and all background recording while preserving your recording mode and schedule.</div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    class="ui-switch"
-                    :disabled="!isAdmin || cameraNvrForm.busy"
-                    :aria-checked="cameraNvrForm.enabled"
-                    :data-checked="cameraNvrForm.enabled"
-                    @click="toggleCameraEnabled(activeCameraSheetRecord)"
-                  ><span class="ui-switch-thumb"></span></button>
-                </div>
-              </div>
-            </div>
-
-            <!-- RECORDING MODE, AUDIO & SCHEDULE -->
-            <div id="nvr-schedule-section" class="space-y-2">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="ui-group-label">Recording</div>
-                <template x-if="isAdmin && cameras.length > 1">
-                  <button
-                    type="button"
-                    class="ui-btn-secondary"
-                    :disabled="isCameraNvrTabDirty"
-                    :title="isCameraNvrTabDirty ? 'Save pending changes first' : 'Copy saved recording mode and schedule to other cameras'"
-                    @click="openCopyRecordingConfigModal(activeCameraSheetRecord)"
-                  >Copy Recording Config...</button>
-                </template>
-              </div>
-
-              <div class="ui-panel overflow-hidden">
-                <!-- 3-Way Recording Mode Segmented Control -->
-                <div class="p-4 space-y-3 border-b border-subtle">
-                  <div class="flex flex-wrap items-center justify-between gap-2">
+              <!-- Group 1: This browser (Browser-local preference isolated) -->
+              <section>
+                <h3 class="ui-group-title">This browser</h3>
+                <div class="ui-group">
+                  <div class="ui-row">
                     <div class="min-w-0">
-                      <div class="text-xs font-medium">Recording Mode</div>
-                      <div class="text-xs text-text-secondary">
-                        <span x-show="cameraRecDraft.mode === 'live_only'">On-demand live view only — zero background recording and minimal 4G usage.</span>
-                        <span x-show="cameraRecDraft.mode === 'continuous'">Continuous 24/7 recording to USB storage.</span>
-                        <span x-show="cameraRecDraft.mode === 'scheduled'">Record automatically during configured weekly intervals (camera timezone).</span>
-                      </div>
+                      <div class="ui-row__label">Show on Live Home</div>
+                      <div class="ui-row__caption">This browser only.</div>
                     </div>
-                    <span class="ui-tag tabular-nums shrink-0" x-text="'TZ: ' + (cameraNvrForm.timezone || activeCameraSheetRecord.timezone || 'UTC')"></span>
+                    <button
+                      type="button"
+                      role="switch"
+                      class="ui-switch"
+                      aria-label="Show on Live Home"
+                      :aria-checked="isWidgetVisible(activeCameraSheetRecord.id)"
+                      :data-checked="isWidgetVisible(activeCameraSheetRecord.id)"
+                      @click="toggleWidgetVisibility(activeCameraSheetRecord)"
+                    ><span class="ui-switch-thumb"></span></button>
                   </div>
+                </div>
+              </section>
 
-                  <div class="ui-segmented w-full grid grid-cols-3" :class="!cameraNvrForm.enabled ? 'opacity-60' : ''">
-                    <template x-for="rm in C.RECORDING_MODES" :key="rm.id">
+              <!-- Group 2: Camera (Global immediate power switch) -->
+              <section>
+                <h3 class="ui-group-title">Camera</h3>
+                <div class="ui-group">
+                  <div class="ui-row">
+                    <div class="min-w-0">
+                      <div class="ui-row__label">Camera on</div>
+                      <div class="ui-row__caption">When off, live view and recording stop. Your settings are kept.</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      class="ui-switch"
+                      aria-label="Camera on"
+                      :disabled="!isAdmin || cameraNvrForm.busy"
+                      :aria-checked="cameraNvrForm.enabled"
+                      :data-checked="cameraNvrForm.enabled"
+                      @click="toggleCameraEnabled(activeCameraSheetRecord)"
+                    ><span class="ui-switch-thumb"></span></button>
+                  </div>
+                </div>
+                <p class="ui-group-footer">Changes apply right away.</p>
+              </section>
+
+              <!-- Group 3 & 4: Recording Mode, Audio & Weekly Schedule -->
+              <section id="nvr-schedule-section" class="space-y-6">
+                <div>
+                  <div class="ui-group-header">
+                    <h3 class="ui-group-title">Recording</h3>
+                    <template x-if="isAdmin && cameras.length > 1">
                       <button
                         type="button"
-                        class="ui-segmented-btn disabled:cursor-not-allowed"
-                        :data-active="cameraRecDraft.mode === rm.id"
-                        :disabled="!isAdmin || !cameraNvrForm.enabled"
-                        @click="selectRecordingMode(rm.id)"
-                        x-text="rm.label"
-                      ></button>
+                        class="ui-link-btn"
+                        :disabled="isCameraNvrTabDirty"
+                        :title="isCameraNvrTabDirty ? 'Save pending changes first' : 'Copy saved recording mode and schedule to other cameras'"
+                        @click="openCopyRecordingConfigModal(activeCameraSheetRecord)"
+                      >Copy configuration...</button>
                     </template>
                   </div>
 
-                  <template x-if="!cameraNvrForm.enabled">
-                    <div class="text-xs text-text-muted">
-                      Camera is disabled — your recording mode and schedule are preserved and will resume when re-enabled.
-                    </div>
-                  </template>
-                </div>
-
-                <!-- Record Audio Track (disabled & grayed in Live Only or when Camera Disabled) -->
-                <div class="ui-row" :class="(!cameraNvrForm.enabled || cameraRecDraft.mode === 'live_only') ? 'opacity-60' : ''">
-                  <div class="min-w-0">
-                    <div class="text-xs font-medium">Record Audio Track</div>
-                    <div
-                      class="text-xs text-text-secondary"
-                      x-text="cameraRecDraft.mode === 'live_only' ? 'Not used in Live Only mode (live audio remains available via speaker button)' : 'Mux camera AAC audio into recorded fMP4 clips'"
-                    ></div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    class="ui-switch"
-                    :disabled="!isAdmin || !cameraNvrForm.enabled || cameraRecDraft.mode === 'live_only'"
-                    :aria-checked="cameraNvrForm.record_audio"
-                    :data-checked="cameraNvrForm.record_audio"
-                    @click="cameraNvrForm.record_audio = !cameraNvrForm.record_audio"
-                  ><span class="ui-switch-thumb"></span></button>
-                </div>
-
-                <!-- Weekly Schedule Editor (Visible when Scheduled mode selected) -->
-                <template x-if="cameraRecDraft.mode === 'scheduled'">
-                  <div class="p-4 space-y-4 border-t border-subtle" :class="!cameraNvrForm.enabled ? 'opacity-60' : ''">
-                    <!-- 1. Read-Only 7-Day Weekly Overview Matrix -->
-                    <div class="space-y-2">
-                      <div class="flex flex-wrap items-center justify-between gap-2">
-                        <div class="flex items-center gap-2 flex-wrap">
-                          <span class="text-xs font-semibold">Recording Schedule</span>
-                          <span class="text-xs text-text-muted">Weekly Overview</span>
-                          <span
-                            class="ui-tag tabular-nums"
-                            :class="cameraRecDraft.valid ? 'ui-status-ok' : 'ui-status-error'"
-                            x-text="cameraRecDraft.validating ? 'Checking...' : (cameraRecDraft.valid ? (cameraRecDraft.totalHoursPerWeek + ' h/wk') : 'Conflict')"
-                          ></span>
+                  <div class="ui-group">
+                    <div class="ui-group-block space-y-3" :class="!cameraNvrForm.enabled ? 'opacity-60' : ''">
+                      <div class="min-w-0">
+                        <div class="ui-row__label">Recording mode</div>
+                        <div class="ui-row__caption">
+                          <span x-show="cameraRecDraft.mode === 'live_only'">Never saves clips. Minimal cellular usage until Live View opens.</span>
+                          <span x-show="cameraRecDraft.mode === 'continuous'">Records 24/7 to USB storage even when all browsers are closed.</span>
+                          <span x-show="cameraRecDraft.mode === 'scheduled'">Records during configured weekly time windows.</span>
                         </div>
-                        <button
-                          type="button"
-                          class="ui-btn-ghost tabular-nums"
-                          title="Toggle 12-hour or 24-hour clock format"
-                          @click="toggleScheduleClockFormat()"
-                          x-text="use24HourClock ? '24h' : '12h'"
-                        ></button>
                       </div>
 
-                      <div class="ui-week-matrix" aria-label="Read-only weekly recording coverage overview">
-                        <template x-for="row in weeklyScheduleMatrix" :key="row.id">
-                          <div class="ui-week-row">
-                            <span class="ui-week-day" x-text="row.label"></span>
+                      <!-- Neutral Elevated Segmented Selection Control -->
+                      <div class="ui-seg" role="radiogroup" aria-label="Recording mode">
+                        <template x-for="rm in C.RECORDING_MODES" :key="rm.id">
+                          <button
+                            type="button"
+                            role="radio"
+                            :aria-checked="cameraRecDraft.mode === rm.id"
+                            :disabled="!isAdmin || !cameraNvrForm.enabled"
+                            @click="selectRecordingMode(rm.id)"
+                            x-text="rm.label"
+                          ></button>
+                        </template>
+                      </div>
+
+                      <template x-if="!cameraNvrForm.enabled">
+                        <div class="ui-row__caption">
+                          Camera is off. Your recording mode and schedule are kept and will resume when turned back on.
+                        </div>
+                      </template>
+                    </div>
+
+                    <!-- Record Audio (dimmed & disabled in Live Only or when Camera is off) -->
+                    <div class="ui-row" :aria-disabled="!cameraNvrForm.enabled || cameraRecDraft.mode === 'live_only'">
+                      <div class="min-w-0">
+                        <div class="ui-row__label">Record audio</div>
+                        <div
+                          class="ui-row__caption"
+                          x-text="cameraRecDraft.mode === 'live_only' ? 'Not used in Live Only mode. Live speaker audio still works.' : 'Include sound in saved clips.'"
+                        ></div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        class="ui-switch"
+                        aria-label="Record audio"
+                        :disabled="!isAdmin || !cameraNvrForm.enabled || cameraRecDraft.mode === 'live_only'"
+                        :aria-checked="cameraNvrForm.record_audio"
+                        :data-checked="cameraNvrForm.record_audio"
+                        @click="cameraNvrForm.record_audio = !cameraNvrForm.record_audio"
+                      ><span class="ui-switch-thumb"></span></button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Recording Schedule Group (Visible when Scheduled mode selected) -->
+                <template x-if="cameraRecDraft.mode === 'scheduled'">
+                  <div :class="!cameraNvrForm.enabled ? 'opacity-60' : ''">
+                    <div class="ui-group-header">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <h3 class="ui-group-title">Recording schedule</h3>
+                        <span
+                          class="text-xs tabular-nums"
+                          :class="cameraRecDraft.valid ? 'text-text-secondary' : 'text-status-warn font-semibold'"
+                          x-text="cameraRecDraft.validating ? 'Checking...' : (cameraRecDraft.valid ? (cameraRecDraft.totalHoursPerWeek + ' h/wk') : 'Conflict')"
+                        ></span>
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <button
+                          type="button"
+                          class="ui-link-muted tabular-nums"
+                          title="Toggle 12-hour or 24-hour clock format"
+                          @click="toggleScheduleClockFormat()"
+                          x-text="'Clock: ' + (use24HourClock ? '24h' : '12h')"
+                        ></button>
+                        <template x-if="isAdmin">
+                          <button
+                            type="button"
+                            class="ui-link-btn"
+                            :disabled="!cameraNvrForm.enabled || cameraRecDraft.intervals.length >= C.SCHEDULE.MAX_INTERVALS"
+                            @click="addScheduleInterval()"
+                          >+ Add interval</button>
+                        </template>
+                      </div>
+                    </div>
+
+                    <!-- Unconfirmed UTC Timezone Guard Callout -->
+                    <template x-if="needsCameraTimezoneConfirmation">
+                      <div class="ui-tz-callout text-xs ui-status-warn space-y-2">
+                        <div class="font-medium tabular-nums" x-text="'Schedule times use UTC (Now: ' + cameraCurrentTimeLabel + ').'"></div>
+                        <div class="opacity-90">Confirm the camera timezone before saving a schedule or syncing device time.</div>
+                        <template x-if="isAdmin">
+                          <div class="flex items-center gap-2 pt-1 flex-wrap">
+                            <template x-if="browserTimezone && browserTimezone !== 'UTC'">
+                              <button
+                                type="button"
+                                class="ui-btn-primary"
+                                :disabled="cameraNvrForm.busy"
+                                @click="confirmCameraTimezone(browserTimezone)"
+                                x-text="'Use ' + browserTimezone"
+                              ></button>
+                            </template>
+                            <button
+                              type="button"
+                              class="ui-btn-secondary"
+                              :disabled="cameraNvrForm.busy"
+                              @click="confirmCameraTimezone('UTC')"
+                            >Keep UTC</button>
+                          </div>
+                        </template>
+                      </div>
+                    </template>
+
+                    <div class="ui-group">
+                      <!-- Smart Collapsed-When-Uniform Weekly Coverage Summary -->
+                      <div class="ui-group-block space-y-2.5" aria-label="Weekly recording coverage summary">
+                        <template x-for="grp in collapsedScheduleGroups" :key="grp.key">
+                          <div class="space-y-1.5">
+                            <div class="flex items-center justify-between gap-2 text-xs tabular-nums">
+                              <span class="font-medium text-text-primary" x-text="grp.dayLabel"></span>
+                              <span class="text-text-secondary truncate" x-text="grp.summaryText"></span>
+                            </div>
                             <div class="ui-week-track">
-                              <template x-for="seg in row.segments" :key="seg.key">
+                              <template x-for="seg in grp.segments" :key="seg.key">
                                 <span
                                   class="absolute top-0 bottom-0 rounded-full"
                                   :class="cameraRecDraft.valid ? 'bg-accent' : 'bg-status-error'"
@@ -1915,7 +1945,7 @@
                             </div>
                           </div>
                         </template>
-                        <div class="ui-week-ruler">
+                        <div class="flex items-center justify-between text-xs text-text-muted tabular-nums pt-1">
                           <span x-text="use24HourClock ? '00:00' : '12A'"></span>
                           <span x-text="use24HourClock ? '06:00' : '6A'"></span>
                           <span x-text="use24HourClock ? '12:00' : '12P'"></span>
@@ -1923,40 +1953,21 @@
                           <span x-text="use24HourClock ? '24:00' : '12A'"></span>
                         </div>
                       </div>
-                    </div>
 
-                    <!-- Backend Validation Error Banner -->
-                    <template x-if="cameraRecDraft.validationError">
-                      <div class="rounded-lg px-3 py-2 text-xs ui-status-error" x-text="cameraRecDraft.validationError"></div>
-                    </template>
-
-                    <!-- 2. Editable Schedule Rules (Clearly Separated from Read-Only Overview) -->
-                    <div class="pt-2 border-t border-subtle space-y-2.5">
-                      <div class="flex flex-wrap items-center justify-between gap-2">
-                        <div class="ui-group-label">Schedule Rules</div>
-                        <template x-if="isAdmin">
-                          <button
-                            type="button"
-                            class="ui-btn-secondary"
-                            :disabled="!cameraNvrForm.enabled || cameraRecDraft.intervals.length >= C.SCHEDULE.MAX_INTERVALS"
-                            @click="addScheduleInterval()"
-                          >+ Add Interval</button>
-                        </template>
-                      </div>
-
+                      <!-- Empty Interval Notice -->
                       <template x-if="cameraRecDraft.intervals.length === 0">
-                        <div class="rounded-lg p-3 bg-inset border border-subtle text-xs text-text-secondary">
-                          No intervals added yet. Click "+ Add Interval" to configure scheduled recording windows.
+                        <div class="ui-group-block text-xs text-text-secondary text-center">
+                          No intervals added yet. Tap "+ Add interval" above.
                         </div>
                       </template>
 
+                      <!-- Editable Schedule Rule Rows (No Nested Cards) -->
                       <template x-for="(item, idx) in cameraRecDraft.intervals" :key="item.id">
-                        <div class="rounded-lg p-3 bg-inset border border-subtle space-y-3">
-                          <!-- Row 1: Tappable 5-Minute Time Pills + Overnight Badge + Delete -->
+                        <div class="ui-group-block space-y-3">
                           <div class="flex flex-wrap items-end gap-2">
                             <div class="flex-1 min-w-0 grid grid-cols-2 gap-2">
                               <div class="space-y-1">
-                                <span class="block text-xs text-text-muted">Start</span>
+                                <span class="block text-xs text-text-secondary">Start</span>
                                 <button
                                   type="button"
                                   class="ui-time-pill"
@@ -1970,7 +1981,7 @@
                                 </button>
                               </div>
                               <div class="space-y-1">
-                                <span class="block text-xs text-text-muted">End</span>
+                                <span class="block text-xs text-text-secondary">End</span>
                                 <button
                                   type="button"
                                   class="ui-time-pill"
@@ -2003,15 +2014,15 @@
                             </template>
                           </div>
 
-                          <!-- Row 2: Editable M T W T F S S Pills + 1-Tap Day Presets -->
+                          <!-- Tinted Weekday Chips + Day Presets -->
                           <div class="flex flex-wrap items-center justify-between gap-2">
-                            <div class="flex flex-wrap items-center gap-1">
+                            <div class="flex flex-wrap items-center gap-1.5">
                               <template x-for="wd in C.SCHEDULE.WEEKDAYS" :key="wd.id">
                                 <button
                                   type="button"
-                                  class="ui-segmented-btn min-w-[2.75rem] border border-subtle"
-                                  :data-active="item.days.includes(wd.id)"
+                                  class="ui-day"
                                   :aria-pressed="item.days.includes(wd.id)"
+                                  :aria-label="wd.label"
                                   :title="wd.label"
                                   :disabled="!isAdmin || !cameraNvrForm.enabled"
                                   @click="toggleScheduleDay(idx, wd.id)"
@@ -2034,377 +2045,492 @@
                           </div>
                         </div>
                       </template>
+
+                      <!-- Backend Schedule Validation Error Row -->
+                      <template x-if="cameraRecDraft.validationError">
+                        <div class="ui-group-block text-xs ui-status-error" x-text="cameraRecDraft.validationError"></div>
+                      </template>
                     </div>
+
+                    <p class="ui-group-footer tabular-nums" x-text="'Now: ' + cameraCurrentTimeLabel + ' (' + (cameraNvrForm.timezone || 'UTC') + ')'"></p>
                   </div>
                 </template>
-              </div>
-            </div>
+              </section>
 
-            <!-- Stream & Identity -->
-            <div class="space-y-2">
-              <div class="ui-group-label">Stream &amp; Identity</div>
-              <div class="ui-list-group">
-                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
-                  <label class="text-xs font-medium shrink-0">Display Name</label>
-                  <input type="text" class="ui-input ui-row-control" x-model="cameraNvrForm.name" :disabled="!isAdmin">
-                </div>
-
-                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
-                  <label class="text-xs font-medium shrink-0">Default Stream Profile</label>
-                  <select class="ui-select ui-row-control" x-model.number="cameraNvrForm.default_stream" :disabled="!isAdmin">
-                    <option :value="1">Sub SD (Low 4G Data)</option>
-                    <option :value="0">Main HD (High Quality)</option>
-                  </select>
-                </div>
-
-                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
-                  <label class="text-xs font-medium shrink-0">Camera Display Timezone</label>
-                  <input type="text" class="ui-input ui-row-control ui-selectable" x-model="cameraNvrForm.timezone" :disabled="!isAdmin">
-                </div>
-              </div>
-            </div>
-
-            <!-- Quotas & Retention Overrides (Always Expanded) -->
-            <div class="space-y-2">
-              <div class="ui-group-label">Quotas &amp; Retention Overrides</div>
-              <div class="ui-list-group">
-                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
-                  <div class="min-w-0">
-                    <label class="text-xs font-medium">HD Auto-Revert (Minutes)</label>
-                    <div class="text-xs text-text-secondary">Automatically drop 4G cameras back to SD</div>
+              <!-- Group 5: Stream & identity (Preserves .ui-input / .ui-select / .ui-row-control sizing) -->
+              <section>
+                <h3 class="ui-group-title">Stream &amp; identity</h3>
+                <div class="ui-group">
+                  <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                    <label for="cam-display-name" class="ui-row__label shrink-0">Display name</label>
+                    <input id="cam-display-name" type="text" class="ui-input ui-row-control" x-model="cameraNvrForm.name" :disabled="!isAdmin">
                   </div>
-                  <input type="number" min="0" max="1440" class="ui-input ui-row-control tabular-nums" x-model.number="cameraNvrForm.auto_revert_min" :disabled="!isAdmin">
-                </div>
 
-                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
-                  <div class="min-w-0">
-                    <label class="text-xs font-medium">Monthly 4G Cap (GB)</label>
-                    <div class="text-xs text-text-secondary">Leave empty for unlimited</div>
-                  </div>
-                  <input type="number" step="0.1" min="1" class="ui-input ui-row-control tabular-nums" placeholder="Unlimited" x-model="cameraNvrForm.monthly_cap_gb" :disabled="!isAdmin">
-                </div>
-
-                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
-                  <label class="text-xs font-medium">Retention Override (Days)</label>
-                  <input type="number" min="1" max="365" class="ui-input ui-row-control tabular-nums" placeholder="Global default" x-model="cameraNvrForm.retention_days_override" :disabled="!isAdmin">
-                </div>
-
-                <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
-                  <label class="text-xs font-medium">Segment Override (Seconds)</label>
-                  <input type="number" min="30" max="3600" class="ui-input ui-row-control tabular-nums" placeholder="Global default" x-model="cameraNvrForm.segment_sec_override" :disabled="!isAdmin">
-                </div>
-              </div>
-            </div>
-
-            <!-- Danger Zone (Bottom of Scrollable NVR & Stream Tab) -->
-            <template x-if="isAdmin">
-              <div class="space-y-2">
-                <div class="ui-group-label">Danger Zone</div>
-                <div class="ui-list-group">
-                  <div class="ui-row flex-wrap">
+                  <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
                     <div class="min-w-0">
-                      <div class="text-xs font-medium">Delete Camera</div>
-                      <div class="text-xs text-text-secondary">Remove this camera configuration from NVR-Forge</div>
+                      <label for="cam-default-quality" class="ui-row__label">Default quality</label>
+                      <div class="ui-row__caption">Standard saves cellular data.</div>
                     </div>
-                    <button type="button" class="ui-btn-danger shrink-0" @click="requestCameraDestructiveAction('delete')">Delete Camera...</button>
+                    <select id="cam-default-quality" class="ui-select ui-row-control" x-model.number="cameraNvrForm.default_stream" :disabled="!isAdmin">
+                      <option :value="1">Standard (saves data)</option>
+                      <option :value="0">High definition</option>
+                    </select>
+                  </div>
+
+                  <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                    <div class="min-w-0">
+                      <label for="cam-timezone-select" class="ui-row__label">Timezone</label>
+                      <div class="ui-row__caption tabular-nums" x-text="'Now: ' + cameraCurrentTimeLabel"></div>
+                    </div>
+                    <select
+                      id="cam-timezone-select"
+                      class="ui-select ui-row-control tabular-nums"
+                      x-model="cameraNvrForm.timezone"
+                      @change="cameraNvrForm.timezone_confirmed = true"
+                      :disabled="!isAdmin"
+                    >
+                      <template x-for="tz in cameraTimezoneOptions" :key="tz">
+                        <option :value="tz" :selected="tz === cameraNvrForm.timezone" x-text="tz"></option>
+                      </template>
+                    </select>
                   </div>
                 </div>
-              </div>
-            </template>
-          </div>
+              </section>
 
-          <!-- TAB 2: CAMERA HARDWARE (REV 4 BACKEND DTO-DRIVEN CUPERTINO UI) -->
-          <div id="camera-hardware-tab" x-show="cameraSheetTab === 'hardware'" class="space-y-4">
+              <!-- Group 6: Quotas & retention overrides (All existing controls preserved) -->
+              <section>
+                <h3 class="ui-group-title">Quotas &amp; retention</h3>
+                <div class="ui-group">
+                  <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                    <div class="min-w-0">
+                      <label for="cam-auto-revert" class="ui-row__label">HD auto-revert (minutes)</label>
+                      <div class="ui-row__caption">Drop cellular cameras back to standard quality.</div>
+                    </div>
+                    <input id="cam-auto-revert" type="number" min="0" max="1440" class="ui-input ui-row-control tabular-nums" x-model.number="cameraNvrForm.auto_revert_min" :disabled="!isAdmin">
+                  </div>
 
-            <!-- Cache Honesty & Explicit Refresh Bar -->
-            <template x-if="activeCameraSheetRecord.driver !== 'rtsp'">
-              <div class="ui-panel px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2 min-w-0 flex-wrap">
-                  <span
-                    class="ui-tag shrink-0"
-                    :class="cameraHwCacheBadge.cssClass"
-                    x-text="cameraHwCacheBadge.label"
-                  ></span>
-                  <span
-                    class="text-xs text-text-secondary tabular-nums truncate"
-                    x-text="cameraHwLastSyncedLabel"
-                  ></span>
+                  <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                    <div class="min-w-0">
+                      <label for="cam-monthly-cap" class="ui-row__label">Monthly 4G cap (GB)</label>
+                      <div class="ui-row__caption">Leave empty for unlimited.</div>
+                    </div>
+                    <input id="cam-monthly-cap" type="number" step="0.1" min="1" class="ui-input ui-row-control tabular-nums" placeholder="Unlimited" x-model="cameraNvrForm.monthly_cap_gb" :disabled="!isAdmin">
+                  </div>
+
+                  <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                    <label for="cam-retention-override" class="ui-row__label shrink-0">Retention override (days)</label>
+                    <input id="cam-retention-override" type="number" min="1" max="365" class="ui-input ui-row-control tabular-nums" placeholder="Global default" x-model="cameraNvrForm.retention_days_override" :disabled="!isAdmin">
+                  </div>
+
+                  <div class="ui-row flex-col sm:flex-row sm:items-center items-stretch">
+                    <label for="cam-segment-override" class="ui-row__label shrink-0">Segment override (seconds)</label>
+                    <input id="cam-segment-override" type="number" min="30" max="3600" class="ui-input ui-row-control tabular-nums" placeholder="Global default" x-model="cameraNvrForm.segment_sec_override" :disabled="!isAdmin">
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  class="ui-btn-secondary shrink-0"
-                  :disabled="cameraHwLoading || cameraHwBusy || cameraHw.busyRetryAfterSec > 0"
-                  @click="loadCameraHardware(activeCameraSheetRecord, true)"
+              </section>
+
+              <!-- Group 7: Camera actions (Separated operational yield action for 4G cameras) -->
+              <template x-if="isAdmin && activeCameraSheetRecord.network_scope === 'wan_4g'">
+                <section>
+                  <h3 class="ui-group-title">Camera actions</h3>
+                  <div class="ui-group">
+                    <div class="ui-row">
+                      <div class="min-w-0 flex-1">
+                        <div class="ui-row__label">Free camera for mobile app (15 min)</div>
+                        <div class="ui-row__caption">Temporarily stops recording so the mobile app can connect.</div>
+                      </div>
+                      <button
+                        type="button"
+                        class="ui-btn-secondary shrink-0"
+                        @click="isCameraPaused(activeCameraSheetRecord) ? resumeCamera(activeCameraSheetRecord) : pauseForApp(activeCameraSheetRecord)"
+                        x-text="isCameraPaused(activeCameraSheetRecord) ? 'Resume NVR' : 'Pause 15m'"
+                      ></button>
+                    </div>
+                  </div>
+                </section>
+              </template>
+
+              <!-- Group 8: Danger zone -->
+              <template x-if="isAdmin">
+                <section>
+                  <h3 class="ui-group-title">Danger zone</h3>
+                  <div class="ui-group">
+                    <div class="ui-row">
+                      <div class="min-w-0 flex-1">
+                        <div class="ui-row__label">Delete camera</div>
+                        <div class="ui-row__caption">Remove this camera configuration from NVR-Forge.</div>
+                      </div>
+                      <button type="button" class="ui-btn-danger shrink-0" @click="requestCameraDestructiveAction('delete')">Delete camera...</button>
+                    </div>
+                  </div>
+                </section>
+              </template>
+            </div>
+
+            <!-- TAB 2: CAMERA HARDWARE (BACKEND DTO-DRIVEN CUPERTINO INSET GROUPS) -->
+            <div id="camera-hardware-tab" x-show="cameraSheetTab === 'hardware'" class="space-y-6">
+
+              <!-- Contextual Sync Status Row (Plain Relative Copy, Zero Jargon Badge) -->
+              <template x-if="activeCameraSheetRecord.driver !== 'rtsp'">
+                <section>
+                  <div class="ui-group">
+                    <div class="ui-row flex-wrap">
+                      <span class="ui-row__caption ui-row__caption-inline tabular-nums" x-text="cameraHwLastSyncedLabel"></span>
+                      <button
+                        type="button"
+                        class="ui-link-btn shrink-0"
+                        :disabled="cameraHwLoading || cameraHwBusy || cameraHw.busyRetryAfterSec > 0"
+                        @click="loadCameraHardware(activeCameraSheetRecord, true)"
+                        x-text="cameraHwLoading ? 'Syncing...' : 'Sync now'"
+                      ></button>
+                    </div>
+                  </div>
+                </section>
+              </template>
+
+              <!-- Failure-Only Busy Cooldown Banner (HTTP 503 + Retry-After) -->
+              <template x-if="cameraHw.busyRetryAfterSec > 0">
+                <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-warn flex flex-wrap items-center justify-between gap-2">
+                  <span class="font-medium">Camera busy or recording precedence active. Retry cooldown in effect.</span>
+                  <span class="ui-tag ui-status-warn tabular-nums shrink-0" x-text="'Retry in ' + cameraHw.busyRetryAfterSec + 's'"></span>
+                </div>
+              </template>
+
+              <!-- Top-Level Hardware Error Banner -->
+              <template x-if="cameraHwError">
+                <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-error break-words" x-text="cameraHwError"></div>
+              </template>
+
+              <!-- RTSP Camera Read-Only Notice -->
+              <template x-if="activeCameraSheetRecord.driver === 'rtsp'">
+                <div class="ui-group">
+                  <div class="ui-group-block text-xs text-text-secondary">
+                    Generic RTSP cameras use NVR-only recording controls. Manage stream and retention settings in NVR &amp; Stream.
+                  </div>
+                </div>
+              </template>
+
+              <!-- Initial Cached Fetch Placeholder (Shown Only Before First DTO Arrives) -->
+              <template x-if="cameraHwLoading && activeCameraSheetRecord.driver !== 'rtsp' && !cameraHw.dto">
+                <div class="ui-group">
+                  <div class="ui-group-block flex items-center gap-2.5 text-xs text-text-secondary">
+                    <svg class="w-4 h-4 animate-spin shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                    <span>Loading hardware state...</span>
+                  </div>
+                </div>
+              </template>
+
+              <!-- Never-Probed Empty State (Zero 4G Wake on Open; Stays Mounted While Probing) -->
+              <template x-if="activeCameraSheetRecord.driver !== 'rtsp' && cameraHw.dto && cameraHw.dto.never_probed">
+                <div class="ui-group ui-hw-empty" :class="cameraHwLoading ? 'opacity-60 pointer-events-none transition' : ''">
+                  <div class="space-y-1 max-w-lg">
+                    <div class="text-sm font-semibold">Hardware settings not loaded yet</div>
+                    <p class="text-xs text-text-secondary">
+                      Opening this tab never wakes a sleeping 4G camera. Load once to probe supported hardware controls and cache them locally.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    class="ui-btn-primary"
+                    :disabled="cameraHwLoading || cameraHw.busyRetryAfterSec > 0"
+                    @click="loadCameraHardware(activeCameraSheetRecord, true)"
+                  >
+                    <span x-show="!cameraHwLoading">Load hardware settings from camera</span>
+                    <span x-show="cameraHwLoading">Loading hardware settings...</span>
+                  </button>
+                </div>
+              </template>
+
+              <!-- Probed Camera Hardware Controls (Inset Cupertino Groups — Stays Mounted During Refresh) -->
+              <template x-if="activeCameraSheetRecord.driver !== 'rtsp' && cameraHw.dto && !cameraHw.dto.never_probed">
+                <div
+                  class="space-y-6"
+                  :class="cameraHwLoading ? 'opacity-60 pointer-events-none transition' : ''"
+                  :aria-busy="cameraHwLoading"
                 >
-                  <svg class="w-4 h-4" :class="cameraHwLoading ? 'animate-spin' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
-                  <span x-text="cameraHwLoading ? 'Refreshing...' : 'Refresh from Camera'"></span>
-                </button>
-              </div>
-            </template>
 
-            <!-- Failure-Only Busy Cooldown Banner (HTTP 503 + Retry-After) -->
-            <template x-if="cameraHw.busyRetryAfterSec > 0">
-              <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-warn flex flex-wrap items-center justify-between gap-2">
-                <span class="font-medium">Camera busy or in recording precedence window — retry cooldown active.</span>
-                <span class="ui-tag ui-status-warn tabular-nums shrink-0" x-text="'Retry in ' + cameraHw.busyRetryAfterSec + 's'"></span>
-              </div>
-            </template>
-
-            <!-- Top-Level Hardware Error Banner -->
-            <template x-if="cameraHwError">
-              <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-error break-words" x-text="cameraHwError"></div>
-            </template>
-
-            <!-- RTSP Camera Read-Only Notice -->
-            <template x-if="activeCameraSheetRecord.driver === 'rtsp'">
-              <div class="ui-panel p-4 text-xs text-text-secondary">
-                Generic RTSP cameras use NVR-only recording controls. Manage stream and retention settings in the NVR &amp; Stream tab.
-              </div>
-            </template>
-
-            <!-- Initial Cached Fetch Placeholder (Shown Only Before First DTO Arrives) -->
-            <template x-if="cameraHwLoading && activeCameraSheetRecord.driver !== 'rtsp' && !cameraHw.dto">
-              <div class="ui-panel p-4 flex items-center gap-2.5 text-xs text-text-secondary">
-                <svg class="w-4 h-4 animate-spin shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
-                <span>Loading hardware state...</span>
-              </div>
-            </template>
-
-            <!-- Never-Probed Empty State (Zero 4G Wake on Open; Stays Mounted While Probing) -->
-            <template x-if="activeCameraSheetRecord.driver !== 'rtsp' && cameraHw.dto && cameraHw.dto.never_probed">
-              <div class="ui-panel ui-hw-empty" :class="cameraHwLoading ? 'opacity-60 pointer-events-none transition' : ''">
-                <span class="w-9 h-9 rounded-lg bg-inset border border-subtle flex items-center justify-center text-text-secondary">
-                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-                </span>
-                <div class="space-y-1 max-w-lg">
-                  <div class="text-sm font-semibold">Hardware settings not loaded yet</div>
-                  <p class="text-xs text-text-secondary">
-                    Opening this tab never wakes a sleeping 4G camera. Load once to probe supported hardware controls and cache them locally.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  class="ui-btn-primary"
-                  :disabled="cameraHwLoading || cameraHw.busyRetryAfterSec > 0"
-                  @click="loadCameraHardware(activeCameraSheetRecord, true)"
-                >
-                  <span x-show="!cameraHwLoading">Load hardware settings from camera</span>
-                  <span x-show="cameraHwLoading">Loading hardware settings...</span>
-                </button>
-              </div>
-            </template>
-
-            <!-- Probed Camera Hardware Controls (5 Inset Cupertino Groups — Stays Mounted & Disabled During Refresh) -->
-            <template x-if="activeCameraSheetRecord.driver !== 'rtsp' && cameraHw.dto && !cameraHw.dto.never_probed">
-              <div
-                class="space-y-5"
-                :class="cameraHwLoading ? 'opacity-60 pointer-events-none transition' : ''"
-                :aria-busy="cameraHwLoading"
-              >
-
-                <!-- Unsupported Firmware Fail-Closed Read-Only Banner -->
-                <template x-if="!cameraHw.dto.supported_for_edit">
-                  <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-warn space-y-1">
-                    <div class="font-semibold">Unsupported firmware — read-only</div>
-                    <div x-text="cameraHw.dto.read_only_notice || C.HARDWARE.UNSUPPORTED_FW_FALLBACK"></div>
-                  </div>
-                </template>
-
-                <!-- Pending Reboot Fields Banner (HTTP 202 PENDING_REBOOT) -->
-                <template x-if="cameraHwPendingRebootKeys.length > 0">
-                  <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-warn space-y-1">
-                    <div class="font-semibold">Changes pending camera reboot</div>
-                    <div x-text="cameraHwPendingRebootKeys.length + ' setting(s) accepted and will be verified automatically after the camera reconnects.'"></div>
-                  </div>
-                </template>
-
-                <!-- Reconnect Verification Summary -->
-                <template x-if="cameraHw.rebootVerifications.length > 0">
-                  <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-ok space-y-1">
-                    <div class="font-semibold">Post-reboot verification results</div>
-                    <template x-for="rv in cameraHw.rebootVerifications" :key="rv.key">
-                      <div class="flex flex-wrap items-center gap-2">
-                        <span class="font-mono" x-text="rv.key"></span>
-                        <span class="ui-tag" :class="hwFormatStatus(rv).cssClass" x-text="hwFormatStatus(rv).label"></span>
-                        <span class="text-text-secondary" x-show="rv.detail" x-text="rv.detail"></span>
-                      </div>
-                    </template>
-                  </div>
-                </template>
-
-                <!-- GROUP 1: ABOUT THIS DEVICE (READ-ONLY CARD) -->
-                <div class="space-y-2">
-                  <div class="ui-group-label">About This Device</div>
-                  <div class="ui-list-group">
-                    <div class="ui-row flex-wrap">
-                      <span class="text-xs text-text-secondary">Model</span>
-                      <span
-                        class="text-xs font-medium ui-selectable truncate"
-                        x-text="[cameraHw.dto.capability_model, cameraHw.dto.device_model].filter(Boolean).join(' · ') || 'Unknown'"
-                      ></span>
+                  <!-- Unsupported Firmware Fail-Closed Read-Only Banner -->
+                  <template x-if="!cameraHw.dto.supported_for_edit">
+                    <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-warn space-y-1">
+                      <div class="font-semibold">Unsupported firmware (read-only)</div>
+                      <div x-text="cameraHw.dto.read_only_notice || C.HARDWARE.UNSUPPORTED_FW_FALLBACK"></div>
                     </div>
-                    <div class="ui-row flex-wrap">
-                      <span class="text-xs text-text-secondary">Device ID</span>
-                      <span class="text-xs font-mono ui-selectable truncate" x-text="activeCameraSheetRecord.device_id"></span>
+                  </template>
+
+                  <!-- Pending Reboot Fields Banner (HTTP 202 PENDING_REBOOT) -->
+                  <template x-if="cameraHwPendingRebootKeys.length > 0">
+                    <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-warn space-y-1">
+                      <div class="font-semibold">Changes pending camera reboot</div>
+                      <div x-text="cameraHwPendingRebootKeys.length + ' setting(s) accepted and will be verified automatically after the camera reconnects.'"></div>
                     </div>
-                    <div class="ui-row flex-wrap">
-                      <span class="text-xs text-text-secondary">Firmware Version</span>
-                      <span
-                        class="text-xs font-mono tabular-nums ui-selectable truncate"
-                        :class="cameraHw.dto.supported_for_edit ? '' : 'text-status-warn'"
-                        x-text="cameraHw.dto.firmware_version || 'Unknown'"
-                      ></span>
-                    </div>
+                  </template>
 
-                    <!-- Admin-Only Carrier / Local IP -->
-                    <template x-if="isAdmin && cameraHw.dto.carrier_or_local_ip">
-                      <div class="ui-row flex-wrap">
-                        <div class="min-w-0">
-                          <div class="text-xs text-text-secondary">Carrier / Local IP</div>
-                          <div class="text-xs text-text-muted">Modem NAT or LAN address (not directly reachable over 4G)</div>
-                        </div>
-                        <span class="text-xs font-mono tabular-nums ui-selectable shrink-0" x-text="cameraHw.dto.carrier_or_local_ip"></span>
-                      </div>
-                    </template>
-
-                    <!-- Admin-Only MAC Address -->
-                    <template x-if="isAdmin && cameraHw.dto.mac_address">
-                      <div class="ui-row flex-wrap">
-                        <span class="text-xs text-text-secondary">MAC Address</span>
-                        <span class="text-xs font-mono tabular-nums ui-selectable shrink-0" x-text="cameraHw.dto.mac_address"></span>
-                      </div>
-                    </template>
-
-                    <!-- Live-Only Real Signal Strength ("as of HH:MM") -->
-                    <template x-if="cameraHw.dto.signal_strength !== null && cameraHw.dto.signal_strength !== undefined">
-                      <div class="ui-row flex-wrap">
-                        <div class="min-w-0">
-                          <div class="text-xs text-text-secondary">Signal Strength</div>
-                          <div
-                            class="text-xs text-text-muted tabular-nums"
-                            x-show="cameraHwSignalAsOfLabel"
-                            x-text="cameraHwSignalAsOfLabel"
-                          ></div>
-                        </div>
-                        <span class="ui-tag ui-status-ok tabular-nums shrink-0" x-text="cameraHw.dto.signal_strength + '%'"></span>
-                      </div>
-                    </template>
-                  </div>
-                </div>
-
-                <!-- GROUP 2: CAMERA ALERTS (TRUECLOUD APP & DETERRENCE) -->
-                <template x-if="hwAlertFields.length > 0">
-                  <div class="space-y-2">
-                    <div class="space-y-0.5">
-                      <div class="ui-group-label">Camera Alerts</div>
-                      <p class="text-xs text-text-secondary px-1" x-text="C.HARDWARE.ALERTS_SUBTITLE"></p>
-                    </div>
-                    <div class="ui-list-group">
-                      <template x-for="field in hwAlertFields" :key="field.key">
-                        <div
-                          x-show="hwIsFieldVisible(field)"
-                          class="ui-hw-field-row"
-                          :class="hwIsChildField(field) ? 'ui-hw-field-child' : ''"
-                        >
-                          <div class="ui-hw-field-main">
-                            <div class="min-w-0 space-y-0.5">
-                              <div class="flex items-center gap-2 flex-wrap">
-                                <span class="text-xs font-medium" x-text="field.label"></span>
-                                <span x-show="field.risk === 'disruptive'" class="ui-tag ui-status-warn">Disruptive</span>
-                                <span x-show="field.apply === 'reboot'" class="ui-tag ui-status-muted">Reboot Required</span>
-                              </div>
-                              <div class="text-xs text-text-secondary" x-show="hwFieldSubtitle(field)" x-text="hwFieldSubtitle(field)"></div>
-                            </div>
-
-                            <!-- Bool Switch -->
-                            <template x-if="field.allowed && field.allowed.kind === 'bool'">
-                              <button
-                                type="button"
-                                role="switch"
-                                class="ui-switch"
-                                :disabled="!hwFieldEditable(field) || cameraHwBusy || cameraHwLoading"
-                                :aria-label="field.label"
-                                :aria-checked="Boolean(cameraHw.draftValues[field.key])"
-                                :data-checked="Boolean(cameraHw.draftValues[field.key])"
-                                @click="setCameraHwFieldValue(field, !Boolean(cameraHw.draftValues[field.key]))"
-                              ><span class="ui-switch-thumb"></span></button>
-                            </template>
-
-                            <!-- Enum Select (Backend-Gated Options, Logical Cupertino Ordering) -->
-                            <template x-if="field.allowed && field.allowed.kind === 'enum'">
-                              <select
-                                class="ui-select ui-row-control"
-                                :aria-label="field.label"
-                                :disabled="!hwFieldEditable(field) || cameraHwBusy || cameraHwLoading"
-                                :value="String(cameraHw.draftValues[field.key] ?? '')"
-                                @change="setCameraHwFieldValue(field, $event.target.value)"
-                              >
-                                <template x-for="opt in hwFieldOptions(field)" :key="String(opt.value)">
-                                  <option :value="String(opt.value)" :selected="String(opt.value) === String(cameraHw.draftValues[field.key] ?? '')" x-text="opt.label"></option>
-                                </template>
-                              </select>
-                            </template>
-
-                            <!-- Range Slider -->
-                            <template x-if="field.allowed && field.allowed.kind === 'range'">
-                              <div class="ui-hw-slider-wrap">
-                                <input
-                                  type="range"
-                                  class="ui-hw-range"
-                                  :aria-label="field.label"
-                                  :min="field.allowed.min"
-                                  :max="field.allowed.max"
-                                  :disabled="!hwFieldEditable(field) || cameraHwBusy || cameraHwLoading"
-                                  :value="cameraHw.draftValues[field.key] ?? field.allowed.min"
-                                  @input="setCameraHwFieldValue(field, $event.target.value)"
-                                >
-                                <span class="text-xs font-medium tabular-nums text-text-secondary shrink-0" x-text="(cameraHw.draftValues[field.key] ?? 0) + '%'"></span>
-                              </div>
-                            </template>
-
-                            <!-- Read-Only Fallback -->
-                            <template x-if="!field.allowed">
-                              <span class="ui-tag ui-status-muted shrink-0" x-text="hwFormatFieldValue(field, cameraHw.draftValues[field.key])"></span>
-                            </template>
-                          </div>
-
-                          <!-- Per-Field Inline Status / Conflict Feedback -->
-                          <template x-if="hwFieldNotice(field.key)">
-                            <div class="ui-hw-status-note">
-                              <span class="ui-tag shrink-0" :class="hwFieldNotice(field.key).cssClass" x-text="hwFieldNotice(field.key).label"></span>
-                              <span class="text-text-secondary break-words" x-text="hwFieldNotice(field.key).detail"></span>
-                            </div>
-                          </template>
+                  <!-- Reconnect Verification Summary -->
+                  <template x-if="cameraHw.rebootVerifications.length > 0">
+                    <div class="rounded-lg px-3.5 py-2.5 text-xs ui-status-ok space-y-1">
+                      <div class="font-semibold">Post-reboot verification results</div>
+                      <template x-for="rv in cameraHw.rebootVerifications" :key="rv.key">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <span class="font-mono" x-text="rv.key"></span>
+                          <span class="ui-tag" :class="hwFormatStatus(rv).cssClass" x-text="hwFormatStatus(rv).label"></span>
+                          <span class="text-text-secondary" x-show="rv.detail" x-text="rv.detail"></span>
                         </div>
                       </template>
                     </div>
-                  </div>
-                </template>
+                  </template>
 
-                <!-- GROUP 3: SCREEN & SOUND -->
-                <template x-if="hwScreenSoundFields.length > 0">
-                  <div class="space-y-2">
-                    <div class="ui-group-label">Screen &amp; Sound</div>
-                    <div class="ui-list-group">
-                      <template x-for="field in hwScreenSoundFields" :key="field.key">
+                  <!-- GROUP 1: About this device -->
+                  <section>
+                    <h3 class="ui-group-title">About this device</h3>
+                    <div class="ui-group">
+                      <div class="ui-row flex-wrap">
+                        <span class="ui-row__label">Model</span>
+                        <span class="ui-row__value ui-selectable truncate" x-text="cameraHw.dto.capability_model || cameraHw.dto.device_model || 'Unknown'"></span>
+                      </div>
+                      <template x-if="cameraHw.dto.device_model && cameraHw.dto.device_model !== cameraHw.dto.capability_model">
+                        <div class="ui-row flex-wrap">
+                          <span class="ui-row__label">Hardware code</span>
+                          <span class="ui-row__value font-mono ui-selectable truncate" x-text="cameraHw.dto.device_model"></span>
+                        </div>
+                      </template>
+                      <div class="ui-row flex-wrap">
+                        <span class="ui-row__label">Device ID</span>
+                        <span class="ui-row__value font-mono ui-selectable truncate" x-text="activeCameraSheetRecord.device_id"></span>
+                      </div>
+                      <div class="ui-row flex-wrap">
+                        <span class="ui-row__label">Firmware version</span>
+                        <span
+                          class="ui-row__value font-mono ui-selectable truncate"
+                          :class="cameraHw.dto.supported_for_edit ? '' : 'text-status-warn'"
+                          x-text="cameraHw.dto.firmware_version || 'Unknown'"
+                        ></span>
+                      </div>
+
+                      <!-- Admin-Only IP Address -->
+                      <template x-if="isAdmin && cameraHw.dto.carrier_or_local_ip">
+                        <div class="ui-row flex-wrap">
+                          <div class="min-w-0">
+                            <div class="ui-row__label">IP address</div>
+                            <div class="ui-row__caption">Private address behind the modem.</div>
+                          </div>
+                          <span class="ui-row__value font-mono ui-selectable shrink-0" x-text="cameraHw.dto.carrier_or_local_ip"></span>
+                        </div>
+                      </template>
+
+                      <!-- Admin-Only MAC Address -->
+                      <template x-if="isAdmin && cameraHw.dto.mac_address">
+                        <div class="ui-row flex-wrap">
+                          <span class="ui-row__label">MAC address</span>
+                          <span class="ui-row__value font-mono ui-selectable shrink-0" x-text="cameraHw.dto.mac_address"></span>
+                        </div>
+                      </template>
+
+                      <!-- Live-Only Signal Strength -->
+                      <template x-if="cameraHw.dto.signal_strength !== null && cameraHw.dto.signal_strength !== undefined">
+                        <div class="ui-row flex-wrap">
+                          <div class="min-w-0">
+                            <div class="ui-row__label">Signal strength</div>
+                            <div
+                              class="ui-row__caption tabular-nums"
+                              x-show="cameraHwSignalAsOfLabel"
+                              x-text="cameraHwSignalAsOfLabel"
+                            ></div>
+                          </div>
+                          <span class="ui-row__value shrink-0" x-text="cameraHw.dto.signal_strength + '%'"></span>
+                        </div>
+                      </template>
+                    </div>
+                  </section>
+
+                  <!-- GROUP 2: Camera alerts (Motion-dependent disabling + 8px active amber dot) -->
+                  <template x-if="hwAlertFields.length > 0">
+                    <section>
+                      <h3 class="ui-group-title">Camera alerts</h3>
+                      <div class="ui-group">
+                        <template x-for="field in hwAlertFields" :key="field.key">
+                          <div
+                            x-show="hwIsFieldVisible(field)"
+                            class="ui-hw-field-row"
+                            :class="hwIsChildField(field) ? 'ui-hw-field-child' : ''"
+                            :aria-disabled="hwIsMotionDisabled(field)"
+                            :data-warn="hwIsFieldWarnActive(field)"
+                          >
+                            <div class="ui-hw-field-main">
+                              <div class="min-w-0">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                  <span class="ui-row__label" x-text="hwFieldLabel(field)"></span>
+                                  <span x-show="field.apply === 'reboot'" class="ui-tag ui-status-muted">Reboot required</span>
+                                </div>
+                                <div class="ui-row__caption" x-show="hwFieldSubtitle(field)" x-text="hwFieldSubtitle(field)"></div>
+                              </div>
+
+                              <!-- Bool Switch -->
+                              <template x-if="field.allowed && field.allowed.kind === 'bool'">
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  class="ui-switch"
+                                  :disabled="!hwFieldEditable(field) || cameraHwBusy || cameraHwLoading"
+                                  :aria-label="hwFieldLabel(field)"
+                                  :aria-checked="Boolean(cameraHw.draftValues[field.key])"
+                                  :data-checked="Boolean(cameraHw.draftValues[field.key])"
+                                  @click="setCameraHwFieldValue(field, !Boolean(cameraHw.draftValues[field.key]))"
+                                ><span class="ui-switch-thumb"></span></button>
+                              </template>
+
+                              <!-- Enum Select (Existing .ui-select & .ui-row-control sizing kept) -->
+                              <template x-if="field.allowed && field.allowed.kind === 'enum'">
+                                <select
+                                  class="ui-select ui-row-control"
+                                  :aria-label="hwFieldLabel(field)"
+                                  :disabled="!hwFieldEditable(field) || cameraHwBusy || cameraHwLoading"
+                                  :value="String(cameraHw.draftValues[field.key] ?? '')"
+                                  @change="setCameraHwFieldValue(field, $event.target.value)"
+                                >
+                                  <template x-for="opt in hwFieldOptions(field)" :key="String(opt.value)">
+                                    <option :value="String(opt.value)" :selected="String(opt.value) === String(cameraHw.draftValues[field.key] ?? '')" x-text="opt.label"></option>
+                                  </template>
+                                </select>
+                              </template>
+
+                              <!-- Range Slider -->
+                              <template x-if="field.allowed && field.allowed.kind === 'range'">
+                                <div class="ui-hw-slider-wrap">
+                                  <input
+                                    type="range"
+                                    class="ui-hw-range"
+                                    :aria-label="hwFieldLabel(field)"
+                                    :min="field.allowed.min"
+                                    :max="field.allowed.max"
+                                    :disabled="!hwFieldEditable(field) || cameraHwBusy || cameraHwLoading"
+                                    :value="cameraHw.draftValues[field.key] ?? field.allowed.min"
+                                    @input="setCameraHwFieldValue(field, $event.target.value)"
+                                  >
+                                  <span class="ui-row__value ui-row__value-inline shrink-0" x-text="(cameraHw.draftValues[field.key] ?? 0) + '%'"></span>
+                                </div>
+                              </template>
+
+                              <!-- Read-Only Fallback -->
+                              <template x-if="!field.allowed">
+                                <span class="ui-row__value shrink-0" x-text="hwFormatFieldValue(field, cameraHw.draftValues[field.key])"></span>
+                              </template>
+                            </div>
+
+                            <!-- Per-Field Inline Status / Conflict Feedback -->
+                            <template x-if="hwFieldNotice(field.key)">
+                              <div class="ui-hw-status-note">
+                                <span class="ui-tag shrink-0" :class="hwFieldNotice(field.key).cssClass" x-text="hwFieldNotice(field.key).label"></span>
+                                <span class="text-text-secondary break-words" x-text="hwFieldNotice(field.key).detail"></span>
+                              </div>
+                            </template>
+                          </div>
+                        </template>
+                      </div>
+                      <p class="ui-group-footer" x-text="isHwMotionEnabled ? C.HARDWARE.ALERTS_SUBTITLE : C.HARDWARE.ALERTS_DISABLED_FOOTER"></p>
+                    </section>
+                  </template>
+
+                  <!-- GROUP 3: Screen & sound -->
+                  <template x-if="hwScreenSoundFields.length > 0">
+                    <section>
+                      <h3 class="ui-group-title">Screen &amp; sound</h3>
+                      <div class="ui-group">
+                        <template x-for="field in hwScreenSoundFields" :key="field.key">
+                          <div class="ui-hw-field-row">
+                            <div class="ui-hw-field-main">
+                              <div class="min-w-0">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                  <span class="ui-row__label" x-text="hwFieldLabel(field)"></span>
+                                  <span x-show="field.apply === 'reboot'" class="ui-tag ui-status-muted">Reboot required</span>
+                                </div>
+                                <div class="ui-row__caption" x-show="hwFieldSubtitle(field)" x-text="hwFieldSubtitle(field)"></div>
+                              </div>
+
+                              <!-- Bool Switch -->
+                              <template x-if="field.allowed && field.allowed.kind === 'bool'">
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  class="ui-switch"
+                                  :disabled="!hwFieldEditable(field) || cameraHwBusy || cameraHwLoading"
+                                  :aria-label="hwFieldLabel(field)"
+                                  :aria-checked="Boolean(cameraHw.draftValues[field.key])"
+                                  :data-checked="Boolean(cameraHw.draftValues[field.key])"
+                                  @click="setCameraHwFieldValue(field, !Boolean(cameraHw.draftValues[field.key]))"
+                                ><span class="ui-switch-thumb"></span></button>
+                              </template>
+
+                              <!-- Enum Select -->
+                              <template x-if="field.allowed && field.allowed.kind === 'enum'">
+                                <select
+                                  class="ui-select ui-row-control"
+                                  :aria-label="hwFieldLabel(field)"
+                                  :disabled="!hwFieldEditable(field) || cameraHwBusy || cameraHwLoading"
+                                  :value="String(cameraHw.draftValues[field.key] ?? '')"
+                                  @change="setCameraHwFieldValue(field, $event.target.value)"
+                                >
+                                  <template x-for="opt in hwFieldOptions(field)" :key="String(opt.value)">
+                                    <option :value="String(opt.value)" :selected="String(opt.value) === String(cameraHw.draftValues[field.key] ?? '')" x-text="opt.label"></option>
+                                  </template>
+                                </select>
+                              </template>
+
+                              <!-- Range Slider -->
+                              <template x-if="field.allowed && field.allowed.kind === 'range'">
+                                <div class="ui-hw-slider-wrap">
+                                  <input
+                                    type="range"
+                                    class="ui-hw-range"
+                                    :aria-label="hwFieldLabel(field)"
+                                    :min="field.allowed.min"
+                                    :max="field.allowed.max"
+                                    :disabled="!hwFieldEditable(field) || cameraHwBusy || cameraHwLoading"
+                                    :value="cameraHw.draftValues[field.key] ?? field.allowed.min"
+                                    @input="setCameraHwFieldValue(field, $event.target.value)"
+                                  >
+                                  <span class="ui-row__value ui-row__value-inline shrink-0" x-text="(cameraHw.draftValues[field.key] ?? 0) + '%'"></span>
+                                </div>
+                              </template>
+
+                              <!-- Read-Only Fallback -->
+                              <template x-if="!field.allowed">
+                                <span class="ui-row__value shrink-0" x-text="hwFormatFieldValue(field, cameraHw.draftValues[field.key])"></span>
+                              </template>
+                            </div>
+
+                            <!-- Per-Field Inline Status / Conflict Feedback -->
+                            <template x-if="hwFieldNotice(field.key)">
+                              <div class="ui-hw-status-note">
+                                <span class="ui-tag shrink-0" :class="hwFieldNotice(field.key).cssClass" x-text="hwFieldNotice(field.key).label"></span>
+                                <span class="text-text-secondary break-words" x-text="hwFieldNotice(field.key).detail"></span>
+                              </div>
+                            </template>
+                          </div>
+                        </template>
+                      </div>
+                    </section>
+                  </template>
+
+                  <!-- GROUP 4: Advanced device settings + Clock & OSD time -->
+                  <section>
+                    <h3 class="ui-group-title">Advanced device settings</h3>
+                    <div class="ui-group">
+                      <template x-for="field in hwAdvancedFields" :key="field.key">
                         <div class="ui-hw-field-row">
                           <div class="ui-hw-field-main">
-                            <div class="min-w-0 space-y-0.5">
-                              <div class="flex items-center gap-2 flex-wrap">
-                                <span class="text-xs font-medium" x-text="field.label"></span>
-                                <span x-show="field.apply === 'reboot'" class="ui-tag ui-status-muted">Reboot Required</span>
-                              </div>
-                              <div class="text-xs text-text-secondary" x-show="hwFieldSubtitle(field)" x-text="hwFieldSubtitle(field)"></div>
+                            <div class="min-w-0">
+                              <div class="ui-row__label" x-text="hwFieldLabel(field)"></div>
+                              <div class="ui-row__caption" x-show="hwFieldSubtitle(field)" x-text="hwFieldSubtitle(field)"></div>
                             </div>
 
                             <!-- Bool Switch -->
-                            <template x-if="field.allowed && field.allowed.kind === 'bool'">
+                            <template x-if="field.writable && field.allowed && field.allowed.kind === 'bool'">
                               <button
                                 type="button"
                                 role="switch"
                                 class="ui-switch"
                                 :disabled="!hwFieldEditable(field) || cameraHwBusy || cameraHwLoading"
-                                :aria-label="field.label"
+                                :aria-label="hwFieldLabel(field)"
                                 :aria-checked="Boolean(cameraHw.draftValues[field.key])"
                                 :data-checked="Boolean(cameraHw.draftValues[field.key])"
                                 @click="setCameraHwFieldValue(field, !Boolean(cameraHw.draftValues[field.key]))"
@@ -2412,10 +2538,10 @@
                             </template>
 
                             <!-- Enum Select -->
-                            <template x-if="field.allowed && field.allowed.kind === 'enum'">
+                            <template x-if="field.writable && field.allowed && field.allowed.kind === 'enum'">
                               <select
                                 class="ui-select ui-row-control"
-                                :aria-label="field.label"
+                                :aria-label="hwFieldLabel(field)"
                                 :disabled="!hwFieldEditable(field) || cameraHwBusy || cameraHwLoading"
                                 :value="String(cameraHw.draftValues[field.key] ?? '')"
                                 @change="setCameraHwFieldValue(field, $event.target.value)"
@@ -2426,26 +2552,16 @@
                               </select>
                             </template>
 
-                            <!-- Range Slider -->
-                            <template x-if="field.allowed && field.allowed.kind === 'range'">
-                              <div class="ui-hw-slider-wrap">
-                                <input
-                                  type="range"
-                                  class="ui-hw-range"
-                                  :aria-label="field.label"
-                                  :min="field.allowed.min"
-                                  :max="field.allowed.max"
-                                  :disabled="!hwFieldEditable(field) || cameraHwBusy || cameraHwLoading"
-                                  :value="cameraHw.draftValues[field.key] ?? field.allowed.min"
-                                  @input="setCameraHwFieldValue(field, $event.target.value)"
-                                >
-                                <span class="text-xs font-medium tabular-nums text-text-secondary shrink-0" x-text="(cameraHw.draftValues[field.key] ?? 0) + '%'"></span>
+                            <!-- Read-Only Field -->
+                            <template x-if="!field.writable || !field.allowed">
+                              <div class="flex items-center gap-1.5 flex-wrap">
+                                <span class="ui-row__value ui-row__value-inline shrink-0" x-text="hwFormatFieldValue(field, cameraHw.draftValues[field.key])"></span>
+                                <span
+                                  x-show="field.key === 'system.network_mode' && cameraHw.dto.network_mode_options && cameraHw.dto.network_mode_options.length > 0"
+                                  class="text-xs text-text-muted"
+                                  x-text="'(' + cameraHw.dto.network_mode_options.join(' / ') + ')'"
+                                ></span>
                               </div>
-                            </template>
-
-                            <!-- Read-Only Fallback -->
-                            <template x-if="!field.allowed">
-                              <span class="ui-tag ui-status-muted shrink-0" x-text="hwFormatFieldValue(field, cameraHw.draftValues[field.key])"></span>
                             </template>
                           </div>
 
@@ -2458,281 +2574,213 @@
                           </template>
                         </div>
                       </template>
-                    </div>
-                  </div>
-                </template>
 
-                <!-- GROUP 4: ADVANCED DEVICE SETTINGS + CLOCK & OSD TIME -->
-                <div class="space-y-2">
-                  <div class="ui-group-label">Advanced Device Settings</div>
-                  <div class="ui-list-group">
-                    <template x-for="field in hwAdvancedFields" :key="field.key">
-                      <div class="ui-hw-field-row">
+                      <!-- Clock & OSD Time (Guarded when UTC default is unconfirmed) -->
+                      <div class="ui-hw-field-row" :aria-disabled="needsCameraTimezoneConfirmation">
                         <div class="ui-hw-field-main">
-                          <div class="min-w-0 space-y-0.5">
+                          <div class="min-w-0">
                             <div class="flex items-center gap-2 flex-wrap">
-                              <span class="text-xs font-medium" x-text="field.label"></span>
-                              <span x-show="!field.writable" class="ui-tag ui-status-muted">Read-Only</span>
-                            </div>
-                            <div class="text-xs text-text-secondary" x-show="hwFieldSubtitle(field)" x-text="hwFieldSubtitle(field)"></div>
-                          </div>
-
-                          <!-- Bool Switch -->
-                          <template x-if="field.writable && field.allowed && field.allowed.kind === 'bool'">
-                            <button
-                              type="button"
-                              role="switch"
-                              class="ui-switch"
-                              :disabled="!hwFieldEditable(field) || cameraHwBusy || cameraHwLoading"
-                              :aria-label="field.label"
-                              :aria-checked="Boolean(cameraHw.draftValues[field.key])"
-                              :data-checked="Boolean(cameraHw.draftValues[field.key])"
-                              @click="setCameraHwFieldValue(field, !Boolean(cameraHw.draftValues[field.key]))"
-                            ><span class="ui-switch-thumb"></span></button>
-                          </template>
-
-                          <!-- Enum Select -->
-                          <template x-if="field.writable && field.allowed && field.allowed.kind === 'enum'">
-                            <select
-                              class="ui-select ui-row-control"
-                              :aria-label="field.label"
-                              :disabled="!hwFieldEditable(field) || cameraHwBusy || cameraHwLoading"
-                              :value="String(cameraHw.draftValues[field.key] ?? '')"
-                              @change="setCameraHwFieldValue(field, $event.target.value)"
-                            >
-                              <template x-for="opt in hwFieldOptions(field)" :key="String(opt.value)">
-                                <option :value="String(opt.value)" :selected="String(opt.value) === String(cameraHw.draftValues[field.key] ?? '')" x-text="opt.label"></option>
-                              </template>
-                            </select>
-                          </template>
-
-                          <!-- Read-Only Field (e.g. NetworkMode locked for cellular safety) -->
-                          <template x-if="!field.writable || !field.allowed">
-                            <div class="flex items-center gap-1.5 flex-wrap">
-                              <span class="ui-tag shrink-0" x-text="hwFormatFieldValue(field, cameraHw.draftValues[field.key])"></span>
+                              <span class="ui-row__label">Sync device time now</span>
                               <span
-                                x-show="field.key === 'system.network_mode' && cameraHw.dto.network_mode_options && cameraHw.dto.network_mode_options.length > 0"
-                                class="text-xs text-text-muted"
-                                x-text="'(' + cameraHw.dto.network_mode_options.join(' / ') + ')'"
+                                class="text-xs tabular-nums"
+                                :class="cameraHw.dto.clock_drift_warn ? 'text-status-warn font-medium' : 'text-text-secondary'"
+                                x-text="cameraHwDriftLabel"
                               ></span>
                             </div>
+                            <div
+                              class="ui-row__caption tabular-nums"
+                              x-text="needsCameraTimezoneConfirmation ? 'Confirm the camera timezone in NVR & Stream before syncing.' : ('Sets camera clock to ' + (cameraNvrForm.timezone || activeCameraSheetRecord.timezone || 'UTC') + ' (Now: ' + cameraCurrentTimeLabel + ').')"
+                            ></div>
+                          </div>
+                          <template x-if="isAdmin && hwAction('sync_time')">
+                            <button
+                              type="button"
+                              class="ui-btn-secondary shrink-0"
+                              :disabled="needsCameraTimezoneConfirmation || cameraHw.syncTimeBusy || cameraHwBusy || cameraHwLoading || cameraHw.busyRetryAfterSec > 0"
+                              @click="syncActiveCameraTime()"
+                              x-text="cameraHw.syncTimeBusy ? 'Syncing clock...' : 'Sync device time now'"
+                            ></button>
                           </template>
                         </div>
 
-                        <!-- Per-Field Inline Status / Conflict Feedback -->
-                        <template x-if="hwFieldNotice(field.key)">
+                        <!-- Sync Time Result / SNTP Verification Feedback -->
+                        <template x-if="cameraHw.syncTimeResult">
                           <div class="ui-hw-status-note">
-                            <span class="ui-tag shrink-0" :class="hwFieldNotice(field.key).cssClass" x-text="hwFieldNotice(field.key).label"></span>
-                            <span class="text-text-secondary break-words" x-text="hwFieldNotice(field.key).detail"></span>
+                            <span
+                              class="ui-tag shrink-0"
+                              :class="cameraHw.syncTimeResult.ntp_verified && cameraHw.syncTimeResult.status === 'applied' ? 'ui-status-ok' : 'ui-status-warn'"
+                              x-text="cameraHw.syncTimeResult.ntp_verified ? hwFormatStatus(cameraHw.syncTimeResult).label : 'NVR host NTP unverified'"
+                            ></span>
+                            <span
+                              class="text-text-secondary break-words tabular-nums"
+                              x-text="[cameraHw.syncTimeResult.detail, cameraHw.syncTimeResult.ntp_detail].filter(Boolean).join(' · ')"
+                            ></span>
                           </div>
                         </template>
                       </div>
-                    </template>
+                    </div>
+                  </section>
 
-                    <!-- Clock & OSD Time (Derived from Camera Display Timezone in Tab 1) -->
-                    <div class="ui-hw-field-row">
-                      <div class="ui-hw-field-main">
-                        <div class="min-w-0 space-y-1">
-                          <div class="flex items-center gap-2 flex-wrap">
-                            <span class="text-xs font-medium">Clock &amp; OSD Time</span>
-                            <span
-                              class="ui-tag tabular-nums"
-                              :class="cameraHw.dto.clock_drift_warn ? 'ui-status-warn' : 'ui-status-ok'"
-                              x-text="cameraHwDriftLabel"
-                            ></span>
-                          </div>
-                          <div class="text-xs text-text-secondary">
-                            Timezone derived from NVR &amp; Stream tab (<span class="font-mono ui-selectable" x-text="activeCameraSheetRecord.timezone || 'UTC'"></span>). Syncs burned-in OSD clock without waking idle cameras on schedule.
-                          </div>
+                  <!-- Confirm Save + Reboot Prompt (Shown only when dirty fields include apply === 'reboot') -->
+                  <template x-if="cameraHw.rebootConfirmOpen">
+                    <div class="rounded-lg p-4 space-y-3 ui-status-warn">
+                      <div class="text-xs font-semibold">Reboot required to apply selected setting(s)</div>
+                      <p class="text-xs">
+                        Applying these changes will reboot the camera and pause recording for approximately
+                        <span class="font-semibold tabular-nums" x-text="'~' + cameraHwRebootPauseSec + ' s'"></span>.
+                        Changes will be verified automatically after reconnect.
+                      </p>
+                      <div class="flex justify-end gap-2">
+                        <button type="button" class="ui-btn-secondary" @click="cameraHw.rebootConfirmOpen = false">Cancel</button>
+                        <button type="button" class="ui-btn-primary" :disabled="cameraHwBusy || cameraHwLoading" @click="applyCameraHardwareSettings(true)">Confirm Save &amp; Reboot</button>
+                      </div>
+                    </div>
+                  </template>
+
+                  <!-- GROUP 5: Hardware maintenance & storage (ZERO FACTORY RESET) -->
+                  <section>
+                    <h3 class="ui-group-title">Hardware maintenance</h3>
+                    <div class="ui-group">
+                      <!-- TF / MicroSD Card Status & Confirmed Format Action -->
+                      <div class="ui-row">
+                        <div class="min-w-0 flex-1">
+                          <div class="ui-row__label">TF / MicroSD card</div>
+                          <div class="ui-row__caption" x-text="hwTfStatusLabel"></div>
                         </div>
-                        <template x-if="isAdmin && hwAction('sync_time')">
+                        <template x-if="isAdmin && hwAction('format_tf')">
+                          <button
+                            type="button"
+                            class="ui-btn-danger shrink-0"
+                            :disabled="!isCameraTfCardFormattable || cameraHwBusy || cameraHwLoading || cameraHw.busyRetryAfterSec > 0"
+                            :title="isCameraTfCardFormattable ? 'Format camera MicroSD card' : 'Insert a MicroSD card to enable formatting'"
+                            @click="requestCameraDestructiveAction('format_tf')"
+                          >Format TF card...</button>
+                        </template>
+                      </div>
+
+                      <template x-if="isAdmin && hwAction('reboot')">
+                        <div class="ui-row">
+                          <div class="min-w-0 flex-1">
+                            <div class="ui-row__label">Reboot camera</div>
+                            <div
+                              class="ui-row__caption tabular-nums"
+                              x-text="'Remote power-cycle (~' + cameraHwRebootPauseSec + ' s recording pause; expected offline gap logged automatically).'"
+                            ></div>
+                          </div>
                           <button
                             type="button"
                             class="ui-btn-secondary shrink-0"
-                            :disabled="cameraHw.syncTimeBusy || cameraHwBusy || cameraHwLoading || cameraHw.busyRetryAfterSec > 0"
-                            @click="syncActiveCameraTime()"
-                            x-text="cameraHw.syncTimeBusy ? 'Syncing Clock...' : 'Sync Device Time Now'"
-                          ></button>
-                        </template>
-                      </div>
-
-                      <!-- Sync Time Result / SNTP Verification Feedback -->
-                      <template x-if="cameraHw.syncTimeResult">
-                        <div class="ui-hw-status-note">
-                          <span
-                            class="ui-tag shrink-0"
-                            :class="cameraHw.syncTimeResult.ntp_verified && cameraHw.syncTimeResult.status === 'applied' ? 'ui-status-ok' : 'ui-status-warn'"
-                            x-text="cameraHw.syncTimeResult.ntp_verified ? hwFormatStatus(cameraHw.syncTimeResult).label : 'NVR host NTP unverified'"
-                          ></span>
-                          <span
-                            class="text-text-secondary break-words tabular-nums"
-                            x-text="[cameraHw.syncTimeResult.detail, cameraHw.syncTimeResult.ntp_detail].filter(Boolean).join(' · ')"
-                          ></span>
+                            :disabled="cameraHwBusy || cameraHwLoading || cameraHw.busyRetryAfterSec > 0"
+                            @click="requestCameraDestructiveAction('reboot')"
+                          >Reboot...</button>
                         </div>
                       </template>
                     </div>
-                  </div>
-                </div>
+                  </section>
 
-                <!-- Confirm Save + Reboot Prompt (Shown only when dirty fields include apply === 'reboot') -->
-                <template x-if="cameraHw.rebootConfirmOpen">
-                  <div class="rounded-lg p-4 space-y-3 ui-status-warn">
-                    <div class="text-xs font-semibold">Reboot required to apply selected setting(s)</div>
-                    <p class="text-xs">
-                      Applying these changes will reboot the camera and pause recording for approximately
-                      <span class="font-semibold tabular-nums" x-text="'~' + cameraHwRebootPauseSec + ' s'"></span>.
-                      Changes will be verified automatically after reconnect.
-                    </p>
-                    <div class="flex justify-end gap-2">
-                      <button type="button" class="ui-btn-secondary" @click="cameraHw.rebootConfirmOpen = false">Cancel</button>
-                      <button type="button" class="ui-btn-primary" :disabled="cameraHwBusy || cameraHwLoading" @click="applyCameraHardwareSettings(true)">Confirm Save &amp; Reboot</button>
-                    </div>
-                  </div>
-                </template>
-
-                <!-- GROUP 5: HARDWARE MAINTENANCE & STORAGE (ZERO FACTORY RESET) -->
-                <div class="space-y-2">
-                  <div class="ui-group-label">Hardware Maintenance</div>
-                  <div class="ui-list-group">
-                    <!-- TF / MicroSD Card Status & Confirmed Format Action -->
-                    <div class="ui-row flex-wrap">
-                      <div class="min-w-0">
-                        <div class="text-xs font-medium">TF / MicroSD Card</div>
-                        <div class="text-xs text-text-secondary" x-text="hwTfStatusLabel"></div>
-                      </div>
-                      <template x-if="isAdmin && hwAction('format_tf')">
+                  <!-- Admin-Gated Read-Only Allowlisted Raw JSON Inspector -->
+                  <template x-if="isAdmin && globalSettings.enable_raw_rpc && hwAction('raw_inspect')">
+                    <section>
+                      <div class="ui-group">
                         <button
                           type="button"
-                          class="ui-btn-danger shrink-0"
-                          :disabled="!isCameraTfCardFormattable || cameraHwBusy || cameraHwLoading || cameraHw.busyRetryAfterSec > 0"
-                          :title="isCameraTfCardFormattable ? 'Format camera MicroSD card' : 'Insert a MicroSD card to enable formatting'"
-                          @click="requestCameraDestructiveAction('format_tf')"
-                        >Format TF Card...</button>
-                      </template>
-                    </div>
-
-                    <template x-if="isAdmin && hwAction('reboot')">
-                      <div class="ui-row flex-wrap">
-                        <div class="min-w-0">
-                          <div class="text-xs font-medium">Reboot Camera</div>
-                          <div
-                            class="text-xs text-text-secondary tabular-nums"
-                            x-text="'Remote power-cycle (~' + cameraHwRebootPauseSec + ' s recording pause; expected offline gap logged automatically)'"
-                          ></div>
+                          class="ui-row w-full text-left"
+                          @click="cameraRawRpcOpen = !cameraRawRpcOpen"
+                        >
+                          <span class="ui-row__label">Raw JSON inspector (read-only)</span>
+                          <span class="ui-row__value shrink-0" x-text="cameraRawRpcOpen ? 'Hide' : 'Expand'"></span>
+                        </button>
+                        <div x-show="cameraRawRpcOpen" class="ui-group-block space-y-3">
+                          <p class="ui-row__caption ui-row__caption-inline">
+                            Read-only allowlisted sections with automatic secret redaction. Every inspection is recorded in the admin audit log.
+                          </p>
+                          <div class="ui-hw-chip-grid">
+                            <template x-for="sec in C.HARDWARE.RAW_INSPECT_SECTIONS" :key="sec">
+                              <button
+                                type="button"
+                                class="ui-preset-chip"
+                                :disabled="cameraHwLoading || cameraHw.rawInspectBusy"
+                                :data-active="cameraHw.rawInspectSelected.includes(sec)"
+                                @click="toggleRawInspectSection(sec)"
+                                x-text="sec"
+                              ></button>
+                            </template>
+                          </div>
+                          <div class="flex justify-end">
+                            <button
+                              type="button"
+                              class="ui-btn-secondary"
+                              :disabled="cameraHwLoading || cameraHw.rawInspectBusy || cameraHw.rawInspectSelected.length === 0 || cameraHw.busyRetryAfterSec > 0"
+                              @click="runCameraRawInspect()"
+                              x-text="cameraHw.rawInspectBusy ? 'Inspecting...' : 'Inspect selected sections'"
+                            ></button>
+                          </div>
+                          <template x-if="cameraHw.rawInspectOutput">
+                            <pre class="p-3 rounded-lg bg-inset text-xs font-mono overflow-x-auto max-h-96 ui-selectable" x-text="cameraHw.rawInspectOutput"></pre>
+                          </template>
                         </div>
-                        <button
-                          type="button"
-                          class="ui-btn-secondary shrink-0"
-                          :disabled="cameraHwBusy || cameraHwLoading || cameraHw.busyRetryAfterSec > 0"
-                          @click="requestCameraDestructiveAction('reboot')"
-                        >Reboot...</button>
                       </div>
-                    </template>
-                  </div>
+                    </section>
+                  </template>
                 </div>
+              </template>
+            </div>
 
-                <!-- Admin-Gated Read-Only Allowlisted Raw JSON Inspector -->
-                <template x-if="isAdmin && globalSettings.enable_raw_rpc && hwAction('raw_inspect')">
-                  <div class="ui-panel overflow-hidden">
-                    <button
-                      type="button"
-                      class="w-full px-4 py-3 text-left text-xs font-semibold flex items-center justify-between gap-2"
-                      @click="cameraRawRpcOpen = !cameraRawRpcOpen"
-                    >
-                      <span>Raw JSON Inspector (Read-Only)</span>
-                      <span class="text-text-secondary shrink-0" x-text="cameraRawRpcOpen ? 'Hide' : 'Expand'"></span>
-                    </button>
-                    <div x-show="cameraRawRpcOpen" class="p-4 border-t border-subtle space-y-3">
-                      <p class="text-xs text-text-secondary">
-                        Read-only allowlisted sections with automatic secret redaction. Every inspection is recorded in the admin audit log.
-                      </p>
-                      <div class="ui-hw-chip-grid">
-                        <template x-for="sec in C.HARDWARE.RAW_INSPECT_SECTIONS" :key="sec">
-                          <button
-                            type="button"
-                            class="ui-preset-chip"
-                            :disabled="cameraHwLoading || cameraHw.rawInspectBusy"
-                            :data-active="cameraHw.rawInspectSelected.includes(sec)"
-                            @click="toggleRawInspectSection(sec)"
-                            x-text="sec"
-                          ></button>
-                        </template>
-                      </div>
-                      <div class="flex justify-end">
-                        <button
-                          type="button"
-                          class="ui-btn-secondary"
-                          :disabled="cameraHwLoading || cameraHw.rawInspectBusy || cameraHw.rawInspectSelected.length === 0 || cameraHw.busyRetryAfterSec > 0"
-                          @click="runCameraRawInspect()"
-                          x-text="cameraHw.rawInspectBusy ? 'Inspecting...' : 'Inspect Selected Sections'"
-                        ></button>
-                      </div>
-                      <template x-if="cameraHw.rawInspectOutput">
-                        <pre class="p-3 rounded-lg bg-inset text-xs font-mono overflow-x-auto max-h-96 ui-selectable" x-text="cameraHw.rawInspectOutput"></pre>
-                      </template>
-                    </div>
-                  </div>
+            <!-- Typed Destructive / Disruptive Action Confirmation Box -->
+            <template x-if="cameraConfirmAction">
+              <div
+                class="rounded-lg p-4 space-y-3"
+                :class="cameraConfirmAction === 'reboot' ? 'ui-status-warn' : 'ui-status-error'"
+              >
+                <div class="text-xs font-semibold" x-text="cameraConfirmTitle"></div>
+                <p class="text-xs" x-text="cameraConfirmDescription"></p>
+                <template x-if="cameraConfirmAction !== 'reboot'">
+                  <input
+                    type="text"
+                    class="ui-input"
+                    x-model="cameraConfirmInput"
+                    :placeholder="cameraConfirmAction === 'delete' ? 'Type DELETE to confirm' : 'Type FORMAT to confirm'"
+                  >
                 </template>
+                <div class="flex justify-end gap-2">
+                  <button type="button" class="ui-btn-secondary" @click="cameraConfirmAction = null">Cancel</button>
+                  <button
+                    type="button"
+                    :class="cameraConfirmAction === 'reboot' ? 'ui-btn-primary' : 'ui-btn-danger'"
+                    :disabled="cameraHwBusy"
+                    @click="executeConfirmedCameraAction()"
+                    x-text="cameraConfirmAction === 'reboot' ? 'Reboot now' : 'Confirm'"
+                  ></button>
+                </div>
               </div>
             </template>
           </div>
 
-          <!-- Typed Destructive / Disruptive Action Confirmation Box -->
-          <template x-if="cameraConfirmAction">
-            <div
-              class="rounded-lg p-4 space-y-3"
-              :class="cameraConfirmAction === 'reboot' ? 'ui-status-warn' : 'ui-status-error'"
-            >
-              <div class="text-xs font-semibold" x-text="cameraConfirmTitle"></div>
-              <p class="text-xs" x-text="cameraConfirmDescription"></p>
-              <template x-if="cameraConfirmAction !== 'reboot'">
-                <input
-                  type="text"
-                  class="ui-input"
-                  x-model="cameraConfirmInput"
-                  :placeholder="cameraConfirmAction === 'delete' ? 'Type DELETE to confirm' : 'Type FORMAT to confirm'"
-                >
-              </template>
-              <div class="flex justify-end gap-2">
-                <button type="button" class="ui-btn-secondary" @click="cameraConfirmAction = null">Cancel</button>
+          <!-- Sticky Bottom Save Bar inside Scroll Container (Never overlaps form rows) -->
+          <template x-if="isCameraFloatingSaveVisible">
+            <footer class="ui-savebar" role="region" aria-label="Unsaved camera settings">
+              <div class="flex items-center gap-2 text-xs font-medium text-text-primary">
+                <span class="w-2 h-2 rounded-full bg-status-warn shrink-0"></span>
+                <span>Unsaved changes</span>
+              </div>
+              <div class="flex items-center gap-2">
                 <button
                   type="button"
-                  :class="cameraConfirmAction === 'reboot' ? 'ui-btn-primary' : 'ui-btn-danger'"
-                  :disabled="cameraHwBusy"
-                  @click="executeConfirmedCameraAction()"
-                  x-text="cameraConfirmAction === 'reboot' ? 'Reboot Now' : 'Confirm'"
+                  class="ui-btn-secondary"
+                  :disabled="cameraNvrForm.busy || cameraRecDraft.saving || cameraHwBusy"
+                  @click="discardActiveCameraTab()"
+                >Discard</button>
+                <button
+                  type="button"
+                  class="ui-btn-primary"
+                  :disabled="isCameraFloatingSaveDisabled"
+                  @click="saveActiveCameraTab()"
+                  x-text="cameraFloatingSaveLabel"
                 ></button>
               </div>
-            </div>
+            </footer>
           </template>
         </div>
-
-        <!-- Floating Unsaved-Changes Action Pill (Extended FAB, visible only when dirty) -->
-        <template x-if="isCameraFloatingSaveVisible">
-          <div class="absolute inset-x-0 bottom-3 z-20 px-4 pointer-events-none flex justify-center pb-safe">
-            <div
-              class="pointer-events-auto inline-flex items-center gap-2 px-3 py-2 rounded-full bg-surface/95 backdrop-blur-md border border-default shadow-lg"
-              role="region"
-              aria-label="Unsaved camera settings"
-            >
-              <span class="w-2 h-2 rounded-full bg-status-warn shrink-0"></span>
-              <span class="hidden sm:inline-flex text-xs font-medium text-text-secondary">Unsaved changes</span>
-              <button
-                type="button"
-                class="ui-btn-secondary rounded-full"
-                :disabled="cameraNvrForm.busy || cameraRecDraft.saving || cameraHwBusy"
-                @click="discardActiveCameraTab()"
-              >Discard</button>
-              <button
-                type="button"
-                class="ui-btn-primary rounded-full"
-                :disabled="isCameraFloatingSaveDisabled"
-                @click="saveActiveCameraTab()"
-                x-text="cameraFloatingSaveLabel"
-              ></button>
-            </div>
-          </div>
-        </template>
       </div>
     </div>
   </template>

@@ -226,11 +226,41 @@
     }),
 
     HARDWARE: Object.freeze({
-      ALERTS_SUBTITLE:
-        "Controls camera-side TrueCloud alerts and physical deterrence — does not trigger NVR recording.",
+      ALERTS_SUBTITLE: "Camera alerts are independent of NVR recording.",
+      ALERTS_DISABLED_FOOTER: "Turn on motion detection to configure alerts and deterrence.",
       UNSUPPORTED_FW_FALLBACK:
-        "This firmware version is not yet supported for hardware edits — read-only mode",
+        "This firmware version is read-only. Hardware edits are not supported yet.",
       NEVER_PROBED_CTA: "Load hardware settings from camera",
+      MOTION_GATE_FIELD: "alarm.motion_enabled",
+      MOTION_DEPENDENT_FIELDS: Object.freeze([
+        "alarm.sensitivity",
+        "alarm.humanoid_enabled",
+        "alarm.siren_enabled",
+        "mode.alarm_volume",
+        "alarm.siren_duration_sec",
+        "alarm.white_light_enabled",
+        "alarm.white_light_duration_sec",
+      ]),
+      RELATIVE_TIME_SEC: Object.freeze({
+        MINUTE: 60,
+        HOUR: 3600,
+        DAY: 86400,
+      }),
+      FIELD_LABEL_OVERRIDES: Object.freeze({
+        "alarm.motion_enabled": "Motion detection",
+        "alarm.sensitivity": "Sensitivity",
+        "alarm.humanoid_enabled": "Humanoid detection",
+        "alarm.siren_enabled": "Siren",
+        "mode.alarm_volume": "Siren volume",
+        "alarm.siren_duration_sec": "Siren duration",
+        "alarm.white_light_enabled": "White light",
+        "alarm.white_light_duration_sec": "White light duration",
+        "mode.ir_cut_filter": "Night vision",
+        "mode.speaker_volume": "Speaker volume",
+        "mode.mic_volume": "Microphone volume",
+        "video.flip_enabled": "Flip vertically",
+        "video.mirror_enabled": "Mirror horizontally",
+      }),
       DEFAULT_REBOOT_PAUSE_SEC: 60,
       DEFAULT_BUSY_RETRY_SEC: 5,
       CLOCK_DRIFT_WARN_SEC: 5.0,
@@ -312,12 +342,11 @@
         "alarm.white_light_duration_sec": "alarm.white_light_enabled",
       }),
       FIELD_DESCRIPTIONS: Object.freeze({
-        "alarm.sensitivity": "Normal recommended for balanced outdoor motion alerts",
-        "alarm.siren_enabled": "Disruptive — triggers audible camera siren on alarm",
-        "alarm.white_light_enabled": "Disruptive — flashes camera spotlight on alarm",
-        "video.flip_enabled": "Flips camera video 180 degrees vertically (live, zero stream drop)",
-        "video.mirror_enabled": "Mirrors camera video horizontally (live, zero stream drop)",
-        "system.network_mode": "Read-only for remote safety (prevents stranding cellular cameras)",
+        "alarm.siren_enabled": "Sounds the camera's siren when motion is detected.",
+        "alarm.white_light_enabled": "Flashes the camera spotlight when motion is detected.",
+        "video.flip_enabled": "Flips camera video 180 degrees vertically without dropping the stream.",
+        "video.mirror_enabled": "Mirrors camera video horizontally without dropping the stream.",
+        "system.network_mode": "Read-only so remote cellular cameras cannot lose connection.",
       }),
       TF_STATUS_LABELS: Object.freeze({
         no_tfcard: "No MicroSD card inserted",
@@ -336,7 +365,7 @@
         pending_reboot: Object.freeze({
           label: "Pending Reboot",
           cssClass: "ui-status-warn",
-          defaultDetail: "Accepted — will verify automatically after camera reboot",
+          defaultDetail: "Accepted. Will verify automatically after camera reboot.",
         }),
         verified_mismatch: Object.freeze({
           label: "Read-Back Mismatch",
@@ -351,7 +380,7 @@
         busy: Object.freeze({
           label: "Camera Busy",
           cssClass: "ui-status-warn",
-          defaultDetail: "Camera slot is busy — wait briefly and retry",
+          defaultDetail: "Camera slot is busy. Wait briefly and retry.",
         }),
         paused: Object.freeze({
           label: "Paused (App)",
@@ -432,6 +461,21 @@
     LOCK_QUOTA_POLICIES: Object.freeze([
       Object.freeze({ id: "alert_only", label: "Alert Only (Preserve Locked)" }),
       Object.freeze({ id: "oldest_locked_override", label: "Evict Oldest Locked Over Cap" }),
+    ]),
+
+    FALLBACK_TIMEZONES: Object.freeze([
+      "UTC",
+      "America/New_York",
+      "America/Chicago",
+      "America/Denver",
+      "America/Los_Angeles",
+      "Europe/London",
+      "Europe/Berlin",
+      "Asia/Dubai",
+      "Asia/Kolkata",
+      "Asia/Singapore",
+      "Asia/Tokyo",
+      "Australia/Sydney",
     ]),
 
     BYTES_PER_KB: 1024,

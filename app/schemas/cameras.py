@@ -111,6 +111,7 @@ class CameraCreateRequest(BaseModel):
     retention_days_override: int | None = None
     segment_sec_override: int | None = None
     timezone: str = "UTC"
+    timezone_confirmed: bool | None = None
     enabled: bool = True
     recording_mode: RecordingMode = RecordingMode.CONTINUOUS
     recording_schedule: list[ScheduleIntervalDto] = Field(default_factory=list)
@@ -136,6 +137,7 @@ class CameraUpdateRequest(BaseModel):
     segment_sec_override: int | None = None
     clear_segment_override: bool = False
     timezone: str | None = None
+    timezone_confirmed: bool | None = None
     enabled: bool | None = None
     recording_mode: RecordingMode | None = None
     recording_schedule: list[ScheduleIntervalDto] | None = None
@@ -176,6 +178,7 @@ class CameraResponse(BaseModel):
     retention_days_override: int | None = None
     segment_sec_override: int | None = None
     timezone: str
+    timezone_confirmed: bool = False
     enabled: bool
     last_seen_at: str | None = None
     paused_until_utc: str | None = None
@@ -249,6 +252,7 @@ class CameraResponse(BaseModel):
             retention_days_override=cam.retention_days_override,
             segment_sec_override=cam.segment_sec_override,
             timezone=cam.timezone,
+            timezone_confirmed=cam.timezone_confirmed,
             enabled=cam.enabled,
             last_seen_at=cam.last_seen_at,
             paused_until_utc=cam.paused_until_utc,

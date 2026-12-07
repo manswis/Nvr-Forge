@@ -118,6 +118,8 @@
       ready: false,
       route: routeFromPathname(),
       theme: initialTheme,
+      browserTimezone: browserTz,
+      allTimezoneOptions: SCHED.listAllTimezones(browserTz),
 
       authStatus: {
         auth_mode: "local",
@@ -233,6 +235,7 @@
         retention_days_override: "",
         segment_sec_override: "",
         timezone: "UTC",
+        timezone_confirmed: false,
         busy: false,
         error: "",
       },
@@ -557,9 +560,48 @@
       get cameraHwLastSyncedLabel() {
         const dto = this.cameraHw.dto;
         if (!dto || dto.never_probed || !dto.fetched_at) {
-          return "Cached locally after first load to avoid idle 4G wakeups";
+          return "Not loaded yet";
         }
-        return `Last synced: ${HW.formatSyncedAt(dto.fetched_at, this.displayTimezone)}`;
+        return HW.formatRelativeSynced(dto.fetched_at, this.nowMs);
+      },
+
+      get isHwMotionEnabled() {
+        const draft = this.cameraHw && this.cameraHw.draftValues;
+        const gateKey = C.HARDWARE.MOTION_GATE_FIELD;
+        if (!draft || !Object.prototype.hasOwnProperty.call(draft, gateKey)) {
+          return true;
+        }
+        return Boolean(draft[gateKey]);
+      },
+
+      get cameraTimezoneOptions() {
+        const currentTz = (this.cameraNvrForm && this.cameraNvrForm.timezone) || "UTC";
+        if (this.allTimezoneOptions.includes(currentTz)) {
+          return this.allTimezoneOptions;
+        }
+        return SCHED.listAllTimezones(currentTz);
+      },
+
+      get needsCameraTimezoneConfirmation() {
+        const tz = String((this.cameraNvrForm && this.cameraNvrForm.timezone) || "UTC").trim() || "UTC";
+        return tz === "UTC" && !Boolean(this.cameraNvrForm && this.cameraNvrForm.timezone_confirmed);
+      },
+
+      get cameraCurrentTimeLabel() {
+        const tz = String((this.cameraNvrForm && this.cameraNvrForm.timezone) || "UTC").trim() || "UTC";
+        return SCHED.formatCurrentTimeInTimezone(tz, this.nowMs, this.use24HourClock);
+      },
+
+      get cameraModalSubtitle() {
+        const cam = this.activeCameraSheetRecord;
+        if (!cam) return "";
+        if (!this.cameraNvrForm.enabled) return "Disabled";
+        if (this.isCameraPaused(cam)) return "Paused for mobile app";
+        const net = cam.network_scope === "wan_4g" ? "4G" : "LAN";
+        const eff = this.effectiveStateFor(cam.id);
+        const conn = eff && eff.connection ? eff.connection : "live";
+        if (conn === "offline" || conn === "reconnecting") return `Offline · ${net}`;
+        return `Online · ${net}`;
       },
 
       get cameraHwSignalAsOfLabel() {
@@ -657,7 +699,8 @@
             this.cameraNvrForm.busy ||
             this.cameraRecDraft.saving ||
             this.cameraRecDraft.validating ||
-            (this.cameraRecDraft.mode === "scheduled" && !this.cameraRecDraft.valid)
+            (this.cameraRecDraft.mode === "scheduled" &&
+              (!this.cameraRecDraft.valid || this.needsCameraTimezoneConfirmation))
           );
         }
         return (
@@ -670,8 +713,11 @@
       get cameraFloatingSaveLabel() {
         if (this.cameraSheetTab === "nvr") {
           if (this.cameraNvrForm.busy || this.cameraRecDraft.saving) return "Saving...";
+          if (this.cameraRecDraft.mode === "scheduled" && this.needsCameraTimezoneConfirmation) {
+            return "Confirm timezone";
+          }
           if (this.cameraRecDraft.mode === "scheduled" && !this.cameraRecDraft.valid) {
-            return "Fix Schedule";
+            return "Fix schedule";
           }
           return "Save";
         }
@@ -703,6 +749,13 @@
 
       get weeklyScheduleMatrix() {
         return SCHED.buildWeeklyMatrix(this.cameraRecDraft.intervals);
+      },
+
+      get collapsedScheduleGroups() {
+        return SCHED.buildCollapsedScheduleGroups(
+          this.cameraRecDraft.intervals,
+          this.use24HourClock
+        );
       },
 
       get timePickerPeriod() {
@@ -2094,10 +2147,40 @@
           segment_sec_override:
             camera.segment_sec_override != null ? String(camera.segment_sec_override) : "",
           timezone: camera.timezone || "UTC",
+          timezone_confirmed: Boolean(camera.timezone_confirmed),
           busy: false,
           error: "",
         };
         this.cameraNvrBaselineJson = this.snapshotCameraNvrForm(this.cameraNvrForm);
+      },
+
+      async confirmCameraTimezone(targetTz) {
+        const cam = this.activeCameraSheetRecord;
+        if (!cam || !this.isAdmin || this.cameraNvrForm.busy) return;
+        const cleanTz = String(targetTz || "UTC").trim() || "UTC";
+        this.cameraNvrForm.busy = true;
+        this.cameraNvrForm.error = "";
+        try {
+          await API.updateCamera(cam.id, {
+            timezone: cleanTz,
+            timezone_confirmed: true,
+          });
+          this.cameraNvrForm.timezone = cleanTz;
+          this.cameraNvrForm.timezone_confirmed = true;
+          const prevBase = this.cameraNvrBaselineJson
+            ? JSON.parse(this.cameraNvrBaselineJson)
+            : {};
+          prevBase.timezone = cleanTz;
+          this.cameraNvrBaselineJson = JSON.stringify(prevBase);
+          await Promise.all([this.loadFleetData(false), this.refreshHealth()]);
+          this.pushToast(`Timezone set to ${cleanTz}`, "info");
+        } catch (err) {
+          const msg = (err && err.detail) || "Failed to confirm timezone";
+          this.cameraNvrForm.error = msg;
+          this.pushToast(msg, "error");
+        } finally {
+          this.cameraNvrForm.busy = false;
+        }
       },
 
       openCameraSheet(camera, initialTab = "nvr") {
@@ -2626,13 +2709,17 @@
         this.cameraRecDraft.saving = true;
         try {
           const intervals = SCHED.serializeIntervalsForApi(this.cameraRecDraft.intervals);
+          const cleanTz = this.cameraNvrForm.timezone.trim() || "UTC";
           const payload = {
             name: this.cameraNvrForm.name.trim(),
             enabled: Boolean(this.cameraNvrForm.enabled),
             default_stream: Number(this.cameraNvrForm.default_stream),
             record_audio: Boolean(this.cameraNvrForm.record_audio),
             auto_revert_min: Number(this.cameraNvrForm.auto_revert_min) || 0,
-            timezone: this.cameraNvrForm.timezone.trim() || "UTC",
+            timezone: cleanTz,
+            timezone_confirmed: Boolean(
+              this.cameraNvrForm.timezone_confirmed || cleanTz !== "UTC"
+            ),
             recording_mode: this.cameraRecDraft.mode,
             recording_schedule: intervals,
             clear_monthly_cap: !this.cameraNvrForm.monthly_cap_gb.trim(),
@@ -2692,7 +2779,22 @@
       },
 
       hwFieldEditable(field) {
+        if (HW.isMotionGatedDisabled(field, this.cameraHw.draftValues)) {
+          return false;
+        }
         return HW.isFieldEditable(this.cameraHw.dto, field, this.isAdmin);
+      },
+
+      hwFieldLabel(field) {
+        return HW.fieldDisplayLabel(field);
+      },
+
+      hwIsMotionDisabled(field) {
+        return HW.isMotionGatedDisabled(field, this.cameraHw.draftValues);
+      },
+
+      hwIsFieldWarnActive(field) {
+        return HW.isFieldActiveWarning(field, this.cameraHw.draftValues);
       },
 
       hwIsChildField(field) {
@@ -2870,6 +2972,10 @@
       async syncActiveCameraTime() {
         const cam = this.activeCameraSheetRecord;
         if (!cam || !this.isAdmin || this.cameraHw.syncTimeBusy) return;
+        if (this.needsCameraTimezoneConfirmation) {
+          this.pushToast("Confirm camera timezone first", "error");
+          return;
+        }
         this.cameraHw.syncTimeBusy = true;
         this.cameraHwError = "";
         try {

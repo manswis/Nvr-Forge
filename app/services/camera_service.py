@@ -156,6 +156,7 @@ class CameraCreateParams:
     retention_days_override: int | None = None
     segment_sec_override: int | None = None
     timezone: str = "UTC"
+    timezone_confirmed: bool | None = None
     enabled: bool = True
     recording_mode: RecordingMode = RecordingMode.CONTINUOUS
     recording_schedule: tuple[ScheduleInterval, ...] = ()
@@ -180,6 +181,7 @@ class CameraUpdateParams:
     segment_sec_override: int | None = None
     clear_segment_override: bool = False
     timezone: str | None = None
+    timezone_confirmed: bool | None = None
     enabled: bool | None = None
     recording_mode: RecordingMode | None = None
     recording_schedule: tuple[ScheduleInterval, ...] | None = None
@@ -276,6 +278,11 @@ class CameraService:
             RelayMode.LAN_SOUP.value if scope == NetworkScope.LAN else RelayMode.CLOUD_TCP.value
         )
         tz_clean = params.timezone.strip() or "UTC"
+        tz_confirmed = (
+            params.timezone_confirmed
+            if params.timezone_confirmed is not None
+            else (tz_clean != "UTC")
+        )
         rec_mode, rec_sched_json = _resolve_recording_config(
             params.recording_mode,
             params.recording_schedule,
@@ -303,6 +310,7 @@ class CameraService:
             network_scope=scope.value,
             recording_mode=rec_mode,
             recording_schedule_json=rec_sched_json,
+            timezone_confirmed=tz_confirmed,
         )
         self._camera_repo.upsert(record)
         await self._sync_mediamtx(record, pull_url)
@@ -374,6 +382,11 @@ class CameraService:
         tz_clean = (
             params.timezone.strip() or "UTC" if params.timezone is not None else current.timezone
         )
+        tz_confirmed = (
+            params.timezone_confirmed
+            if params.timezone_confirmed is not None
+            else (True if params.timezone is not None else current.timezone_confirmed)
+        )
         rec_mode, rec_sched_json = self._resolve_updated_recording_config(current, params, tz_clean)
 
         updated = CameraRecord(
@@ -405,6 +418,8 @@ class CameraService:
             network_scope=current.network_scope,
             recording_mode=rec_mode,
             recording_schedule_json=rec_sched_json,
+            expected_offline_until_utc=current.expected_offline_until_utc,
+            timezone_confirmed=tz_confirmed,
         )
         self._camera_repo.upsert(updated)
         await self._sync_mediamtx(updated, pull_url)

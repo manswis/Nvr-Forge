@@ -70,6 +70,7 @@ def _row_to_camera(row: sqlite3.Row) -> CameraRecord:
             if row["expected_offline_until_utc"] is not None
             else None
         ),
+        timezone_confirmed=bool(row["timezone_confirmed"]),
     )
 
 
@@ -93,9 +94,10 @@ class SqliteCameraRepository:
             timezone, enabled, capabilities_json, last_seen_at,
             paused_until_utc, last_error_code, last_snapshot_path,
             driver, provider_account_id, source_config_enc, network_scope,
-            recording_mode, recording_schedule_json, expected_offline_until_utc
+            recording_mode, recording_schedule_json, expected_offline_until_utc,
+            timezone_confirmed
         ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
         ON CONFLICT(device_id, channel) DO UPDATE SET
             name = excluded.name,
@@ -121,7 +123,8 @@ class SqliteCameraRepository:
             network_scope = excluded.network_scope,
             recording_mode = excluded.recording_mode,
             recording_schedule_json = excluded.recording_schedule_json,
-            expected_offline_until_utc = excluded.expected_offline_until_utc;
+            expected_offline_until_utc = excluded.expected_offline_until_utc,
+            timezone_confirmed = excluded.timezone_confirmed;
         """
         with self._db.transaction() as tx:
             tx.execute(
@@ -154,6 +157,7 @@ class SqliteCameraRepository:
                     camera.recording_mode,
                     camera.recording_schedule_json,
                     camera.expected_offline_until_utc,
+                    int(camera.timezone_confirmed),
                 ),
             )
 

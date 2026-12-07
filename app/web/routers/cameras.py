@@ -84,6 +84,7 @@ async def create_camera(
             retention_days_override=payload.retention_days_override,
             segment_sec_override=payload.segment_sec_override,
             timezone=payload.timezone,
+            timezone_confirmed=payload.timezone_confirmed,
             enabled=payload.enabled,
             recording_mode=payload.recording_mode,
             recording_schedule=tuple(item.to_domain() for item in payload.recording_schedule),
@@ -180,6 +181,7 @@ async def update_camera(
             segment_sec_override=payload.segment_sec_override,
             clear_segment_override=payload.clear_segment_override,
             timezone=payload.timezone,
+            timezone_confirmed=payload.timezone_confirmed,
             enabled=payload.enabled,
             recording_mode=payload.recording_mode,
             recording_schedule=(

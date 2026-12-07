@@ -219,7 +219,7 @@ class AppConstants:
     DB_FILENAME: str = "nvr.db"
     DB_BACKUP_SUFFIX: str = ".pre_migration.bak"
     DB_BUSY_TIMEOUT_MS: int = 5000
-    DB_LATEST_SCHEMA_VERSION: int = 4
+    DB_LATEST_SCHEMA_VERSION: int = 5
 
     # --- Multi-Provider & Local LAN Constants ---
     PROVIDER_ID_TRUECLOUD: str = "truecloud"

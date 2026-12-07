@@ -438,7 +438,7 @@
           label: "Conflict",
           cssClass: "ui-status-warn",
           serverValue: serverVal,
-          detail: `Updated elsewhere to ${formatFieldValue(field, serverVal)} — review and save again`,
+          detail: `Updated elsewhere to ${formatFieldValue(field, serverVal)}. Review and save again.`,
         };
       }
     }
@@ -559,6 +559,87 @@
   }
 
   /**
+   * Format an ISO-8601 UTC timestamp into neutral relative copy ("Updated 2 hr ago", no seconds).
+   * @param {string|null|undefined} isoUtc
+   * @param {number} [nowMs]
+   * @returns {string}
+   */
+  function formatRelativeSynced(isoUtc, nowMs = Date.now()) {
+    if (!isoUtc) return "Not loaded yet";
+    const parsedMs = Date.parse(isoUtc);
+    if (!Number.isFinite(parsedMs)) return "Updated recently";
+    const diffSec = Math.max(0, Math.round((nowMs - parsedMs) / 1000));
+    const units = C.HARDWARE.RELATIVE_TIME_SEC;
+    if (diffSec < units.MINUTE) return "Updated just now";
+    let value;
+    let unit;
+    if (diffSec < units.HOUR) {
+      value = -Math.floor(diffSec / units.MINUTE);
+      unit = "minute";
+    } else if (diffSec < units.DAY) {
+      value = -Math.floor(diffSec / units.HOUR);
+      unit = "hour";
+    } else {
+      value = -Math.floor(diffSec / units.DAY);
+      unit = "day";
+    }
+    try {
+      if (typeof Intl !== "undefined" && typeof Intl.RelativeTimeFormat === "function") {
+        const rtf = new Intl.RelativeTimeFormat("en", { style: "short", numeric: "auto" });
+        return `Updated ${rtf.format(value, unit)}`;
+      }
+    } catch (_err) {
+      // Fall through to concise numeric fallback.
+    }
+    const abs = Math.abs(value);
+    const shortUnit = unit === "minute" ? "min" : unit === "hour" ? "hr" : "d";
+    return `Updated ${abs} ${shortUnit} ago`;
+  }
+
+  /**
+   * Resolve sentence-case human display label for a hardware field.
+   * @param {{key?: string, label?: string}|null|undefined} field
+   * @returns {string}
+   */
+  function fieldDisplayLabel(field) {
+    if (!field) return "";
+    const overrides = C.HARDWARE.FIELD_LABEL_OVERRIDES || {};
+    if (field.key && Object.prototype.hasOwnProperty.call(overrides, field.key)) {
+      return overrides[field.key];
+    }
+    return String(field.label || field.key || "");
+  }
+
+  /**
+   * Return true when a motion-dependent alert control is disabled because Motion detection is OFF.
+   * @param {{key?: string}|null|undefined} field
+   * @param {Record<string, any>} draftValues
+   * @returns {boolean}
+   */
+  function isMotionGatedDisabled(field, draftValues) {
+    if (!field || !field.key) return false;
+    const deps = C.HARDWARE.MOTION_DEPENDENT_FIELDS || [];
+    if (!deps.includes(field.key)) return false;
+    const gateKey = C.HARDWARE.MOTION_GATE_FIELD;
+    if (!draftValues || !Object.prototype.hasOwnProperty.call(draftValues, gateKey)) {
+      return false;
+    }
+    return !Boolean(draftValues[gateKey]);
+  }
+
+  /**
+   * Return true only when a disruptive deterrence toggle (Siren / White light) is actively enabled.
+   * @param {{key?: string, risk?: string}|null|undefined} field
+   * @param {Record<string, any>} draftValues
+   * @returns {boolean}
+   */
+  function isFieldActiveWarning(field, draftValues) {
+    if (!field || field.risk !== "disruptive") return false;
+    if (isMotionGatedDisabled(field, draftValues)) return false;
+    return Boolean(draftValues && draftValues[field.key]);
+  }
+
+  /**
    * Extract human-readable Retry-After seconds from a 503 busy ApiError (min 1s).
    * @param {any} err
    * @returns {number}
@@ -589,6 +670,10 @@
     mergeStaleSnapshot,
     formatTimeHm,
     formatSyncedAt,
+    formatRelativeSynced,
+    fieldDisplayLabel,
+    isMotionGatedDisabled,
+    isFieldActiveWarning,
     formatClockDrift,
     formatTfStatus,
     isTfCardFormattable,
