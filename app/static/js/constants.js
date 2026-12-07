@@ -83,8 +83,55 @@
     LIVE_DEFAULT_ZOOM: 1,
     LIVE_TILE: Object.freeze({
       PAN_DRAG_THRESHOLD_PX: 6,
-      PINNED_VISUAL_STATES: Object.freeze(["paused", "disabled", "busy", "wake_timeout", "offline"]),
+      PINNED_VISUAL_STATES: Object.freeze([
+        "paused",
+        "disabled",
+        "idle",
+        "waking",
+        "busy",
+        "wake_timeout",
+        "offline",
+      ]),
       PINNED_RECORDING_STATES: Object.freeze(["fault"]),
+    }),
+
+    LIVE_GRID: Object.freeze({
+      MODE_AUTO: "auto",
+      MODE_MANUAL: "manual",
+      GAP_PX: 16,
+      ASPECT_RATIO: 16 / 9,
+      MIN_TILE_W: 320,
+      COMPACT_TILE_W: 400,
+      STAGE_PAD_X: 40,
+      VIEWPORT_CHROME_RESERVE_PX: 165,
+    }),
+
+    LIVE_FAULT_COPY: Object.freeze({
+      busy: Object.freeze({
+        tone: "warn",
+        title: "Camera in use",
+        hint: "Close the TrueCloud app, then retry.",
+      }),
+      wake_timeout: Object.freeze({
+        tone: "error",
+        title: "Camera didn't respond",
+        hint: "No reply after 8 seconds. Check power and signal.",
+      }),
+      offline: Object.freeze({
+        tone: "error",
+        title: "Camera offline",
+        hint: "Retrying automatically.",
+      }),
+      live: Object.freeze({
+        tone: "error",
+        title: "Recording stalled",
+        hint: "Video is live, but clips are not saving to USB.",
+      }),
+      fallback: Object.freeze({
+        tone: "error",
+        title: "Not recording",
+        hint: "Check the camera.",
+      }),
     }),
 
     TIMINGS_MS: Object.freeze({
@@ -92,6 +139,11 @@
       COUNTDOWN_TICK: 1000,
       HUD_AUTO_HIDE: 3000,
       TILE_INFO_AUTO_HIDE: 5000,
+      RETRY_COOLDOWN: 10000,
+      ATTN_SHOW_DEBOUNCE: 3000,
+      ATTN_CLEAR_DEBOUNCE: 10000,
+      STALE_TELEMETRY: 15000,
+      TILE_HIGHLIGHT: 2200,
       TOAST_TTL: 5000,
       SSE_RECONNECT_INITIAL: 1500,
       SSE_RECONNECT_MAX: 15000,

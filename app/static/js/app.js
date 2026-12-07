@@ -20,6 +20,7 @@
   const CFG = root.NVR_SETTINGS;
   const SCHED = root.NVR_SCHEDULE;
   const HW = root.NVR_HARDWARE;
+  const LIVE = root.NVR_LIVE;
 
   /**
    * Format byte count into concise tabular-nums string (e.g. "312.4 GB" or "48 KB").
@@ -159,10 +160,26 @@
       },
 
       cameras: [],
-      layout: { order: [], widgets: {} },
+      layout: { mode: C.LIVE_GRID.MODE_AUTO, order: [], widgets: {} },
       providerCatalog: [],
 
-      // --- View 1: Live Widget States ---
+      // --- View 1: Live Widget States & Global Attention Engine ---
+      telemetryLoaded: false,
+      lastTelemetryAtMs: 0,
+      faultSinceMap: {},
+      storageFaultSinceMs: null,
+      retryCooldowns: {},
+      manualAwakeCameraIds: {},
+      compactTiles: {},
+      gridFit: { cols: 2, rows: 1, w: 680, h: 382 },
+      attentionItems: [],
+      attentionExpanded: false,
+      _attnTimer: null,
+      _wallObserver: null,
+      _tileObserver: null,
+      highlightedCameraId: null,
+      draggingCameraId: null,
+      dragOverCameraId: null,
       maximizedCameraId: null,
       unmutedCameraIds: [],
       allowMultiAudio: false,
@@ -391,6 +408,12 @@
         window.addEventListener("keydown", (ev) => this.handleGlobalKeydown(ev));
         window.addEventListener("resize", () => {
           this.settingsIsMobile = window.innerWidth < 768;
+          this.recomputeAutoGrid();
+        });
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "hidden") {
+            this.releaseIdleCameraLeases();
+          }
         });
         window.addEventListener("popstate", () => {
           this.route = routeFromPathname();
@@ -400,6 +423,13 @@
 
         this._tickTimer = setInterval(() => {
           this.nowMs = Date.now();
+          if (
+            this.telemetryLoaded &&
+            this.lastTelemetryAtMs > 0 &&
+            this.nowMs - this.lastTelemetryAtMs > C.TIMINGS_MS.STALE_TELEMETRY
+          ) {
+            this.evaluateAttention(true);
+          }
         }, C.TIMINGS_MS.COUNTDOWN_TICK);
 
         try {
@@ -512,6 +542,55 @@
         return this.health.storage_free_bytes != null
           ? `${formatBytes(this.health.storage_free_bytes)} free`
           : this.health.storage_reason;
+      },
+
+      get isLiveAutoFit() {
+        return !this.resizing && (!this.layout || this.layout.mode !== C.LIVE_GRID.MODE_MANUAL);
+      },
+
+      get liveHeaderSummary() {
+        const recMap = {};
+        let pausedCount = 0;
+        for (const cam of this.cameras) {
+          recMap[cam.id] = this.effectiveRecordingFor(cam);
+          if (cam.enabled && this.isCameraPaused(cam)) {
+            pausedCount += 1;
+          }
+        }
+        return LIVE.buildHeaderSummary(
+          this.cameras,
+          recMap,
+          pausedCount,
+          this.attentionItems.length
+        );
+      },
+
+      get liveRetentionCaption() {
+        const freeBytes = Number(this.health && this.health.storage_free_bytes);
+        const recBytes = Number((this.health && this.health.recordings_total_bytes) || 0);
+        const plan =
+          this.health.storage_healthy && Number.isFinite(freeBytes)
+            ? CFG.computeRetentionPlan({
+                avgMbps: this.settingsObservedMbps,
+                retentionDays: this.globalSettings.retention_days,
+                capGB: this.globalSettings.max_storage_gb,
+                floorGB: this.globalSettings.min_free_disk_gb,
+                existingRecordingsGB: recBytes / C.STORAGE_ESTIMATE.BYTES_PER_DECIMAL_GB,
+                diskFreeGB: freeBytes / C.STORAGE_ESTIMATE.BYTES_PER_DECIMAL_GB,
+              })
+            : null;
+        return LIVE.buildRetentionCaption({
+          storageHealthy: Boolean(this.health.storage_healthy),
+          plan,
+          retentionDays: this.globalSettings.retention_days,
+        });
+      },
+
+      get hiddenWallCaption() {
+        const anyRec = this.cameras.some((c) => this.effectiveRecordingFor(c) === "recording");
+        return anyRec
+          ? "Active background recording continues for enabled cameras."
+          : "No cameras are currently recording in the background.";
       },
 
       // --- Recordings Computed Getters ---
@@ -1018,6 +1097,8 @@
           const [authSt, healthSt] = await Promise.all([API.getAuthStatus(), API.getHealth()]);
           this.authStatus = authSt;
           this.health = healthSt;
+          this.telemetryLoaded = true;
+          this.lastTelemetryAtMs = Date.now();
           console.info("[NVR-AUTH]", {
             authenticated: authSt.authenticated,
             role: authSt.role,
@@ -1026,8 +1107,11 @@
           });
           if (authSt.authenticated) {
             await this.loadFleetData(false);
+            this._syncFaultTimestamps();
+            this.evaluateAttention(true);
             this.startRealtime();
             await this.onRouteEntered(this.route);
+            this.$nextTick(() => this.setupLiveWallObservers());
           }
         } catch (err) {
           this.pushToast(err.detail || "Unable to reach NVR-Forge backend", "error");
@@ -1065,7 +1149,11 @@
           this.rangeForm.cameraId = cams[0].id;
         }
         if (connectStreams) {
-          this.$nextTick(() => this.syncVisibleStreams());
+          this.$nextTick(() => {
+            this.setupLiveWallObservers();
+            this.recomputeAutoGrid();
+            this.syncVisibleStreams();
+          });
         }
       },
 
@@ -1115,6 +1203,18 @@
           this.sseSource.close();
           this.sseSource = null;
         }
+        if (this._attnTimer) {
+          clearTimeout(this._attnTimer);
+          this._attnTimer = null;
+        }
+        if (this._wallObserver) {
+          this._wallObserver.disconnect();
+          this._wallObserver = null;
+        }
+        if (this._tileObserver) {
+          this._tileObserver.disconnect();
+          this._tileObserver = null;
+        }
         this.clearHwBusyCooldown();
         this.clearAllHudTimers();
         playerPool.disconnectAll();
@@ -1122,7 +1222,12 @@
 
       async refreshHealth() {
         try {
+          const wasLoaded = this.telemetryLoaded;
           this.health = await API.getHealth();
+          this.telemetryLoaded = true;
+          this.lastTelemetryAtMs = Date.now();
+          this._syncFaultTimestamps();
+          this.evaluateAttention(!wasLoaded);
           if (this.route === C.ROUTES.LIVE) {
             for (const cam of this.visibleCameras) {
               const w = this.workerFor(cam.id);
@@ -1141,7 +1246,7 @@
             }
           }
         } catch (_err) {
-          // Transient poll failure surfaced via SSE state.
+          // Transient poll failure surfaced via stale telemetry / SSE state.
         }
       },
 
@@ -1158,6 +1263,8 @@
         es.onopen = () => {
           this.sseState = "connected";
           this.sseRetryMs = C.TIMINGS_MS.SSE_RECONNECT_INITIAL;
+          this.lastTelemetryAtMs = Date.now();
+          this.evaluateAttention(false);
         };
         es.addEventListener("camera_state", () => this.refreshHealth());
         es.addEventListener("storage_alert", () => this.refreshHealth());
@@ -1201,12 +1308,20 @@
         if (nextRoute === C.ROUTES.LIVE) {
           const nextStates = Object.assign({}, this.streamStates);
           for (const cam of this.visibleCameras) {
+            const eff = this.effectiveStateFor(cam.id);
+            const isIdle = Boolean(
+              eff && eff.connection === "idle" && !eff.should_record && !this.manualAwakeCameraIds[cam.id]
+            );
             if (cam.enabled && !this.isCameraPaused(cam) && nextStates[cam.id] !== "playing") {
-              nextStates[cam.id] = "connecting";
+              nextStates[cam.id] = isIdle ? "idle" : "connecting";
             }
           }
           this.streamStates = nextStates;
-          this.$nextTick(() => this.syncVisibleStreams(true));
+          this.$nextTick(() => {
+            this.setupLiveWallObservers();
+            this.recomputeAutoGrid();
+            this.syncVisibleStreams(true);
+          });
           return;
         }
         this.captureVisibleLastFrames();
@@ -1255,15 +1370,32 @@
 
       async signOut() {
         this.mobileMenuOpen = false;
+        this.widgetsMenuOpen = false;
+        this.maximizedCameraId = null;
         this.settingsModalOpen = false;
+        this.settingsSubDialog = null;
         this.cameraSheetOpen = false;
         this.cameraDiscardAlertOpen = false;
         this.copyRecModal.open = false;
         this.timePicker.open = false;
+        this.newKeyForm.createdPlaintext = "";
         this.closeVodPlayer();
         await API.logout().catch(() => {});
         this.stopRealtime();
         this.cameras = [];
+        this.lastFrames = {};
+        this.streamStates = {};
+        this.manualAwakeCameraIds = {};
+        this.attentionItems = [];
+        this.attentionExpanded = false;
+        this.faultSinceMap = {};
+        this.storageFaultSinceMs = null;
+        this.retryCooldowns = {};
+        this.telemetryLoaded = false;
+        this.lastTelemetryAtMs = 0;
+        this.usersList = [];
+        this.apiKeysList = [];
+        this.providerAccounts = [];
         this.authStatus.authenticated = false;
         this.authStatus.username = null;
         this.authStatus.role = null;
@@ -1404,8 +1536,99 @@
       },
       setWidgetSpan(cameraId, span) {
         if (!this.layout.widgets[cameraId]) return;
+        const prevLayout = JSON.parse(JSON.stringify(this.layout));
+        this.layout.mode = C.LIVE_GRID.MODE_MANUAL;
         this.layout.widgets[cameraId].span = span;
         LAYOUT.saveLayout(this.layout);
+        this.pushToast("Tile resized", "info", {
+          label: "Undo",
+          handler: () => {
+            this.layout = prevLayout;
+            LAYOUT.saveLayout(this.layout);
+            this.$nextTick(() => this.recomputeAutoGrid());
+          },
+        });
+      },
+      setLayoutMode(mode) {
+        this.layout.mode =
+          mode === C.LIVE_GRID.MODE_MANUAL ? C.LIVE_GRID.MODE_MANUAL : C.LIVE_GRID.MODE_AUTO;
+        LAYOUT.saveLayout(this.layout);
+        this.$nextTick(() => this.recomputeAutoGrid());
+      },
+      onTileDragStart(event, camId) {
+        if (this.resizing) {
+          if (event) event.preventDefault();
+          return;
+        }
+        this.draggingCameraId = camId;
+        if (event && event.dataTransfer) {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", camId);
+        }
+      },
+      onTileDrop(targetId) {
+        const sourceId = this.draggingCameraId;
+        this.draggingCameraId = null;
+        this.dragOverCameraId = null;
+        if (!sourceId || sourceId === targetId) return;
+        const prevLayout = JSON.parse(JSON.stringify(this.layout));
+        this.layout.order = LAYOUT.moveWidgetToTarget(this.layout.order, sourceId, targetId);
+        this.layout.mode = C.LIVE_GRID.MODE_MANUAL;
+        LAYOUT.saveLayout(this.layout);
+        this.pushToast("Tile order updated", "info", {
+          label: "Undo",
+          handler: () => {
+            this.layout = prevLayout;
+            LAYOUT.saveLayout(this.layout);
+            this.$nextTick(() => this.recomputeAutoGrid());
+          },
+        });
+      },
+      setupLiveWallObservers() {
+        if (typeof ResizeObserver === "undefined") return;
+        const stage = document.getElementById("nvr-live-wall-stage");
+        if (stage) {
+          if (this._wallObserver) this._wallObserver.disconnect();
+          this._wallObserver = new ResizeObserver(() => this.recomputeAutoGrid());
+          this._wallObserver.observe(stage);
+          this.recomputeAutoGrid();
+        }
+        if (this._tileObserver) this._tileObserver.disconnect();
+        this._tileObserver = new ResizeObserver((entries) => {
+          let changed = false;
+          const next = Object.assign({}, this.compactTiles);
+          for (const entry of entries) {
+            const id = entry.target.getAttribute("data-cam-tile");
+            if (!id) continue;
+            const isCompact = entry.contentRect.width > 0 && entry.contentRect.width < C.LIVE_GRID.COMPACT_TILE_W;
+            if (Boolean(next[id]) !== isCompact) {
+              next[id] = isCompact;
+              changed = true;
+            }
+          }
+          if (changed) {
+            this.compactTiles = next;
+          }
+        });
+        document.querySelectorAll("[data-cam-tile]").forEach((el) => this._tileObserver.observe(el));
+      },
+      recomputeAutoGrid() {
+        const stage = document.getElementById("nvr-live-wall-stage");
+        const count = this.visibleCameras.length;
+        if (!stage || count < 1) return;
+        const width = Math.max(C.LIVE_GRID.MIN_TILE_W, stage.clientWidth - C.LIVE_GRID.STAGE_PAD_X);
+        const height = Math.max(
+          240,
+          window.innerHeight - C.LIVE_GRID.VIEWPORT_CHROME_RESERVE_PX
+        );
+        this.gridFit = LIVE.bestGrid(
+          count,
+          width,
+          height,
+          C.LIVE_GRID.GAP_PX,
+          C.LIVE_GRID.ASPECT_RATIO,
+          C.LIVE_GRID.MIN_TILE_W
+        );
       },
       cycleWidgetSpan(cameraId) {
         const current = this.widgetState(cameraId).span;
@@ -1424,8 +1647,11 @@
           window.removeEventListener("pointermove", onMove);
           window.removeEventListener("pointerup", onUp);
           if (this.resizing) {
-            this.setWidgetSpan(this.resizing.cameraId, this.resizing.previewSpan);
+            const { cameraId: cid, startSpan: prevSpan, previewSpan } = this.resizing;
             this.resizing = null;
+            if (previewSpan !== prevSpan) {
+              this.setWidgetSpan(cid, previewSpan);
+            }
           }
         };
         window.addEventListener("pointermove", onMove);
@@ -1460,9 +1686,14 @@
           this.layout.widgets[camera.id].visible = false;
         }
         LAYOUT.saveLayout(this.layout);
+        delete this.manualAwakeCameraIds[camera.id];
         playerPool.disconnect(camera.id);
+        this.$nextTick(() => this.recomputeAutoGrid());
+        const isRec = this.effectiveRecordingFor(camera) === "recording";
         this.pushToast(
-          `${camera.name} hidden from Live view (recording continues)`,
+          isRec
+            ? `${camera.name} hidden from Live view (recording continues)`
+            : `${camera.name} hidden from Live view`,
           "info",
           { label: "Undo", handler: () => this.showWidget(camera.id) }
         );
@@ -1472,7 +1703,15 @@
         this.layout.widgets[cameraId].visible = true;
         LAYOUT.saveLayout(this.layout);
         if (this.route === C.ROUTES.LIVE) {
-          this.$nextTick(() => this.connectCameraStream(cameraId));
+          this.$nextTick(() => {
+            this.setupLiveWallObservers();
+            this.recomputeAutoGrid();
+            const cam = this.cameras.find((c) => c.id === cameraId);
+            const eff = this.effectiveStateFor(cameraId);
+            if (cam && cam.enabled && !this.isCameraPaused(cam) && !(eff && eff.connection === "idle" && !eff.should_record)) {
+              this.connectCameraStream(cameraId);
+            }
+          });
         }
       },
       toggleWidgetVisibility(camera) {
@@ -1487,24 +1726,38 @@
           this.layout.widgets[id].visible = true;
         }
         LAYOUT.saveLayout(this.layout);
-        this.$nextTick(() => this.syncVisibleStreams());
+        this.$nextTick(() => {
+          this.setupLiveWallObservers();
+          this.recomputeAutoGrid();
+          this.syncVisibleStreams();
+        });
       },
       reorderWidget(cameraId, delta) {
         this.layout.order = LAYOUT.moveWidget(this.layout.order, cameraId, delta);
+        this.layout.mode = C.LIVE_GRID.MODE_MANUAL;
         LAYOUT.saveLayout(this.layout);
       },
       resetWidgetLayout() {
         const prevLayout = JSON.parse(JSON.stringify(this.layout));
         this.maximizedCameraId = null;
+        this.widgetsMenuOpen = false;
         this.layout = LAYOUT.resetLayout(this.cameras);
         LAYOUT.saveLayout(this.layout);
-        this.$nextTick(() => this.syncVisibleStreams());
+        this.$nextTick(() => {
+          this.setupLiveWallObservers();
+          this.recomputeAutoGrid();
+          this.syncVisibleStreams();
+        });
         this.pushToast("Live widget layout reset", "info", {
           label: "Undo",
           handler: () => {
             this.layout = prevLayout;
             LAYOUT.saveLayout(this.layout);
-            this.$nextTick(() => this.syncVisibleStreams());
+            this.$nextTick(() => {
+              this.setupLiveWallObservers();
+              this.recomputeAutoGrid();
+              this.syncVisibleStreams();
+            });
             this.pushToast("Layout restored", "info");
           },
         });
@@ -1523,6 +1776,185 @@
       },
       cameraDegradedReason(cameraId) {
         return (this.health.degraded_cameras && this.health.degraded_cameras[cameraId]) || null;
+      },
+      effectiveRecordingFor(camera) {
+        if (!camera) return "stopped";
+        return LIVE.effectiveRecordingState(
+          camera,
+          this.effectiveStateFor(camera.id),
+          this.health.storage_healthy !== false,
+          this.isCameraPaused(camera)
+        );
+      },
+      cameraConnectionState(camera) {
+        if (!camera || camera.enabled === false) return "disabled";
+        if (this.isCameraPaused(camera)) return "paused";
+        const st = this.streamStates[camera.id];
+        if (st === "playing") return "live";
+        if (st === "busy" || st === "wake_timeout") return st;
+        const eff = this.effectiveStateFor(camera.id);
+        if (eff && eff.connection) {
+          if (eff.connection === "idle" && !eff.should_record && !this.manualAwakeCameraIds[camera.id]) {
+            return "idle";
+          }
+          return eff.connection;
+        }
+        return st === "idle" ? "idle" : "offline";
+      },
+      cameraFaultCopy(camera) {
+        return LIVE.resolveFaultCopy(this.cameraConnectionState(camera));
+      },
+      cameraFaultSinceLabel(camera) {
+        if (!camera) return null;
+        return LIVE.formatSinceTime(
+          this.faultSinceMap[camera.id],
+          this.displayTimezone,
+          this.nowMs
+        );
+      },
+      isTileFaultOrDisconnected(camera) {
+        if (!camera || camera.enabled === false || this.isCameraPaused(camera)) {
+          return false;
+        }
+        const vs = this.cameraVisualState(camera);
+        if (vs === "idle" || vs === "waking" || vs === "loading") {
+          return false;
+        }
+        if (vs === "busy" || vs === "wake_timeout" || vs === "offline") {
+          return true;
+        }
+        // Writer stall: video is live, storage is healthy, but recording is faulted.
+        return (
+          vs === "live" &&
+          this.effectiveRecordingFor(camera) === "fault" &&
+          this.health.storage_healthy !== false
+        );
+      },
+      _syncFaultTimestamps() {
+        const now = Date.now();
+        const nextMap = Object.assign({}, this.faultSinceMap);
+        for (const cam of this.cameras) {
+          const effRec = this.effectiveRecordingFor(cam);
+          const conn = this.cameraConnectionState(cam);
+          const faulted =
+            effRec === "fault" ||
+            (cam.enabled !== false &&
+              !this.isCameraPaused(cam) &&
+              (conn === "busy" || conn === "wake_timeout"));
+          if (faulted) {
+            if (nextMap[cam.id] == null) {
+              nextMap[cam.id] = now;
+            }
+          } else {
+            delete nextMap[cam.id];
+          }
+        }
+        this.faultSinceMap = nextMap;
+        if (this.health.storage_healthy === false) {
+          if (this.storageFaultSinceMs == null) {
+            this.storageFaultSinceMs = now;
+          }
+        } else {
+          this.storageFaultSinceMs = null;
+        }
+      },
+      _computeAttentionNow() {
+        const pausedIds = new Set();
+        for (const cam of this.cameras) {
+          if (this.isCameraPaused(cam)) pausedIds.add(cam.id);
+        }
+        return LIVE.buildAttentionItems({
+          cameras: this.cameras,
+          cameraStates: this.health.camera_states || {},
+          streamStates: this.streamStates || {},
+          pausedCameraIds: pausedIds,
+          faultSinceMap: this.faultSinceMap,
+          storageHealthy: this.health.storage_healthy !== false,
+          storageReason: this.health.storage_reason || "",
+          storageFaultSinceMs: this.storageFaultSinceMs,
+          telemetryLoaded: this.telemetryLoaded,
+          lastTelemetryAtMs: this.lastTelemetryAtMs,
+          nowMs: this.nowMs,
+          displayTz: this.displayTimezone,
+        });
+      },
+      evaluateAttention(immediate = false) {
+        const next = this._computeAttentionNow();
+        if (immediate) {
+          if (this._attnTimer) {
+            clearTimeout(this._attnTimer);
+            this._attnTimer = null;
+          }
+          this.attentionItems = next;
+          if (next.length <= 1) this.attentionExpanded = false;
+          return;
+        }
+        const curIds = this.attentionItems.map((i) => i.id).join(",");
+        const nextIds = next.map((i) => i.id).join(",");
+        if (curIds === nextIds) {
+          this.attentionItems = next;
+          return;
+        }
+        const delay =
+          next.length > this.attentionItems.length
+            ? C.TIMINGS_MS.ATTN_SHOW_DEBOUNCE
+            : C.TIMINGS_MS.ATTN_CLEAR_DEBOUNCE;
+        if (this._attnTimer) clearTimeout(this._attnTimer);
+        this._attnTimer = setTimeout(() => {
+          this._attnTimer = null;
+          this.attentionItems = this._computeAttentionNow();
+          if (this.attentionItems.length <= 1) this.attentionExpanded = false;
+        }, delay);
+      },
+      cooldownLeft(camera) {
+        if (!camera) return 0;
+        const until = this.retryCooldowns[camera.id] || 0;
+        return Math.max(0, Math.ceil((until - this.nowMs) / 1000));
+      },
+      retryCameraWithCooldown(camera) {
+        if (!camera || this.cooldownLeft(camera) > 0) return;
+        this.retryCooldowns = Object.assign({}, this.retryCooldowns, {
+          [camera.id]: Date.now() + C.TIMINGS_MS.RETRY_COOLDOWN,
+        });
+        this.manualAwakeCameraIds[camera.id] = true;
+        this.streamStates = Object.assign({}, this.streamStates, { [camera.id]: "connecting" });
+        this.connectCameraStream(camera.id);
+      },
+      wakeIdleCamera(camera) {
+        if (!camera) return;
+        this.manualAwakeCameraIds[camera.id] = true;
+        this.streamStates = Object.assign({}, this.streamStates, { [camera.id]: "connecting" });
+        this.connectCameraStream(camera.id);
+      },
+      releaseIdleCameraLeases() {
+        const ids = Object.keys(this.manualAwakeCameraIds || {});
+        for (const id of ids) {
+          const eff = this.effectiveStateFor(id);
+          if (eff && !eff.should_record) {
+            delete this.manualAwakeCameraIds[id];
+            playerPool.disconnect(id);
+            this.streamStates = Object.assign({}, this.streamStates, { [id]: "idle" });
+          }
+        }
+      },
+      focusOrInspectCamera(cameraId) {
+        const cam = this.cameras.find((c) => c.id === cameraId);
+        if (!cam) return;
+        if (!this.isWidgetVisible(cam.id) || this.route !== C.ROUTES.LIVE) {
+          this.openCameraSheet(cam, "nvr");
+          return;
+        }
+        this.highlightedCameraId = cam.id;
+        const el = document.querySelector(`[data-cam-tile="${cam.id}"]`);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+          if (typeof el.focus === "function") el.focus({ preventScroll: true });
+        }
+        setTimeout(() => {
+          if (this.highlightedCameraId === cam.id) {
+            this.highlightedCameraId = null;
+          }
+        }, C.TIMINGS_MS.TILE_HIGHLIGHT);
       },
       cameraConnectionDotClass(camera) {
         if (!camera || camera.enabled === false) {
@@ -1572,69 +2004,81 @@
       cameraRecordingBadge(camera) {
         if (!camera || camera.enabled === false) {
           return {
-            label: "Stopped",
+            label: "Disabled",
             cssClass: "ui-status-muted",
             dotClass: "bg-text-muted",
             title: "Camera disabled — recording stopped",
           };
         }
+        if (this.isCameraPaused(camera)) {
+          return {
+            label: "Paused 15m",
+            cssClass: "ui-status-warn",
+            dotClass: "bg-status-warn",
+            title: "Paused for mobile app",
+          };
+        }
         const eff = this.effectiveStateFor(camera.id);
-        if (eff) {
-          if (eff.recording === "recording") {
-            return {
-              label: "REC",
-              cssClass: "ui-status-error",
-              dotClass: "bg-status-error",
-              title: "Actively writing verified fMP4 segments to USB storage",
-            };
-          }
-          if (eff.recording === "starting") {
-            return {
-              label: "REC Starting",
-              cssClass: "ui-status-warn",
-              dotClass: "bg-status-warn",
-              title: "Recording requested — awaiting first verified fMP4 segment",
-            };
-          }
-          if (eff.recording === "fault") {
-            return {
-              label: "REC Fault",
-              cssClass: "ui-status-warn",
-              dotClass: "bg-status-warn",
-              title: "Recording fault — verify USB storage and camera connectivity",
-            };
-          }
-          if (eff.recording === "live_only") {
-            return {
-              label: "Live Only",
-              cssClass: "ui-status-muted",
-              dotClass: "bg-text-muted",
-              title: "Live Only mode — no background recording",
-            };
-          }
-          if (eff.recording === "scheduled_idle") {
-            const nextLbl = SCHED.formatNextTransitionLabel(
-              eff.next_transition_utc,
-              camera.timezone || this.displayTimezone,
-              this.use24HourClock
-            );
-            return {
-              label: nextLbl ? `Scheduled (Next: ${nextLbl})` : "Scheduled",
-              cssClass: "ui-status-muted",
-              dotClass: "bg-text-muted",
-              title: nextLbl
-                ? `Scheduled idle — next recording window at ${nextLbl}`
-                : "Scheduled recording idle",
-            };
-          }
-          if (eff.recording === "stopped") {
-            return {
-              label: "Stopped",
-              cssClass: "ui-status-muted",
-              dotClass: "bg-text-muted",
-              title: "Recording stopped",
-            };
-          }
+        const rec = this.effectiveRecordingFor(camera);
+        if (rec === "recording") {
+          return {
+            label: "REC",
+            cssClass: "ui-status-error",
+            dotClass: "bg-status-error",
+            title: "Actively writing verified fMP4 segments to USB storage",
+          };
+        }
+        if (rec === "starting") {
+          return {
+            label: "Starting",
+            cssClass: "ui-status-warn",
+            dotClass: "bg-status-warn",
+            title: "Recording requested — awaiting first verified fMP4 segment",
+          };
+        }
+        if (rec === "fault") {
+          const copy = this.cameraFaultCopy(camera);
+          const isWarn = copy.tone === "warn";
+          return {
+            label: "REC Fault",
+            cssClass: isWarn ? "ui-status-warn" : "ui-status-error",
+            dotClass: isWarn ? "bg-status-warn" : "bg-status-error",
+            title: copy.title,
+          };
+        }
+        if (rec === "live_only") {
+          return {
+            label: "Live Only",
+            cssClass: "ui-status-muted",
+            dotClass: "bg-text-muted",
+            title: "Live Only mode — no background recording",
+          };
+        }
+        if (rec === "scheduled_idle") {
+          const nextLbl =
+            eff && eff.next_transition_utc
+              ? SCHED.formatNextTransitionLabel(
+                  eff.next_transition_utc,
+                  camera.timezone || this.displayTimezone,
+                  this.use24HourClock
+                )
+              : "";
+          return {
+            label: "Scheduled · Idle",
+            cssClass: "ui-status-muted",
+            dotClass: "bg-text-muted",
+            title: nextLbl
+              ? `Scheduled idle — next recording window at ${nextLbl}`
+              : "Scheduled recording idle",
+          };
+        }
+        if (rec === "stopped") {
+          return {
+            label: "Stopped",
+            cssClass: "ui-status-muted",
+            dotClass: "bg-text-muted",
+            title: "Recording stopped",
+          };
         }
         return {
           label: SCHED.modeLabel(camera.recording_mode),
@@ -1697,9 +2141,19 @@
         if (st === "disabled" || st === "paused" || st === "busy" || st === "wake_timeout") {
           return st;
         }
+        const eff = this.effectiveStateFor(camera.id);
+        const w = this.workerFor(camera.id);
+        if (
+          st === "idle" ||
+          (eff &&
+            eff.connection === "idle" &&
+            !eff.should_record &&
+            !this.manualAwakeCameraIds[camera.id] &&
+            st !== "connecting")
+        ) {
+          return "idle";
+        }
         if (!st || st === "connecting") {
-          const eff = this.effectiveStateFor(camera.id);
-          const w = this.workerFor(camera.id);
           if (
             (eff && (eff.connection === "waking" || eff.connection === "idle")) ||
             (w && w.state === "idle")
@@ -1794,6 +2248,11 @@
         this.hudVisible = Object.assign({}, this.hudVisible, { [cameraId]: true });
         if (this.hudTimers[cameraId]) clearTimeout(this.hudTimers[cameraId]);
         this.hudTimers[cameraId] = setTimeout(() => {
+          const tileEl = document.querySelector(`[data-cam-tile="${cameraId}"]`);
+          if (tileEl && tileEl.contains(document.activeElement)) {
+            this.pokeTileChrome(cameraId);
+            return;
+          }
           this.hudVisible = Object.assign({}, this.hudVisible, { [cameraId]: false });
         }, C.TIMINGS_MS.HUD_AUTO_HIDE);
       },
@@ -1982,6 +2441,17 @@
           if (this.isCameraPaused(cam)) {
             continue;
           }
+          const eff = this.effectiveStateFor(cam.id);
+          if (
+            eff &&
+            eff.connection === "idle" &&
+            !eff.should_record &&
+            !this.manualAwakeCameraIds[cam.id]
+          ) {
+            playerPool.disconnect(cam.id);
+            this.streamStates = Object.assign({}, this.streamStates, { [cam.id]: "idle" });
+            continue;
+          }
           if (!forceReconnect && playerPool.hasSession(cam.id)) {
             continue;
           }
@@ -2009,10 +2479,14 @@
             this.streamStates = Object.assign({}, this.streamStates, { [cameraId]: state });
             if (state === "offline" || state === "error" || state === "busy" || state === "wake_timeout") {
               this.unmutedCameraIds = playerPool.unmutedCameraIds;
+              this._syncFaultTimestamps();
+              this.evaluateAttention(false);
             }
             if (state === "playing") {
               this.unmutedCameraIds = playerPool.unmutedCameraIds;
               this.pokeTileChrome(cameraId);
+              this._syncFaultTimestamps();
+              this.evaluateAttention(true);
               const eff = this.effectiveStateFor(cameraId);
               if (!eff || eff.connection !== "live") {
                 this.refreshHealth();
@@ -2117,7 +2591,10 @@
           const resp = await API.pauseCamera(camera.id, C.PAUSE_APP_DEFAULT_MIN);
           const until = resp && resp.result && resp.result.paused_until_utc;
           if (until) camera.paused_until_utc = until;
+          delete this.manualAwakeCameraIds[camera.id];
           await playerPool.disconnect(camera.id);
+          this._syncFaultTimestamps();
+          this.evaluateAttention(true);
           this.pushToast(`${camera.name} paused for mobile app (15m)`, "info");
         } catch (err) {
           this.pushToast(err.detail || "Failed to pause camera", "error");
@@ -2127,6 +2604,8 @@
         try {
           await API.resumeCamera(camera.id);
           camera.paused_until_utc = null;
+          this._syncFaultTimestamps();
+          this.evaluateAttention(true);
           this.$nextTick(() => this.connectCameraStream(camera.id));
           this.pushToast(`${camera.name} resumed`, "info");
         } catch (err) {
@@ -3989,14 +4468,14 @@
             this.tileInfoCamId = null;
           } else if (this.zoomMenuCamId) {
             this.zoomMenuCamId = null;
+          } else if (this.widgetsMenuOpen) {
+            this.widgetsMenuOpen = false;
           } else if (this.maximizedCameraId) {
             this.maximizedCameraId = null;
           } else if (this.addCameraModalOpen) {
             this.addCameraModalOpen = false;
           } else if (this.settingsModalOpen) {
             this.requestCloseSettingsModal();
-          } else if (this.widgetsMenuOpen) {
-            this.widgetsMenuOpen = false;
           } else if (this.mobileMenuOpen) {
             this.mobileMenuOpen = false;
           }

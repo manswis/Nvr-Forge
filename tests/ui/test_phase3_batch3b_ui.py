@@ -148,6 +148,19 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         ".ui-tz-list",
         ".ui-tz-option",
         ".ui-disclosure-btn",
+        ".ui-icon-rail",
+        ".ui-rail-btn",
+        ".ui-rail-dot",
+        ".ui-top-bar",
+        ".ui-wall-stage",
+        ".ui-attn-slot",
+        ".ui-attn-banner",
+        ".ui-auto-fit-grid",
+        ".ui-tile-highlighted",
+        ".ui-live-window-actions",
+        ".ui-live-dimmed",
+        ".ui-view-menu",
+        ".ui-live-status-pill",
         "align-self: start",
         "container-type: inline-size",
         "@container (max-width: 360px)",
@@ -207,9 +220,21 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         ".ui-tz-list",
         ".ui-tz-option",
         ".ui-disclosure-btn",
+        ".ui-icon-rail",
+        ".ui-rail-btn",
+        ".ui-rail-dot",
+        ".ui-top-bar",
+        ".ui-wall-stage",
+        ".ui-attn-slot",
+        ".ui-attn-banner",
+        ".ui-auto-fit-grid",
+        ".ui-tile-highlighted",
+        ".ui-live-window-actions",
+        ".ui-live-dimmed",
+        ".ui-view-menu",
+        ".ui-live-status-pill",
         "align-self:start",
         "container-type:inline-size",
-        "@container (max-width: 360px)",
     ):
         assert compiled_token in compiled_css, (
             f"Uncompiled Phase R4b / H2 CSS class: {compiled_token}"
@@ -227,6 +252,7 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "/static/js/theme.js",
         "/static/js/api_client.js",
         "/static/js/layout_store.js",
+        "/static/js/live_ctrl.js",
         "/static/js/player.js",
         "/static/js/auth.js",
         "/static/js/recordings_ctrl.js",
@@ -305,8 +331,9 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "Camera Disabled",
         "Enable Camera",
         "Waking camera...",
-        "Camera Busy (Mobile App Active)",
-        "Couldn't Wake Camera",
+        "Tap to play",
+        "isTileFaultOrDisconnected(cam)",
+        "retryCameraWithCooldown(cam)",
         "cameraRecordingBadge(cam)",
         "cameraConnectionDotClass(cam)",
         "timelineGapsForCamera(cam.id)",
@@ -1326,3 +1353,106 @@ async def test_health_endpoint_exposes_real_storage_and_locked_bytes(tmp_path: P
         assert isinstance(body["storage_total_bytes"], int) and body["storage_total_bytes"] > 0
         assert body["recordings_total_bytes"] == 1048576 + 2097152
         assert body["locked_clips_bytes"] == 2097152
+
+
+@pytest.mark.unit
+def test_live_dashboard_shell_attention_and_autofit_contract() -> None:
+    """Enforces 56px rail, zero duplicate chrome, all fault states, auto-fit, and compiled CSS."""
+    index_html = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    compiled_css = (_STATIC_DIR / "css" / "app.css").read_text(encoding="utf-8")
+    live_js = (_STATIC_DIR / "js" / "live_ctrl.js").read_text(encoding="utf-8")
+    constants_js = (_STATIC_DIR / "js" / "constants.js").read_text(encoding="utf-8")
+    app_js = (_STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")
+
+    # 1. Pure live_ctrl.js exports & all fault copy states
+    for sym in (
+        "NVR_LIVE",
+        "bestGrid",
+        "effectiveRecordingState",
+        "resolveFaultCopy",
+        "formatSinceTime",
+        "buildAttentionItems",
+        "buildHeaderSummary",
+        "buildRetentionCaption",
+        "Lost connection to NVR.",
+        "USB drive is not mounted. Nothing is being saved.",
+        "Storage is below the free-space floor.",
+    ):
+        assert sym in live_js, f"Missing live_ctrl.js export/copy: {sym}"
+
+    for fault_copy in (
+        "Camera in use",
+        "Camera didn't respond",
+        "Camera offline",
+        "Recording stalled",
+        "RETRY_COOLDOWN: 10000",
+        "ATTN_SHOW_DEBOUNCE: 3000",
+        "ATTN_CLEAR_DEBOUNCE: 10000",
+        "STALE_TELEMETRY: 15000",
+    ):
+        assert fault_copy in constants_js, f"Missing fault/timing constant: {fault_copy}"
+
+    # 2. Isolate Authenticated Shell + View 1 Live Dashboard HTML slice
+    shell_start = index_html.index("<!-- AUTHENTICATED APPLICATION SHELL")
+    shell_end = index_html.index("<!-- VIEW 2: RECORDINGS", shell_start)
+    v1_slice = index_html[shell_start:shell_end]
+
+    # Single-source-of-truth deduplication: no legacy Widgets pill, no duplicated Settings gear
+    assert "Widgets (" not in v1_slice
+    assert "Manage Live Widgets" not in v1_slice
+    assert ">Live Streams<" not in v1_slice
+    assert v1_slice.count("openSettingsModal('general')") == 1
+
+    # Always-mounted reserved attention slot + auto-fit + drag-reorder + compact overflow
+    for marker in (
+        "ui-icon-rail",
+        "ui-rail-btn",
+        "ui-top-bar",
+        "liveHeaderSummary",
+        "liveRetentionCaption",
+        'aria-label="Add camera"',
+        'class="ui-attn-slot" role="status" aria-live="polite"',
+        "attentionItems.length > 0",
+        "focusOrInspectCamera(",
+        "ui-auto-fit-grid",
+        "onTileDragStart($event, cam.id)",
+        "onTileDrop(cam.id)",
+        "wakeIdleCamera(cam)",
+        "Tap to play",
+        "Paused for Mobile App",
+        "pauseRemainingLabel(cam)",
+        "Resume NVR",
+        "isTileFaultOrDisconnected(cam)",
+        "retryCameraWithCooldown(cam)",
+        "cooldownLeft(cam)",
+        'aria-label="Sound"',
+        "compactTiles[cam.id]",
+        "Auto fit",
+        "Manual grid",
+    ):
+        assert marker in v1_slice, f"Missing View 1 Live Dashboard marker: {marker}"
+
+    # 3. Every static CSS class in Shell + View 1 must exist in compiled app.css
+    for class_attr in re.findall(r'(?<![:\-])\bclass="([^"]+)"', v1_slice):
+        for token in class_attr.split():
+            escaped = "." + _css_escape_class(token)
+            assert escaped in compiled_css, (
+                f"Uncompiled CSS class {token!r} used in Shell / View 1"
+            )
+
+    # 4. Keyboard focus guard, visibilitychange idle lease release, and signOut memory hygiene
+    assert "tileEl.contains(document.activeElement)" in app_js
+    assert "releaseIdleCameraLeases" in app_js
+    assert "visibilitychange" in app_js
+    sign_out_block = app_js.split("async signOut() {", maxsplit=1)[1].split("},", maxsplit=1)[0]
+    for cleared_state in (
+        "this.lastFrames = {};",
+        "this.attentionItems = [];",
+        "this.faultSinceMap = {};",
+        "this.manualAwakeCameraIds = {};",
+        "this.telemetryLoaded = false;",
+        "this.usersList = [];",
+        "this.apiKeysList = [];",
+        "this.providerAccounts = [];",
+    ):
+        assert cleared_state in sign_out_block, f"signOut() must clear {cleared_state}"

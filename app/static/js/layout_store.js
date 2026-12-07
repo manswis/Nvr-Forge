@@ -78,7 +78,11 @@
       const visible = prev && typeof prev.visible === "boolean" ? prev.visible : true;
       widgets[id] = { visible, span };
     }
-    return { order, widgets };
+    const mode =
+      saved && (saved.mode === C.LIVE_GRID.MODE_AUTO || saved.mode === C.LIVE_GRID.MODE_MANUAL)
+        ? saved.mode
+        : C.LIVE_GRID.MODE_AUTO;
+    return { mode, order, widgets };
   }
 
   /**
@@ -124,6 +128,25 @@
     const tmp = next[target];
     next[target] = next[idx];
     next[idx] = tmp;
+    return next;
+  }
+
+  /**
+   * Move ``sourceId`` to the position of ``targetId`` cleanly for drag-and-drop reordering.
+   * @param {string[]} order
+   * @param {string} sourceId
+   * @param {string} targetId
+   * @returns {string[]}
+   */
+  function moveWidgetToTarget(order, sourceId, targetId) {
+    const next = order.slice();
+    const fromIdx = next.indexOf(sourceId);
+    const toIdx = next.indexOf(targetId);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) {
+      return next;
+    }
+    next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, sourceId);
     return next;
   }
 
@@ -196,6 +219,7 @@
     cycleWidgetSpan,
     snapSpanFromDelta,
     moveWidget,
+    moveWidgetToTarget,
     resetLayout,
     shouldPinTileChrome,
     buildTileDetailsSummary,
