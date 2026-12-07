@@ -10,6 +10,7 @@
 
   const C = root.NVR_CONSTANTS;
   const FRAME_JPEG_QUALITY = 0.72;
+  const SNAPSHOT_JPEG_QUALITY = 0.92;
 
   /**
    * Map backend ``X-NVR-Wake-Status`` header values to typed frontend tile states.
@@ -51,7 +52,7 @@
    * @param {HTMLVideoElement|null|undefined} videoEl
    * @returns {string|null}
    */
-  function captureVideoFrameDataUrl(videoEl) {
+  function captureVideoFrameDataUrl(videoEl, quality = FRAME_JPEG_QUALITY) {
     if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
       return null;
     }
@@ -62,7 +63,8 @@
       const ctx = canvas.getContext("2d");
       if (!ctx) return null;
       ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-      return canvas.toDataURL("image/jpeg", FRAME_JPEG_QUALITY);
+      const q = Number.isFinite(Number(quality)) ? Number(quality) : FRAME_JPEG_QUALITY;
+      return canvas.toDataURL("image/jpeg", q);
     } catch (_err) {
       return null;
     }
@@ -485,6 +487,7 @@
   }
 
   root.NVR_PLAYER = Object.freeze({
+    SNAPSHOT_JPEG_QUALITY,
     supportsWebRtcHevc,
     answerSdpHasActiveAudio,
     captureVideoFrameDataUrl,

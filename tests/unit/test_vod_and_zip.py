@@ -113,8 +113,11 @@ async def test_ffmpeg_media_transcoder_success_error_and_timeout(
     src = tmp_path / "in.mp4"
     src.write_bytes(b"MP4")
 
+    recorded_cmds: list[tuple[str, ...]] = []
+
     def _patch_exec(py_code: str) -> None:
-        async def _fake_exec(*_args: object, **kwargs: object) -> asyncio.subprocess.Process:
+        async def _fake_exec(*args: object, **kwargs: object) -> asyncio.subprocess.Process:
+            recorded_cmds.append(tuple(str(a) for a in args))
             return await orig_exec(sys.executable, "-c", py_code, **kwargs)  # type: ignore[arg-type]
 
         monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec)
@@ -139,6 +142,9 @@ async def test_ffmpeg_media_transcoder_success_error_and_timeout(
     _patch_exec(f"import pathlib; pathlib.Path({tmp_snap!r}).write_bytes(b'JPG')")
     await tr.capture_snapshot("rtsp://127.0.0.1:8554/cam_1", dst_snap)
     assert dst_snap.read_bytes() == b"JPG"
+    snap_cmd = recorded_cmds[-1]
+    assert "-skip_frame" in snap_cmd and "nokey" in snap_cmd
+    assert snap_cmd.index("-skip_frame") < snap_cmd.index("-i")
 
     # 2. Non-zero exit cleans temp file and raises MediaServerError
     _patch_exec("import sys; sys.stderr.write('decode error'); sys.exit(1)")

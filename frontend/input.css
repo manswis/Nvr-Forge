@@ -757,7 +757,7 @@ nav a {
   .ui-live-segmented {
     display: inline-flex;
     align-items: center;
-    padding: 0.125rem;
+    padding: 0.0625rem;
     border-radius: 9999px;
     background-color: rgba(255, 255, 255, 0.1);
     border: 1px solid rgba(255, 255, 255, 0.12);
@@ -766,10 +766,11 @@ nav a {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 2rem;
-    padding: 0 0.5625rem;
+    min-height: 1.5rem;
+    padding: 0 0.5rem;
     border-radius: 9999px;
-    font-size: 0.75rem;
+    font-size: 0.6875rem;
+    line-height: 1;
     font-weight: 600;
     color: rgba(255, 255, 255, 0.78);
     transition: background-color 140ms ease, color 140ms ease;
@@ -784,8 +785,8 @@ nav a {
   }
   @media (pointer: coarse) {
     .ui-live-segmented-btn {
-      min-height: 2.5rem;
-      padding: 0 0.6875rem;
+      min-height: 2rem;
+      padding: 0 0.625rem;
     }
   }
 

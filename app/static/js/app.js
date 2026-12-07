@@ -2621,13 +2621,19 @@
       },
       downloadSnapshot(camera) {
         const ts = new Date().toISOString().replace(/[:.]/g, "-");
+        const safeName = String(camera.name || camera.id).replace(/[^a-zA-Z0-9_-]+/g, "_");
+        const videoEl = document.getElementById(`nvr-video-${camera.id}`);
+        const dataUrl = PLAYER.captureVideoFrameDataUrl(videoEl, PLAYER.SNAPSHOT_JPEG_QUALITY);
         const link = document.createElement("a");
-        link.href = `/api/cameras/${encodeURIComponent(camera.id)}/snapshot`;
-        link.download = `${camera.id}_${ts}.jpg`;
+        link.href = dataUrl || `/api/cameras/${encodeURIComponent(camera.id)}/snapshot`;
+        link.download = `${safeName}_${ts}.jpg`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
-        this.pushToast(`Snapshot requested for ${camera.name}`, "info");
+        this.pushToast(
+          dataUrl ? `Snapshot saved for ${camera.name}` : `Snapshot requested for ${camera.name}`,
+          "info"
+        );
       },
 
       // --- View 2: Recordings, Timeline, VOD & Multi-Select ---

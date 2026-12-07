@@ -187,7 +187,11 @@ class FfmpegMediaTranscoder:
             list_path.unlink(missing_ok=True)
 
     async def capture_snapshot(self, rtsp_url: str, dst_path: Path) -> None:
-        """Capture one JPEG snapshot frame from loopback RTSP atomically."""
+        """Capture one keyframe-only JPEG snapshot from loopback RTSP atomically.
+
+        Uses ``-skip_frame nokey`` before ``-i`` so live HEVC/H.264 RTSP streams never
+        decode a mid-GOP P-frame against an empty reference buffer (grey image).
+        """
         dst_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = dst_path.with_suffix(".tmp.jpg")
         cmd = (
@@ -198,12 +202,16 @@ class FfmpegMediaTranscoder:
             "-y",
             "-rtsp_transport",
             "tcp",
+            "-skip_frame",
+            "nokey",
             "-i",
             rtsp_url,
             "-frames:v",
             "1",
+            "-update",
+            "1",
             "-q:v",
-            "3",
+            "2",
             str(tmp_path),
         )
         try:
