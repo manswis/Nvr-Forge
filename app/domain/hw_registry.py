@@ -131,6 +131,36 @@ _C3_Q_APS_4G_FIELDS: tuple[HwField, ...] = (
         capability_flag="spAlarmSound",
     ),
     HwField(
+        key="mode.alarm_volume",
+        section="alerts",
+        label="Siren Volume",
+        query_node="ModeSetting",
+        read_path=("IPCam", "ModeSetting", "AudioVolume", "AlarmVolume"),
+        write_path=("ModeSetting", "AudioVolume", "AlarmVolume"),
+        allowed=range(101),
+        writable=True,
+        apply=HwApplyMode.LIVE,
+        settle_schedule=_H0B_LIVE_SETTLE,
+        risk=HwRiskTier.SAFE,
+        min_role=UserRole.ADMIN,
+        capability_flag="spAlarmSound",
+    ),
+    HwField(
+        key="alarm.siren_duration_sec",
+        section="alerts",
+        label="Siren Alarm Duration",
+        query_node="AlarmSetting.MotionDetection",
+        read_path=("IPCam", "AlarmSetting", "MotionDetection", "Duration"),
+        write_path=("AlarmSetting", "MotionDetection", "Duration"),
+        allowed=frozenset({10, 30, 60, 120}),
+        writable=True,
+        apply=HwApplyMode.LIVE,
+        settle_schedule=_H0B_LIVE_SETTLE,
+        risk=HwRiskTier.SAFE,
+        min_role=UserRole.ADMIN,
+        capability_flag="spAlarmSound",
+    ),
+    HwField(
         key="alarm.white_light_enabled",
         section="alerts",
         label="White Light Alarm",
@@ -142,6 +172,21 @@ _C3_Q_APS_4G_FIELDS: tuple[HwField, ...] = (
         apply=HwApplyMode.LIVE,
         settle_schedule=_H0B_LIVE_SETTLE,
         risk=HwRiskTier.DISRUPTIVE,
+        min_role=UserRole.ADMIN,
+        capability_flag="spAlarmWhiteLight",
+    ),
+    HwField(
+        key="alarm.white_light_duration_sec",
+        section="alerts",
+        label="White Light Duration",
+        query_node="AlarmSetting.MotionDetection",
+        read_path=("IPCam", "AlarmSetting", "MotionDetection", "LightAlarm", "DurationSec"),
+        write_path=("AlarmSetting", "MotionDetection", "LightAlarm", "DurationSec"),
+        allowed=frozenset({10, 30, 60, 120}),
+        writable=True,
+        apply=HwApplyMode.LIVE,
+        settle_schedule=_H0B_LIVE_SETTLE,
+        risk=HwRiskTier.SAFE,
         min_role=UserRole.ADMIN,
         capability_flag="spAlarmWhiteLight",
     ),
@@ -189,21 +234,6 @@ _C3_Q_APS_4G_FIELDS: tuple[HwField, ...] = (
         risk=HwRiskTier.SAFE,
         min_role=UserRole.ADMIN,
         capability_flag="audioInput",
-    ),
-    HwField(
-        key="mode.alarm_volume",
-        section="screen_sound",
-        label="Alarm Siren Volume",
-        query_node="ModeSetting",
-        read_path=("IPCam", "ModeSetting", "AudioVolume", "AlarmVolume"),
-        write_path=("ModeSetting", "AudioVolume", "AlarmVolume"),
-        allowed=range(101),
-        writable=True,
-        apply=HwApplyMode.LIVE,
-        settle_schedule=_H0B_LIVE_SETTLE,
-        risk=HwRiskTier.SAFE,
-        min_role=UserRole.ADMIN,
-        capability_flag="spAlarmSound",
     ),
     HwField(
         key="system.power_frequency",
@@ -453,7 +483,14 @@ def serialize_allowed_options(allowed: AllowedValues) -> dict[str, object] | Non
         return {"kind": "range", "min": allowed.start, "max": allowed.stop - 1}
     if allowed == _BOOL_ALLOWED:
         return {"kind": "bool"}
-    items = sorted(allowed, key=lambda item: (type(item).__name__, str(item)))
+    items = sorted(
+        allowed,
+        key=lambda item: (
+            type(item).__name__,
+            item if isinstance(item, int) else 0,
+            str(item),
+        ),
+    )
     return {"kind": "enum", "values": items}
 
 

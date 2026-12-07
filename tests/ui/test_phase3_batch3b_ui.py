@@ -14,7 +14,8 @@ from app.config import AppConstants
 from app.db.camera_repo import SqliteCameraRepository
 from app.db.database import SqliteDatabase
 from app.db.event_repo import SqliteEventRepository
-from app.domain.enums import UserRole
+from app.domain.enums import FieldStatus, UserRole
+from app.domain.hw_registry import HW_ACTION_REGISTRY, HW_MODEL_PROFILES
 from app.domain.models import AuthPrincipal, CameraRecord
 from app.schemas.cameras import CameraResponse
 from app.services.kp2p.netsdk_client import (
@@ -100,9 +101,18 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         ".ui-time-grid-24",
         ".ui-time-cell",
         ".ui-preset-chip",
+        ".ui-hw-field-row",
+        ".ui-hw-field-child",
+        ".ui-hw-field-main",
+        ".ui-hw-slider-wrap",
+        ".ui-hw-range",
+        ".ui-hw-status-note",
+        ".ui-hw-empty",
+        ".ui-hw-chip-grid",
+        ".ui-btn-danger:disabled",
         "appearance: none",
     ):
-        assert css_token in input_css, f"Missing Batch 3B / Phase R4b CSS class: {css_token}"
+        assert css_token in input_css, f"Missing Batch 3B / Phase R4b / H2 CSS class: {css_token}"
     for compiled_token in (
         ".ui-week-matrix",
         ".ui-week-row",
@@ -113,8 +123,19 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         ".ui-time-grid-24",
         ".ui-time-cell",
         ".ui-preset-chip",
+        ".ui-hw-field-row",
+        ".ui-hw-field-child",
+        ".ui-hw-field-main",
+        ".ui-hw-slider-wrap",
+        ".ui-hw-range",
+        ".ui-hw-status-note",
+        ".ui-hw-empty",
+        ".ui-hw-chip-grid",
+        ".ui-btn-danger:disabled",
     ):
-        assert compiled_token in compiled_css, f"Uncompiled Phase R4b CSS class: {compiled_token}"
+        assert compiled_token in compiled_css, (
+            f"Uncompiled Phase R4b / H2 CSS class: {compiled_token}"
+        )
 
     # 3. Deferred modular scripts loaded in deterministic dependency order before alpine.min.js
     expected_scripts = [
@@ -128,6 +149,7 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "/static/js/charts.js",
         "/static/js/settings_ctrl.js",
         "/static/js/schedule_ctrl.js",
+        "/static/js/hardware_ctrl.js",
         "/static/js/app.js",
         "/static/js/vendor/alpine.min.js",
     ]
@@ -145,9 +167,18 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "ui-kpi-grid",
         "openCameraSheet(cam, 'nvr')",
         "Show Widget on Live Home",
-        "Night Vision (IRCutFilterMode)",
-        "Warning: Switching an LTE 4G camera to Wi-Fi",
-        "Advanced Raw JSON Inspector (IPCam 2.1.0)",
+        "Load hardware settings from camera",
+        "Unsupported firmware — read-only",
+        "About This Device",
+        "Camera Alerts",
+        "Screen &amp; Sound",
+        "Advanced Device Settings",
+        "Hardware Maintenance",
+        "Carrier / Local IP",
+        "MAC Address",
+        "Signal Strength",
+        "Sync Device Time Now",
+        "Raw JSON Inspector (Read-Only)",
         "Format TF Card...",
         "Filter settings...",
         "Run Reconcile Now",
@@ -155,7 +186,7 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "Export Configuration JSON",
         "k.key_prefix",
         "Refresh from Camera",
-        "Cached in DB",
+        "cameraHwCacheBadge",
         "ui-modal-backdrop",
         "ui-modal-panel ui-modal-md",
         "ui-switch",
@@ -241,6 +272,142 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
     assert "x-nvr-wake-status" in player_js and "mapWakeStatusHeader" in player_js
 
 
+@pytest.mark.unit
+def test_phase_h2_camera_hardware_ui_contract_and_backend_parity() -> None:
+    """Verifies Rev 4 Phase H2 Tab 2 Cupertino UX, safety gates, and Python<->JS parity."""
+    index_html = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    constants_js = (_STATIC_DIR / "js" / "constants.js").read_text(encoding="utf-8")
+    api_js = (_STATIC_DIR / "js" / "api_client.js").read_text(encoding="utf-8")
+    hw_js = (_STATIC_DIR / "js" / "hardware_ctrl.js").read_text(encoding="utf-8")
+    app_js = (_STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")
+
+    # 1. Isolate Tab 2 HTML slice and enforce hard Rev 4 safety invariants
+    hw_marker = 'id="camera-hardware-tab"'
+    assert hw_marker in index_html
+    hw_tail = index_html.split(hw_marker, maxsplit=1)[1]
+    confirm_marker = "<!-- Typed Destructive / Disruptive Action Confirmation Box -->"
+    hw_slice = hw_tail.split(confirm_marker, 1)[0]
+
+    for forbidden in (
+        "Factory Reset",
+        "factory_reset",
+        "ResetDefault",
+        "Test Siren",
+        "cameraLteWarnAck",
+        "NetworkMode (4G / Wi-Fi)",
+        "!cameraHwLoading && activeCameraSheetRecord.driver !== 'rtsp'",
+    ):
+        assert forbidden not in hw_slice, f"Forbidden unsafe control in Tab 2: {forbidden}"
+    assert "factory_reset" not in app_js and "FACTORY_RESET" not in constants_js
+    assert "cameraHwLoading ? 'opacity-60 pointer-events-none transition' : ''" in hw_slice
+    assert "!hwFieldEditable(field) || cameraHwBusy || cameraHwLoading" in hw_slice
+    assert "!isCameraTfCardFormattable" in hw_slice
+
+    # 2. Required Tab 2 state branches: never_probed, read-only firmware, live-only signal,
+    #    admin-only MAC & IP, 5 Cupertino groups, 202 PENDING_REBOOT, 503 busy Retry-After,
+    #    Sync Time, Reboot pause notice, FORMAT confirm, allowlisted Raw JSON Inspector
+    for marker in (
+        "cameraHw.dto.never_probed",
+        "Load hardware settings from camera",
+        "!cameraHw.dto.supported_for_edit",
+        "Unsupported firmware — read-only",
+        "cameraHw.busyRetryAfterSec > 0",
+        "cameraHwPendingRebootKeys.length > 0",
+        "cameraHw.rebootVerifications.length > 0",
+        "isAdmin && cameraHw.dto.carrier_or_local_ip",
+        "isAdmin && cameraHw.dto.mac_address",
+        "cameraHw.dto.signal_strength !== null && cameraHw.dto.signal_strength !== undefined",
+        "cameraHwSignalAsOfLabel",
+        "C.HARDWARE.ALERTS_SUBTITLE",
+        "hwAlertFields",
+        "hwScreenSoundFields",
+        "hwAdvancedFields",
+        "hwIsChildField",
+        "hwIsFieldVisible",
+        "hwFieldNotice(field.key)",
+        "Clock &amp; OSD Time",
+        "Sync Device Time Now",
+        "NVR host NTP unverified",
+        "cameraHw.rebootConfirmOpen",
+        "Confirm Save &amp; Reboot",
+        "cameraHwRebootPauseSec",
+        "Reboot...",
+        "Raw JSON Inspector (Read-Only)",
+        "C.HARDWARE.RAW_INSPECT_SECTIONS",
+        "Inspect Selected Sections",
+    ):
+        assert marker in hw_slice, f"Missing Phase H2 Tab 2 UI marker: {marker}"
+
+    # 3. Pure hardware_ctrl.js module contract: partial failures, 409 stale merge, live-only as-of
+    for symbol in (
+        "NVR_HARDWARE",
+        "createEmptyState",
+        "hydrateFromDto",
+        "isFieldEditable",
+        "fieldsForSection",
+        "isChildField",
+        "isFieldVisible",
+        "findAction",
+        "getFieldOptions",
+        "computeDirtyFields",
+        "formatFieldStatus",
+        "applyPatchOutcome",
+        "mergeStaleSnapshot",
+        "formatTimeHm",
+        "formatSyncedAt",
+        "formatClockDrift",
+        "formatTfStatus",
+        "isTfCardFormattable",
+        "extractRetryAfterSec",
+    ):
+        assert symbol in hw_js, f"Missing NVR_HARDWARE helper: {symbol}"
+    assert "if (rawValue === null || rawValue === undefined)" in hw_js
+    assert "if (valuesEqual(rawDraft, baseVal)) continue;" in hw_js
+
+    # 4. API client structured error + Rev 4 hardware endpoints
+    for api_symbol in (
+        "retryAfterSec",
+        "retry-after",
+        "getHardwareState",
+        "patchHardwareState",
+        "syncCameraTime",
+        "executeHardwareAction",
+        "/sync-time",
+        "/hardware/actions/",
+    ):
+        assert api_symbol in api_js, f"Missing Rev 4 api_client symbol: {api_symbol}"
+
+    # 5. Zero Python<->JS drift: every backend FieldStatus, raw-inspect section, and model section
+    for status in FieldStatus:
+        assert f"{status.value}:" in constants_js, f"Missing FieldStatus in constants.js: {status}"
+    for section_name in AppConstants.HW_RAW_INSPECT_ALLOWLIST_SECTIONS:
+        assert f'"{section_name}"' in constants_js, (
+            f"Missing raw-inspect allowlist section in constants.js: {section_name}"
+        )
+    registered_sections = {
+        field.section for profile in HW_MODEL_PROFILES for field in profile.fields
+    }
+    for sec in registered_sections:
+        assert f'"{sec}"' in app_js, f"Backend HwField section not projected in app.js: {sec}"
+    for action_key in HW_ACTION_REGISTRY:
+        assert f"'{action_key}'" in index_html or f'"{action_key}"' in app_js, (
+            f"Backend HwAction not wired in UI: {action_key}"
+        )
+
+    # 6. App coordinator wires 409 stale merge, 503 busy Retry-After countdown, and 202 reboot flow
+    for app_marker in (
+        "HW.mergeStaleSnapshot",
+        "HW.applyPatchOutcome",
+        "startHwBusyCooldown",
+        "clearHwBusyCooldown",
+        "syncActiveCameraTime",
+        "runCameraRawInspect",
+        "Type FORMAT to confirm",
+        "expected offline window",
+    ):
+        assert app_marker in app_js, f"Missing Phase H2 coordinator wiring in app.js: {app_marker}"
+
+
 @pytest.mark.integration
 async def test_batch3b_static_assets_and_reconcile_endpoint_all_branches(
     tmp_path: Path,
@@ -283,6 +450,7 @@ async def test_batch3b_static_assets_and_reconcile_endpoint_all_branches(
             "/static/js/charts.js",
             "/static/js/settings_ctrl.js",
             "/static/js/schedule_ctrl.js",
+            "/static/js/hardware_ctrl.js",
             "/static/js/api_client.js",
             "/static/js/app.js",
         ):

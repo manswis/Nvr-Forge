@@ -209,14 +209,164 @@
 
     IPCAM: Object.freeze({
       DEFAULT_SECTIONS: "DeviceInfo,VideoManager,Audio,MotionDetection,TfcardManager,Light,NetworkMode",
-      IR_MODES: Object.freeze(["smart", "auto", "ir", "color"]),
-      POWER_FREQS: Object.freeze([50, 60]),
-      NETWORK_MODES: Object.freeze(["Lte", "Wifi", "Auto"]),
+      IR_MODES: Object.freeze(["smart", "ir", "light", "daylight", "night"]),
+      POWER_FREQS: Object.freeze([0, 50, 60]),
+      NETWORK_MODES: Object.freeze(["Auto", "Wifi", "Gsm"]),
       LIGHT_ON_DURATION_SEC: 600,
       CONFIRM_WORDS: Object.freeze({
         FORMAT_TF: "FORMAT",
-        FACTORY_RESET: "RESET",
         DELETE_CAMERA: "DELETE",
+      }),
+    }),
+
+    HARDWARE: Object.freeze({
+      ALERTS_SUBTITLE:
+        "Controls camera-side TrueCloud alerts and physical deterrence — does not trigger NVR recording.",
+      UNSUPPORTED_FW_FALLBACK:
+        "This firmware version is not yet supported for hardware edits — read-only mode",
+      NEVER_PROBED_CTA: "Load hardware settings from camera",
+      DEFAULT_REBOOT_PAUSE_SEC: 60,
+      DEFAULT_BUSY_RETRY_SEC: 5,
+      CLOCK_DRIFT_WARN_SEC: 5.0,
+      CLOCK_DRIFT_IN_SYNC_SEC: 0.5,
+      BUSY_COOLDOWN_TICK_MS: 1000,
+      RAW_INSPECT_SECTIONS: Object.freeze([
+        "DeviceInfo",
+        "CapabilitySet",
+        "ModeSetting",
+        "PromptSounds",
+        "VideoManager",
+        "SystemOperation",
+        "TfcardManager",
+        "Osd",
+        "AlarmSetting",
+        "V2",
+        "ChannelStatus",
+      ]),
+      RAW_INSPECT_DEFAULT_SECTIONS: Object.freeze([
+        "DeviceInfo",
+        "ModeSetting",
+        "AlarmSetting",
+        "VideoManager",
+      ]),
+      FIELD_OPTION_ORDER: Object.freeze({
+        "alarm.sensitivity": Object.freeze(["lowest", "low", "normal", "high", "highest"]),
+        "alarm.siren_duration_sec": Object.freeze([10, 30, 60, 120]),
+        "alarm.white_light_duration_sec": Object.freeze([10, 30, 60, 120]),
+        "mode.ir_cut_filter": Object.freeze(["smart", "ir", "light", "daylight", "night"]),
+        "system.power_frequency": Object.freeze([0, 50, 60]),
+        "mode.convenient_setting": Object.freeze(["outside", "inside"]),
+        "prompt.type": Object.freeze(["english", "chinese", "japanese"]),
+      }),
+      FIELD_OPTION_LABELS: Object.freeze({
+        "alarm.sensitivity": Object.freeze({
+          lowest: "Lowest",
+          low: "Low",
+          normal: "Normal (Recommended)",
+          high: "High",
+          highest: "Highest",
+        }),
+        "alarm.siren_duration_sec": Object.freeze({
+          "10": "10 sec",
+          "30": "30 sec",
+          "60": "60 sec",
+          "120": "120 sec",
+        }),
+        "alarm.white_light_duration_sec": Object.freeze({
+          "10": "10 sec",
+          "30": "30 sec",
+          "60": "60 sec",
+          "120": "120 sec",
+        }),
+        "mode.ir_cut_filter": Object.freeze({
+          smart: "Smart Night Vision",
+          ir: "Infrared (B&W)",
+          light: "Full-Color Spotlight",
+          daylight: "Daylight Only",
+          night: "Night Mode",
+        }),
+        "system.power_frequency": Object.freeze({
+          "0": "Auto",
+          "50": "50 Hz",
+          "60": "60 Hz",
+        }),
+        "mode.convenient_setting": Object.freeze({
+          outside: "Outdoor",
+          inside: "Indoor",
+        }),
+        "prompt.type": Object.freeze({
+          english: "English",
+          chinese: "Chinese",
+          japanese: "Japanese",
+        }),
+      }),
+      FIELD_PARENT_ENABLE: Object.freeze({
+        "mode.alarm_volume": "alarm.siren_enabled",
+        "alarm.siren_duration_sec": "alarm.siren_enabled",
+        "alarm.white_light_duration_sec": "alarm.white_light_enabled",
+      }),
+      FIELD_DESCRIPTIONS: Object.freeze({
+        "alarm.sensitivity": "Normal recommended for balanced outdoor motion alerts",
+        "alarm.siren_enabled": "Disruptive — triggers audible camera siren on alarm",
+        "alarm.white_light_enabled": "Disruptive — flashes camera spotlight on alarm",
+        "video.flip_enabled": "Flips camera video 180 degrees vertically (live, zero stream drop)",
+        "video.mirror_enabled": "Mirrors camera video horizontally (live, zero stream drop)",
+        "system.network_mode": "Read-only for remote safety (prevents stranding cellular cameras)",
+      }),
+      TF_STATUS_LABELS: Object.freeze({
+        no_tfcard: "No MicroSD card inserted",
+        normal: "Inserted & Healthy",
+        formatting: "Formatting...",
+        error: "Card Error",
+        unknown: "Unknown",
+      }),
+      TF_NON_FORMATTABLE_STATUSES: Object.freeze(["no_tfcard", "unknown", "formatting", ""]),
+      STATUS_META: Object.freeze({
+        applied: Object.freeze({
+          label: "Applied",
+          cssClass: "ui-status-ok",
+          defaultDetail: "Verified on camera",
+        }),
+        pending_reboot: Object.freeze({
+          label: "Pending Reboot",
+          cssClass: "ui-status-warn",
+          defaultDetail: "Accepted — will verify automatically after camera reboot",
+        }),
+        verified_mismatch: Object.freeze({
+          label: "Read-Back Mismatch",
+          cssClass: "ui-status-warn",
+          defaultDetail: "Camera coerced or ignored the requested value",
+        }),
+        unsupported: Object.freeze({
+          label: "Unsupported",
+          cssClass: "ui-status-muted",
+          defaultDetail: "Camera firmware does not support this setting",
+        }),
+        busy: Object.freeze({
+          label: "Camera Busy",
+          cssClass: "ui-status-warn",
+          defaultDetail: "Camera slot is busy — wait briefly and retry",
+        }),
+        paused: Object.freeze({
+          label: "Paused (App)",
+          cssClass: "ui-status-warn",
+          defaultDetail: "Camera is yielded for the mobile app",
+        }),
+        offline: Object.freeze({
+          label: "Offline",
+          cssClass: "ui-status-error",
+          defaultDetail: "Camera is offline or reconnecting",
+        }),
+        timeout: Object.freeze({
+          label: "Timeout",
+          cssClass: "ui-status-error",
+          defaultDetail: "Camera did not reply within the RPC timeout window",
+        }),
+        rejected: Object.freeze({
+          label: "Rejected",
+          cssClass: "ui-status-error",
+          defaultDetail: "Blocked by backend validation or safety policy",
+        }),
       }),
     }),
 

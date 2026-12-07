@@ -119,17 +119,17 @@ class FieldResult(BaseModel):
 
 All editable groups share the unified floating `[ Discard ] [ Save ]` extended pill and custom Cupertino `Unsaved Changes` close-guard dialog (zero permanent bottom footer):
 
-1. **About This Device & Storage *(Read-Only Card)***
-   - Model, Device ID, Firmware Version, **Carrier / Local IP** *(admin-only)*, **MAC Address** *(admin-only)*, **Real Signal Strength** *(live refresh only, `"as of HH:MM"`)*, TF/MicroSD status + `Format TF Card...` *(server-enforced `confirm="FORMAT"` via `HwAction`)*.
+1. **About This Device *(Read-Only Card)***
+   - Model, Device ID, Firmware Version (plain monospace when supported; amber text + top read-only banner when unsupported), **Carrier / Local IP** *(admin-only)*, **MAC Address** *(admin-only)*, **Real Signal Strength** *(live refresh only, `"as of HH:MM"`)*.
 2. **Camera Alerts *(TrueCloud App & Deterrence — Backend Capability-Gated)***
    - Subtitle: *"Controls camera-side TrueCloud alerts and physical deterrence — does not trigger NVR recording."*
-   - Motion Detection Alert, Detection Sensitivity (`Low | Medium | High`, *"Medium recommended"*), Humanoid Detection, Siren Alarm (`risk: disruptive`, no `"Test Siren"` button), White Light Alarm (`risk: disruptive`).
+   - Motion Detection Alert, Detection Sensitivity (`Lowest | Low | Normal | High | Highest`, *"Normal recommended"*), Humanoid Detection, Siren Alarm (`risk: disruptive`, nested Siren Volume + Siren Alarm Duration `10s/30s/60s/120s`, no `"Test Siren"` button), White Light Alarm (`risk: disruptive`, nested White Light Duration `10s/30s/60s/120s`).
 3. **Screen & Sound *(Backend Capability-Gated)***
-   - Night Vision Mode (exact H0b-verified enum set), Speaker/Call & Mic Volume sliders, `50Hz / 60Hz` Anti-Flicker, OSD Title Overlay, Spotlight/Floodlight LED.
+   - Night Vision Mode (exact H0b-verified enum set), Speaker & Mic Volume sliders, `Auto / 50Hz / 60Hz` Anti-Flicker, Vertical Flip & Horizontal Mirror.
 4. **Advanced Device Settings *(Backend Capability-Gated)***
-   - Status Indicator LED, Device Voice Prompt (H0b-verified options), **Clock & OSD Time** (derived from `cameras.timezone`, half-RTT drift badge at `> 5 s`, 1-click **`Sync Device Time Now`** with SNTP/NTP status notice), and read-only `NetworkMode` *(editable only if H0b proves verified association or LTE auto-rollback)*.
-5. **Hardware Maintenance *(Admin-Only)***
-   - `Reboot...` (dialog states H0b-measured `~N s` recording pause; persists `expected_offline_until_utc` + emits `camera_reboot` event), and read-only allowlisted `Raw JSON Inspector` (redacted, audited per read, disabled unless `enable_raw_rpc = true`).
+   - Status Indicator LED, Scene Mode (`Outdoor / Indoor`), Device Voice Prompts + Language (H0b-verified options), **Clock & OSD Time** (derived from `cameras.timezone`, half-RTT drift badge at `> 5 s`, 1-click **`Sync Device Time Now`** with SNTP/NTP status notice), and read-only `NetworkMode` *(editable only if H0b proves verified association or LTE auto-rollback)*.
+5. **Hardware Maintenance *(Bottom of Scrollable Sheet)***
+   - TF/MicroSD status + `Format TF Card...` *(disabled when no SD card is inserted; server-enforced `confirm="FORMAT"` via `HwAction`)*, `Reboot...` (admin-only; dialog states H0b-measured `~60 s` recording pause; persists `expected_offline_until_utc` + emits `camera_reboot` event), and read-only allowlisted `Raw JSON Inspector` (admin-only, redacted, audited per read, disabled unless `enable_raw_rpc = true`).
 
 ---
 
@@ -184,7 +184,9 @@ All editable groups share the unified floating `[ Discard ] [ Save ]` extended p
 | `alarm.sensitivity` | `AlarmSetting.MotionDetection.SensitivityLevel` | same | `{"lowest", "low", "normal", "high", "highest"}` | `live` | `(0.0, 0.5)` | **`"medium"` → silently coerced to `"lowest"`!** |
 | `alarm.humanoid_enabled` | `AlarmSetting.HumanoidDetection.enable` | same | `{False, True}` | `live` | `(0.0, 0.5)` | None |
 | `alarm.siren_enabled` | `AlarmSetting.MotionDetection.MotionWarningTone` | same | `{False, True}` | `live` | `(0.0, 0.5)` | None (`risk: disruptive`) |
+| `alarm.siren_duration_sec` | `AlarmSetting.MotionDetection.Duration` | same | `{10, 30, 60, 120}` | `live` | `(0.0, 0.5)` | None (shown nested under Siren Alarm) |
 | `alarm.white_light_enabled` | `AlarmSetting.MotionDetection.LightAlarm.Enabled` | same | `{False, True}` | `live` | `(0.0, 0.5)` | None (`risk: disruptive`) |
+| `alarm.white_light_duration_sec` | `AlarmSetting.MotionDetection.LightAlarm.DurationSec` | same | `{10, 30, 60, 120}` | `live` | `(0.0, 0.5)` | None (shown nested under White Light Alarm) |
 | `video.flip_enabled` | `videoManager.flipEnabled` | `videoManager.flipEnabled` | `{False, True}` | `live` | `(0.0, 0.5)` | Write lowercase `videoManager` alongside `mirrorEnabled` (rapid PascalCase `VideoManager` toggle reverted to `true` after reboot) |
 | `video.mirror_enabled` | `videoManager.mirrorEnabled` | `videoManager.mirrorEnabled` | `{False, True}` | `live` | `(0.0, 0.5)` | Write lowercase `videoManager` alongside `flipEnabled` |
 | `system.power_frequency` | `V2.System.PowerFrequency` | `V2.System.PowerFrequency` | `{0, 50, 60}` | `live` | `(0.0, 0.5)` | None |
@@ -201,10 +203,10 @@ All editable groups share the unified floating `[ Discard ] [ Save ]` extended p
 - [x] **Phase H1 Gate:** `pytest --cov=app --cov-branch --cov-fail-under=95 && ruff check . && mypy app tests spike` green on `lab`, including concurrent save vs worker-RPC non-interleaving test and persistent reboot-grace restart test.
 
 ### Phase H2 — Tab 2 (`Camera Hardware`) Cupertino UI Polish
-- [ ] Render Tab 2 strictly from backend `HwField`/`HwAction` DTO with never-probed empty state (`"Load hardware settings from camera"`), `"Unsupported firmware — read-only"` banner for unknown `(model, firmware_version)`, `Last synced` timestamp, live-only signal display (`"as of HH:MM"`), admin-only MAC/Carrier-or-Local-IP rows, and the 5 inset Cupertino groups.
-- [ ] Wire partial-failure `FieldResult` & `202 PENDING_REBOOT` UX: update applied fields from read-back, keep failed/coerced fields dirty with inline per-field status, distinguish `PAUSED`/`BUSY` (`Retry-After`)/`OFFLINE`/`TIMEOUT`, show estimated `~N s` recording pause in Reboot confirm dialog, and merge non-conflicting dirty fields on `409 stale`.
-- [ ] Mirror any new `.ui-*` CSS rules in both `frontend/input.css` and pre-compiled `app/static/css/app.css`.
-- [ ] **Phase H2 Gate:** `pytest --cov=app --cov-branch --cov-fail-under=95 && ruff check . && mypy app tests spike` green on `lab`, and Desktop (`1440px`) + Mobile (`390px`) Dark/Light layout & `125%` font-scale visual check passes with zero overflow.
+- [x] Render Tab 2 strictly from backend `HwField`/`HwAction` DTO with never-probed empty state (`"Load hardware settings from camera"`), `"Unsupported firmware — read-only"` banner for unknown `(model, firmware_version)`, `Last synced` timestamp, live-only signal display (`"as of HH:MM"`), admin-only MAC/Carrier-or-Local-IP rows, and the 5 inset Cupertino groups.
+- [x] Wire partial-failure `FieldResult` & `202 PENDING_REBOOT` UX: update applied fields from read-back, keep failed/coerced fields dirty with inline per-field status, distinguish `PAUSED`/`BUSY` (`Retry-After`)/`OFFLINE`/`TIMEOUT`, show estimated `~N s` recording pause in Reboot confirm dialog, and merge non-conflicting dirty fields on `409 stale`.
+- [x] Mirror any new `.ui-*` CSS rules in both `frontend/input.css` and pre-compiled `app/static/css/app.css`.
+- [x] **Phase H2 Gate:** `pytest --cov=app --cov-branch --cov-fail-under=95 && ruff check . && mypy app tests spike` green on `lab`, and Desktop (`1440px`) + Mobile (`390px`) Dark/Light layout & `125%` font-scale visual check passes with zero overflow.
 
 ### Phase H3 — Fixture-Driven Exhaustive Tests, UI Contracts & Live Hardware Sign-Off
 - [ ] Write fixture-driven unit & integration tests from committed H0a/H0b captures covering: `(model, verified_fw)` gating & `FWVersion` invalidation, registry self-checks, `-70`, `-40`, `PAUSED`, `OFFLINE`, `settle_schedule` read-back & `VERIFIED_MISMATCH`, `202 PENDING_REBOOT` reconnect verification, atomic lock + `content_hash` version bump + failure-only cooldown, unknown-key `422`, `409 stale`, `503 busy` + `Retry-After`, zero-transport-call rejection on blocked `Lte → Wifi`, server-side `confirm="FORMAT"`, viewer RBAC across all risk tiers + MAC/IP hiding, secret redaction, fixture PII scan (including 4-part firmware version allowlist), SNTP/fallback `ClockSyncChecker`, half-RTT drift math, DST spring-forward/fall-back derivation, and **mid-recording `Sync Time` verification** (confirming MediaMTX `recordPath` uses host clock with zero segment rename or index disorder).

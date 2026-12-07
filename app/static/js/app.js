@@ -19,6 +19,7 @@
   const CHARTS = root.NVR_CHARTS;
   const CFG = root.NVR_SETTINGS;
   const SCHED = root.NVR_SCHEDULE;
+  const HW = root.NVR_HARDWARE;
 
   /**
    * Format byte count into concise tabular-nums string (e.g. "312.4 GB" or "48 KB").
@@ -232,16 +233,10 @@
       },
       cameraHwLoading: false,
       cameraHwError: "",
-      cameraHwCached: false,
-      cameraHwProbedAt: null,
-      cameraHwCaps: CFG.extractCapabilityFlags(null, "kp2p_cloud"),
-      cameraHwForm: CFG.mapIpcamSettingsToForm(null),
-      cameraHwBaseline: CFG.mapIpcamSettingsToForm(null),
       cameraHwBusy: false,
-      cameraLteWarnAck: false,
+      cameraHw: HW.createEmptyState(),
+      _hwBusyTimer: null,
       cameraRawRpcOpen: false,
-      cameraRawRpcJson: '{\n  "IPCam": {\n    "DeviceInfo": {}\n  }\n}',
-      cameraRawRpcOutput: "",
       cameraConfirmAction: null,
       cameraConfirmInput: "",
       cameraNvrBaselineJson: "",
@@ -520,7 +515,100 @@
       },
 
       get cameraHwDiff() {
-        return CFG.buildIpcamPatchPayload(this.cameraHwForm, this.cameraHwBaseline);
+        return HW.computeDirtyFields(
+          this.cameraHw.dto,
+          this.cameraHw.draftValues,
+          this.cameraHw.baselineValues,
+          this.isAdmin
+        );
+      },
+
+      get hwAlertFields() {
+        return HW.fieldsForSection(this.cameraHw.dto, "alerts");
+      },
+
+      get hwScreenSoundFields() {
+        return HW.fieldsForSection(this.cameraHw.dto, "screen_sound");
+      },
+
+      get hwAdvancedFields() {
+        return HW.fieldsForSection(this.cameraHw.dto, "advanced");
+      },
+
+      get cameraHwCacheBadge() {
+        if (this.cameraHwLoading) {
+          return { label: "Probing...", cssClass: "ui-status-muted" };
+        }
+        const dto = this.cameraHw.dto;
+        if (!dto || dto.never_probed) {
+          return { label: "Never Probed", cssClass: "ui-status-muted" };
+        }
+        if (dto.cached) {
+          return { label: "Cached in DB", cssClass: "ui-status-ok" };
+        }
+        return { label: "Live Probed", cssClass: "ui-status-ok" };
+      },
+
+      get cameraHwLastSyncedLabel() {
+        const dto = this.cameraHw.dto;
+        if (!dto || dto.never_probed || !dto.fetched_at) {
+          return "Cached locally after first load to avoid idle 4G wakeups";
+        }
+        return `Last synced: ${HW.formatSyncedAt(dto.fetched_at, this.displayTimezone)}`;
+      },
+
+      get cameraHwSignalAsOfLabel() {
+        const dto = this.cameraHw.dto;
+        if (!dto || !dto.signal_as_of_utc) return "";
+        const hm = HW.formatTimeHm(dto.signal_as_of_utc, this.displayTimezone);
+        return hm ? `as of ${hm}` : "";
+      },
+
+      get cameraHwDriftLabel() {
+        const dto = this.cameraHw.dto;
+        return HW.formatClockDrift(dto ? dto.clock_drift_sec : null);
+      },
+
+      get hwTfStatusLabel() {
+        const dto = this.cameraHw.dto;
+        return HW.formatTfStatus(dto ? dto.tf_card_status : null);
+      },
+
+      get isCameraTfCardFormattable() {
+        const dto = this.cameraHw.dto;
+        return HW.isTfCardFormattable(dto ? dto.tf_card_status : null);
+      },
+
+      get cameraHwPendingRebootKeys() {
+        return Object.keys(this.cameraHw.pendingRebootFields || {});
+      },
+
+      get cameraHwRebootPauseSec() {
+        const rebootAction = HW.findAction(this.cameraHw.dto, "reboot");
+        if (rebootAction && Number(rebootAction.estimated_pause_sec) > 0) {
+          return Number(rebootAction.estimated_pause_sec);
+        }
+        return C.HARDWARE.DEFAULT_REBOOT_PAUSE_SEC;
+      },
+
+      get cameraConfirmTitle() {
+        if (this.cameraConfirmAction === "delete") return "Delete Camera";
+        if (this.cameraConfirmAction === "format_tf") return "Format TF / MicroSD Card";
+        if (this.cameraConfirmAction === "reboot") return "Reboot Camera";
+        return "Confirm Action";
+      },
+
+      get cameraConfirmDescription() {
+        if (this.cameraConfirmAction === "delete") {
+          return "This removes the camera configuration from NVR-Forge. Type DELETE to confirm.";
+        }
+        if (this.cameraConfirmAction === "format_tf") {
+          return "Formatting permanently erases local MicroSD fallback recordings on the camera. NVR-Forge cannot recover erased SD footage. Type FORMAT to confirm.";
+        }
+        if (this.cameraConfirmAction === "reboot") {
+          return `Recording will pause for approximately ~${this.cameraHwRebootPauseSec} s while the camera restarts. NVR-Forge logs an expected offline window so reboot recovery is not flagged as a fault.`;
+        }
+        return "";
       },
 
       get isCameraRecDraftDirty() {
@@ -567,7 +655,11 @@
             (this.cameraRecDraft.mode === "scheduled" && !this.cameraRecDraft.valid)
           );
         }
-        return this.cameraHwBusy || this.cameraHwLoading;
+        return (
+          this.cameraHwBusy ||
+          this.cameraHwLoading ||
+          this.cameraHw.busyRetryAfterSec > 0
+        );
       },
 
       get cameraFloatingSaveLabel() {
@@ -713,6 +805,7 @@
           this.sseSource.close();
           this.sseSource = null;
         }
+        this.clearHwBusyCooldown();
         playerPool.disconnectAll();
       },
 
@@ -1854,18 +1947,15 @@
         this.cameraConfirmAction = null;
         this.cameraConfirmInput = "";
         this.cameraDiscardAlertOpen = false;
-        this.cameraLteWarnAck = false;
         this.cameraRawRpcOpen = false;
-        this.cameraRawRpcOutput = "";
-        const emptyHw = CFG.mapIpcamSettingsToForm(null);
-        this.cameraHwForm = Object.assign({}, emptyHw);
-        this.cameraHwBaseline = Object.assign({}, emptyHw);
+        this.clearHwBusyCooldown();
+        this.cameraHw = HW.createEmptyState();
         this.cameraHwError = "";
         this.initCameraNvrForm(camera);
         this.initCameraRecDraft(camera);
         this.cameraSheetOpen = true;
         if (initialTab === "hardware") {
-          this.loadCameraHardware(camera);
+          this.loadCameraHardware(camera, false);
         }
       },
 
@@ -1874,6 +1964,7 @@
           this.cameraDiscardAlertOpen = true;
           return;
         }
+        this.clearHwBusyCooldown();
         this.cameraSheetOpen = false;
         this.cameraConfirmAction = null;
       },
@@ -1888,13 +1979,20 @@
           this.initCameraNvrForm(cam);
           this.initCameraRecDraft(cam);
         }
-        this.cameraHwForm = Object.assign({}, this.cameraHwBaseline);
-        this.cameraLteWarnAck = false;
-        this.cameraHwError = "";
+        this.discardCameraHwDraft();
+        this.clearHwBusyCooldown();
         this.cameraDiscardAlertOpen = false;
         this.timePicker.open = false;
         this.cameraConfirmAction = null;
         this.cameraSheetOpen = false;
+      },
+
+      discardCameraHwDraft() {
+        this.cameraHw.draftValues = Object.assign({}, this.cameraHw.baselineValues);
+        this.cameraHw.fieldStatuses = {};
+        this.cameraHw.staleConflicts = {};
+        this.cameraHw.rebootConfirmOpen = false;
+        this.cameraHwError = "";
       },
 
       discardActiveCameraTab() {
@@ -1907,9 +2005,7 @@
           return;
         }
         if (this.cameraSheetTab === "hardware") {
-          this.cameraHwForm = Object.assign({}, this.cameraHwBaseline);
-          this.cameraLteWarnAck = false;
-          this.cameraHwError = "";
+          this.discardCameraHwDraft();
         }
       },
 
@@ -2311,9 +2407,14 @@
 
       switchCameraSheetTab(tabId) {
         this.cameraSheetTab = tabId;
+        this.cameraConfirmAction = null;
         const cam = this.activeCameraSheetRecord;
-        if (tabId === "hardware" && cam && !this.cameraHwDiff.hasChanges) {
-          this.loadCameraHardware(cam);
+        if (
+          tabId === "hardware" &&
+          cam &&
+          (!this.cameraHw.dto || this.cameraHw.dto.camera_id !== cam.id)
+        ) {
+          this.loadCameraHardware(cam, false);
         }
       },
 
@@ -2404,70 +2505,202 @@
         }
       },
 
+      clearHwBusyCooldown() {
+        if (this._hwBusyTimer) {
+          clearInterval(this._hwBusyTimer);
+          this._hwBusyTimer = null;
+        }
+        if (this.cameraHw) {
+          this.cameraHw.busyRetryAfterSec = 0;
+        }
+      },
+
+      startHwBusyCooldown(seconds) {
+        this.clearHwBusyCooldown();
+        const safe = Math.max(1, Math.ceil(Number(seconds) || C.HARDWARE.DEFAULT_BUSY_RETRY_SEC));
+        this.cameraHw.busyRetryAfterSec = safe;
+        this._hwBusyTimer = setInterval(() => {
+          if (this.cameraHw.busyRetryAfterSec <= 1) {
+            this.clearHwBusyCooldown();
+          } else {
+            this.cameraHw.busyRetryAfterSec -= 1;
+          }
+        }, C.HARDWARE.BUSY_COOLDOWN_TICK_MS);
+      },
+
+      hwAction(actionKey) {
+        return HW.findAction(this.cameraHw.dto, actionKey);
+      },
+
+      hwFieldEditable(field) {
+        return HW.isFieldEditable(this.cameraHw.dto, field, this.isAdmin);
+      },
+
+      hwIsChildField(field) {
+        return HW.isChildField(field);
+      },
+
+      hwIsFieldVisible(field) {
+        const hasNotice = Boolean(field && this.hwFieldNotice(field.key));
+        return HW.isFieldVisible(field, this.cameraHw.draftValues, hasNotice);
+      },
+
+      hwFieldOptions(field) {
+        return HW.getFieldOptions(field);
+      },
+
+      hwFieldSubtitle(field) {
+        return HW.fieldSubtitle(field);
+      },
+
+      hwFormatFieldValue(field, val) {
+        return HW.formatFieldValue(field, val);
+      },
+
+      hwFormatStatus(res) {
+        return HW.formatFieldStatus(res);
+      },
+
+      hwFieldNotice(fieldKey) {
+        if (this.cameraHw.staleConflicts && this.cameraHw.staleConflicts[fieldKey]) {
+          return this.cameraHw.staleConflicts[fieldKey];
+        }
+        if (this.cameraHw.fieldStatuses && this.cameraHw.fieldStatuses[fieldKey]) {
+          return this.cameraHw.fieldStatuses[fieldKey];
+        }
+        return null;
+      },
+
+      setCameraHwFieldValue(field, rawValue) {
+        if (!this.hwFieldEditable(field)) return;
+        const coerced = HW.coerceFieldValue(field, rawValue);
+        this.cameraHw.draftValues = Object.assign({}, this.cameraHw.draftValues, {
+          [field.key]: coerced,
+        });
+        if (this.cameraHw.fieldStatuses && this.cameraHw.fieldStatuses[field.key]) {
+          const nextStatuses = Object.assign({}, this.cameraHw.fieldStatuses);
+          delete nextStatuses[field.key];
+          this.cameraHw.fieldStatuses = nextStatuses;
+        }
+        if (this.cameraHw.staleConflicts && this.cameraHw.staleConflicts[field.key]) {
+          const nextConflicts = Object.assign({}, this.cameraHw.staleConflicts);
+          delete nextConflicts[field.key];
+          this.cameraHw.staleConflicts = nextConflicts;
+        }
+        this.cameraHw.rebootConfirmOpen = false;
+      },
+
       async loadCameraHardware(camera, forceRefresh = false) {
         this.cameraHwError = "";
-        if (camera.driver === "rtsp") {
-          this.cameraHwCaps = CFG.extractCapabilityFlags(null, "rtsp");
-          this.cameraHwCached = false;
-          this.cameraHwProbedAt = null;
+        if (!camera || camera.driver === "rtsp") {
+          this.cameraHw = HW.createEmptyState();
           return;
         }
         this.cameraHwLoading = true;
         try {
-          const [capsResp, settingsResp] = await Promise.all([
-            API.probeCameraCapabilities(camera.id, forceRefresh),
-            API.getCameraHardwareSettings(camera.id, C.IPCAM.DEFAULT_SECTIONS, forceRefresh),
-          ]);
-          const capsData = capsResp && capsResp.data ? capsResp.data : capsResp;
-          const settingsData = settingsResp && settingsResp.data ? settingsResp.data : settingsResp;
-          this.cameraHwCached = Boolean(
-            (capsResp && capsResp.cached) || (settingsResp && settingsResp.cached)
-          );
-          this.cameraHwProbedAt =
-            (settingsResp && settingsResp.probed_at_utc) ||
-            (capsResp && capsResp.probed_at_utc) ||
-            null;
-          this.cameraHwCaps = CFG.extractCapabilityFlags(capsData, camera.driver);
-          const mapped = CFG.mapIpcamSettingsToForm(settingsData);
-          this.cameraHwForm = Object.assign({}, mapped);
-          this.cameraHwBaseline = Object.assign({}, mapped);
-          this.lightStates[camera.id] = Boolean(mapped.ledEnabled);
-          if (!this.cameraHwCached || forceRefresh) {
-            this.cameras = await API.listCameras().catch(() => this.cameras);
+          const dto = await API.getHardwareState(camera.id, Boolean(forceRefresh));
+          const hydrated = HW.hydrateFromDto(dto);
+          this.cameraHw.dto = dto;
+          this.cameraHw.baselineValues = hydrated.baselineValues;
+          this.cameraHw.draftValues = hydrated.draftValues;
+          this.cameraHw.pendingRebootFields = hydrated.pendingRebootFields;
+          this.cameraHw.rebootVerifications = hydrated.rebootVerifications;
+          this.cameraHw.fieldStatuses = {};
+          this.cameraHw.staleConflicts = {};
+          this.cameraHw.rebootConfirmOpen = false;
+          if (typeof hydrated.baselineValues["mode.led_enabled"] === "boolean") {
+            this.lightStates[camera.id] = hydrated.baselineValues["mode.led_enabled"];
           }
           if (forceRefresh) {
+            this.cameras = await API.listCameras().catch(() => this.cameras);
             this.pushToast(`Refreshed hardware profile from ${camera.name}`, "info");
           }
         } catch (err) {
-          this.cameraHwError = err.detail || "Unable to reach camera IPCam hardware interface";
-          this.cameraHwCaps = CFG.extractCapabilityFlags(null, camera.driver);
+          if (err && err.status === 503) {
+            this.startHwBusyCooldown(HW.extractRetryAfterSec(err));
+          }
+          this.cameraHwError = (err && err.detail) || "Unable to load camera hardware state";
         } finally {
           this.cameraHwLoading = false;
         }
       },
 
-      async applyCameraHardwareSettings() {
+      async applyCameraHardwareSettings(confirmReboot = false) {
         const cam = this.activeCameraSheetRecord;
-        if (!cam) return;
+        const dto = this.cameraHw.dto;
+        if (!cam || !dto || !this.isAdmin || this.cameraHwBusy) return;
         const diff = this.cameraHwDiff;
         if (!diff.hasChanges) {
           this.pushToast("No hardware changes to apply", "info");
           return;
         }
-        if (diff.requiresLteWarning && !this.cameraLteWarnAck) {
-          this.cameraHwError =
-            "Confirm the LTE -> Wi-Fi warning checkbox before changing NetworkMode.";
+        if (diff.requiresRebootConfirm && !confirmReboot) {
+          this.cameraHw.rebootConfirmOpen = true;
           return;
         }
         this.cameraHwBusy = true;
+        this.cameraHw.rebootConfirmOpen = false;
         this.cameraHwError = "";
         try {
-          await API.patchCameraHardwareSettings(cam.id, diff.patch, diff.requiresLteWarning);
-          this.cameraHwBaseline = Object.assign({}, this.cameraHwForm);
-          this.cameraLteWarnAck = false;
-          this.pushToast(`Hardware settings written to ${cam.name}`, "info");
+          const resp = await API.patchHardwareState(
+            cam.id,
+            dto.settings_version,
+            diff.fields,
+            Boolean(confirmReboot)
+          );
+          const merged = HW.applyPatchOutcome(
+            dto,
+            this.cameraHw.draftValues,
+            this.cameraHw.baselineValues,
+            resp
+          );
+          this.cameraHw.dto = merged.dto;
+          this.cameraHw.draftValues = merged.draftValues;
+          this.cameraHw.baselineValues = merged.baselineValues;
+          this.cameraHw.fieldStatuses = merged.fieldStatuses;
+          this.cameraHw.staleConflicts = {};
+          this.cameraHw.pendingRebootFields = merged.pendingRebootFields;
+          if (typeof merged.baselineValues["mode.led_enabled"] === "boolean") {
+            this.lightStates[cam.id] = merged.baselineValues["mode.led_enabled"];
+          }
+          if (merged.failedCount > 0) {
+            this.pushToast(
+              `Applied ${merged.appliedCount} setting(s); ${merged.failedCount} need attention`,
+              "error"
+            );
+          } else if (merged.pendingRebootCount > 0) {
+            this.pushToast(
+              `Accepted ${merged.pendingRebootCount} setting(s) pending camera reboot`,
+              "info"
+            );
+          } else {
+            this.pushToast(`Verified ${merged.appliedCount} setting(s) on ${cam.name}`, "info");
+          }
         } catch (err) {
-          const msg = err.detail || "Camera rejected hardware settings write";
+          if (err && err.status === 409 && err.code === "stale" && err.payload && err.payload.snapshot) {
+            const staleMerged = HW.mergeStaleSnapshot(
+              this.cameraHw.baselineValues,
+              this.cameraHw.draftValues,
+              err.payload.snapshot
+            );
+            this.cameraHw.dto = staleMerged.dto;
+            this.cameraHw.baselineValues = staleMerged.baselineValues;
+            this.cameraHw.draftValues = staleMerged.draftValues;
+            this.cameraHw.staleConflicts = staleMerged.staleConflicts;
+            this.cameraHwError =
+              staleMerged.conflictCount > 0
+                ? `Settings changed elsewhere (${staleMerged.conflictCount} conflicting field(s) highlighted below). Review and click Save again.`
+                : "Refreshed latest camera snapshot and preserved your unsaved edits. Click Save again.";
+            return;
+          }
+          if (err && err.status === 503) {
+            const sec = HW.extractRetryAfterSec(err);
+            this.startHwBusyCooldown(sec);
+            this.cameraHwError = `${err.detail || "Camera busy"} (retry in ${sec}s)`;
+            this.pushToast(this.cameraHwError, "error");
+            return;
+          }
+          const msg = (err && err.detail) || "Camera rejected hardware settings write";
           this.cameraHwError = msg;
           this.pushToast(msg, "error");
         } finally {
@@ -2475,9 +2708,43 @@
         }
       },
 
+      async syncActiveCameraTime() {
+        const cam = this.activeCameraSheetRecord;
+        if (!cam || !this.isAdmin || this.cameraHw.syncTimeBusy) return;
+        this.cameraHw.syncTimeBusy = true;
+        this.cameraHwError = "";
+        try {
+          const res = await API.syncCameraTime(cam.id);
+          this.cameraHw.syncTimeResult = res;
+          if (res && res.status === "applied") {
+            if (this.cameraHw.dto) {
+              this.cameraHw.dto = Object.assign({}, this.cameraHw.dto, {
+                clock_drift_sec: 0,
+                clock_drift_warn: false,
+              });
+            }
+            this.pushToast(`Synchronized OSD clock on ${cam.name}`, "info");
+          } else {
+            const label = res && !res.ntp_verified ? "NVR host NTP unverified" : (res && res.detail) || "Time sync did not complete";
+            this.pushToast(label, "error");
+          }
+        } catch (err) {
+          if (err && err.status === 503) {
+            this.startHwBusyCooldown(HW.extractRetryAfterSec(err));
+          }
+          this.cameraHwError = (err && err.detail) || "Failed to synchronize camera clock";
+        } finally {
+          this.cameraHw.syncTimeBusy = false;
+        }
+      },
+
       requestCameraDestructiveAction(action) {
+        if (action === "format_tf" && !this.isCameraTfCardFormattable) {
+          return;
+        }
         this.cameraConfirmAction = action;
         this.cameraConfirmInput = "";
+        this.cameraHwError = "";
       },
 
       async executeConfirmedCameraAction() {
@@ -2497,56 +2764,69 @@
             await this.loadFleetData();
             this.pushToast(`Deleted camera ${cam.name}`, "info");
           } else if (act === "format_tf") {
-            if (this.cameraConfirmInput.trim() !== C.IPCAM.CONFIRM_WORDS.FORMAT_TF) {
+            const token = this.cameraConfirmInput.trim();
+            if (token !== C.IPCAM.CONFIRM_WORDS.FORMAT_TF) {
               this.cameraHwError = `Type ${C.IPCAM.CONFIRM_WORDS.FORMAT_TF} to confirm.`;
               return;
             }
-            await API.patchCameraHardwareSettings(
-              cam.id,
-              { TfcardManager: { Operation: "format" } },
-              true
-            );
-            this.pushToast(`TF card format command sent to ${cam.name}`, "info");
-          } else if (act === "reboot") {
-            await API.patchCameraHardwareSettings(cam.id, { SystemOperation: { Reboot: true } }, true);
-            this.pushToast(`Reboot command sent to ${cam.name}`, "info");
-          } else if (act === "factory_reset") {
-            if (this.cameraConfirmInput.trim() !== C.IPCAM.CONFIRM_WORDS.FACTORY_RESET) {
-              this.cameraHwError = `Type ${C.IPCAM.CONFIRM_WORDS.FACTORY_RESET} to confirm.`;
-              return;
+            const res = await API.executeHardwareAction(cam.id, "format_tf", { confirm: token });
+            if (res && res.status === "applied") {
+              this.pushToast(`TF card format command sent to ${cam.name}`, "info");
+            } else {
+              this.cameraHwError = (res && res.detail) || `TF card format returned ${res && res.status}`;
             }
-            await API.patchCameraHardwareSettings(
-              cam.id,
-              { SystemOperation: { ResetDefault: true } },
-              true
-            );
-            this.pushToast(`Factory reset command sent to ${cam.name}`, "info");
+          } else if (act === "reboot") {
+            const res = await API.executeHardwareAction(cam.id, "reboot", {});
+            if (res && res.status === "applied") {
+              this.pushToast(
+                `Reboot command sent to ${cam.name} (~${this.cameraHwRebootPauseSec}s pause)`,
+                "info"
+              );
+              await this.refreshHealth();
+            } else {
+              this.cameraHwError = (res && res.detail) || `Reboot returned ${res && res.status}`;
+            }
           }
           this.cameraConfirmAction = null;
           this.cameraConfirmInput = "";
         } catch (err) {
-          this.cameraHwError = err.detail || "Destructive action failed";
+          if (err && err.status === 503) {
+            this.startHwBusyCooldown(HW.extractRetryAfterSec(err));
+          }
+          this.cameraHwError = (err && err.detail) || "Action failed";
         } finally {
           this.cameraHwBusy = false;
         }
       },
 
-      async runCameraRawRpc() {
-        const cam = this.activeCameraSheetRecord;
-        if (!cam) return;
-        this.cameraRawRpcOutput = "";
-        let parsed = null;
-        try {
-          parsed = JSON.parse(this.cameraRawRpcJson);
-        } catch (_err) {
-          this.cameraRawRpcOutput = "Invalid JSON payload";
-          return;
+      toggleRawInspectSection(sectionName) {
+        const current = Array.isArray(this.cameraHw.rawInspectSelected)
+          ? this.cameraHw.rawInspectSelected
+          : [];
+        if (current.includes(sectionName)) {
+          this.cameraHw.rawInspectSelected = current.filter((s) => s !== sectionName);
+        } else {
+          this.cameraHw.rawInspectSelected = current.concat([sectionName]);
         }
+      },
+
+      async runCameraRawInspect() {
+        const cam = this.activeCameraSheetRecord;
+        if (!cam || !this.isAdmin || this.cameraHw.rawInspectBusy) return;
+        const sections = this.cameraHw.rawInspectSelected || [];
+        if (sections.length === 0) return;
+        this.cameraHw.rawInspectBusy = true;
+        this.cameraHw.rawInspectOutput = "";
         try {
-          const resp = await API.executeCameraRawRpc(cam.id, parsed, false);
-          this.cameraRawRpcOutput = JSON.stringify(resp, null, 2);
+          const resp = await API.executeHardwareAction(cam.id, "raw_inspect", { sections });
+          this.cameraHw.rawInspectOutput = JSON.stringify(resp, null, 2);
         } catch (err) {
-          this.cameraRawRpcOutput = err.detail || "Raw RPC request failed";
+          if (err && err.status === 503) {
+            this.startHwBusyCooldown(HW.extractRetryAfterSec(err));
+          }
+          this.cameraHw.rawInspectOutput = (err && err.detail) || "Raw JSON inspection failed";
+        } finally {
+          this.cameraHw.rawInspectBusy = false;
         }
       },
 

@@ -136,6 +136,15 @@ def test_profile_resolution_field_validation_and_serialization() -> None:
     assert validate_field_value(freq, 50) is True
     assert validate_field_value(freq, False) is False
 
+    siren_dur = by_key["alarm.siren_duration_sec"]
+    light_dur = by_key["alarm.white_light_duration_sec"]
+    assert validate_field_value(siren_dur, 30) is True
+    assert validate_field_value(siren_dur, 120) is True
+    assert validate_field_value(siren_dur, 15) is False
+    assert validate_field_value(light_dur, 60) is True
+    assert validate_field_value(light_dur, "60") is False
+    assert by_key["mode.alarm_volume"].section == "alerts"
+
     net = by_key["system.network_mode"]
     assert validate_field_value(net, "Wifi") is False
 
@@ -143,6 +152,14 @@ def test_profile_resolution_field_validation_and_serialization() -> None:
     assert serialize_allowed_options(vol.allowed) == {"kind": "range", "min": 0, "max": 100}
     assert serialize_allowed_options(led.allowed) == {"kind": "bool"}
     assert serialize_allowed_options(freq.allowed) == {"kind": "enum", "values": [0, 50, 60]}
+    assert serialize_allowed_options(siren_dur.allowed) == {
+        "kind": "enum",
+        "values": [10, 30, 60, 120],
+    }
+    assert serialize_allowed_options(sens.allowed) == {
+        "kind": "enum",
+        "values": ["high", "highest", "low", "lowest", "normal"],
+    }
 
 
 @pytest.mark.unit

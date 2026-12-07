@@ -11,12 +11,19 @@
     /**
      * @param {number} status
      * @param {string} detail
+     * @param {{code?: string|null, payload?: any, retryAfterSec?: number|null}} [meta]
      */
-    constructor(status, detail) {
+    constructor(status, detail, meta = {}) {
       super(detail || `HTTP ${status}`);
       this.name = "ApiError";
       this.status = status;
       this.detail = detail || `HTTP ${status}`;
+      this.code = meta && typeof meta.code === "string" ? meta.code : null;
+      this.payload = meta ? meta.payload : null;
+      this.retryAfterSec =
+        meta && typeof meta.retryAfterSec === "number" && Number.isFinite(meta.retryAfterSec)
+          ? meta.retryAfterSec
+          : null;
     }
   }
 
@@ -58,10 +65,14 @@
         payload && typeof payload.detail === "string"
           ? payload.detail
           : `Request failed (${resp.status})`;
+      const code = payload && typeof payload.code === "string" ? payload.code : null;
+      const retryHeader = resp.headers.get("retry-after");
+      const parsedRetry = retryHeader !== null ? Number(retryHeader) : NaN;
+      const retryAfterSec = Number.isFinite(parsedRetry) && parsedRetry > 0 ? parsedRetry : null;
       if (resp.status === 401 && typeof onUnauthorizedCallback === "function") {
         onUnauthorizedCallback();
       }
-      throw new ApiError(resp.status, detail);
+      throw new ApiError(resp.status, detail, { code, payload, retryAfterSec });
     }
     return payload;
   }
@@ -176,6 +187,37 @@
         method: "POST",
         body: JSON.stringify({ body, confirm_destructive: Boolean(confirmDestructive) }),
       }),
+
+    // --- Rev 4 Backend-Enforced Hardware Settings, Actions & Time Sync ---
+    getHardwareState: (cameraId, refresh = false) =>
+      requestJson(
+        `/api/cameras/${encodeURIComponent(cameraId)}/hardware${buildQuery({
+          refresh: refresh ? "true" : null,
+        })}`
+      ),
+    patchHardwareState: (cameraId, expectedVersion, fields, confirmReboot = false) =>
+      requestJson(`/api/cameras/${encodeURIComponent(cameraId)}/hardware`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          expected_version: Number(expectedVersion),
+          fields: fields || {},
+          confirm_reboot: Boolean(confirmReboot),
+        }),
+      }),
+    syncCameraTime: (cameraId) =>
+      requestJson(`/api/cameras/${encodeURIComponent(cameraId)}/sync-time`, {
+        method: "POST",
+      }),
+    executeHardwareAction: (cameraId, actionKey, payload = {}) =>
+      requestJson(
+        `/api/cameras/${encodeURIComponent(cameraId)}/hardware/actions/${encodeURIComponent(
+          actionKey
+        )}`,
+        {
+          method: "POST",
+          body: JSON.stringify(payload || {}),
+        }
+      ),
 
     // --- Providers ---
     listProviderCatalog: () => requestJson("/api/providers/catalog"),

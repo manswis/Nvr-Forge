@@ -240,6 +240,10 @@ nav a {
   .ui-btn-secondary:active:not(:disabled) {
     transform: scale(0.98);
   }
+  .ui-btn-secondary:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
 
   .ui-btn-ghost {
     display: inline-flex;
@@ -262,6 +266,10 @@ nav a {
   .ui-btn-ghost:active:not(:disabled) {
     transform: scale(0.98);
   }
+  .ui-btn-ghost:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
 
   .ui-btn-danger {
     display: inline-flex;
@@ -280,6 +288,10 @@ nav a {
   }
   .ui-btn-danger:active:not(:disabled) {
     transform: scale(0.98);
+  }
+  .ui-btn-danger:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 
   .ui-segmented {
@@ -809,6 +821,81 @@ nav a {
     border-color: rgb(var(--rgb-accent) / 0.45);
     color: rgb(var(--rgb-accent));
     font-weight: 600;
+  }
+
+  /* Phase H2: Tab 2 Camera Hardware Cupertino Field Rows, Sliders & Inline Status Notes */
+  .ui-hw-field-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--color-border-subtle);
+  }
+  .ui-hw-field-row:last-child {
+    border-bottom: none;
+  }
+  .ui-hw-field-child {
+    background-color: rgb(var(--rgb-inset) / 0.5);
+    padding-left: 1.75rem;
+  }
+  .ui-hw-field-main {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+  @media (min-width: 640px) {
+    .ui-hw-field-main {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+  }
+  .ui-hw-slider-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    width: 100%;
+    min-width: 0;
+  }
+  @media (min-width: 640px) {
+    .ui-hw-slider-wrap {
+      width: 14rem;
+      flex-shrink: 0;
+    }
+  }
+  .ui-hw-range {
+    width: 100%;
+    min-height: 2.25rem;
+    accent-color: rgb(var(--rgb-accent));
+    cursor: pointer;
+  }
+  .ui-hw-range:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .ui-hw-status-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding-top: 0.125rem;
+    font-size: 0.75rem;
+    line-height: 1.15rem;
+  }
+  .ui-hw-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 0.75rem;
+    padding: 2rem 1.25rem;
+  }
+  .ui-hw-chip-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
   }
 }
 
