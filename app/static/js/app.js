@@ -2945,7 +2945,7 @@
 
         const tracks = rootEl.querySelectorAll(".ui-rec-lane-track");
         tracks.forEach((trackEl) => {
-          const camId = trackEl.dataset.camId || this.recActiveCameraId;
+          const camId = trackEl.dataset.recLane || trackEl.dataset.camId || this.recActiveCameraId;
           const cleanup = REC_TL.attachLaneInteractions(trackEl, {
             getWindow: () => this.recTimelineWindow,
             getRange: () => this.recRange,
@@ -2956,6 +2956,18 @@
               }
               const cam = this.cameras.find((c) => c.id === camId);
               const detail = this._describeRecHoverAt(camId, hover.epochMs);
+              let thumb = null;
+              if (camId === this.recActiveCameraId) {
+                const hit = REC.resolvePlaybackAtEpoch(
+                  this.recIndexClips,
+                  this.recIndexGaps,
+                  hover.epochMs
+                );
+                if (hit.kind === "clip" && hit.clip && hit.clip.tp) {
+                  REC_TL.preloadSprite(hit.clip.tp.url);
+                  thumb = REC_TL.computeSpriteFrame(hit.clip.tp, hit.mediaTimeSec);
+                }
+              }
               const clampedX = Math.max(
                 C.TIMELINE.HOVER_CLAMP_PAD_PX,
                 Math.min(
@@ -2971,6 +2983,7 @@
                   this.use24HourClock
                 ),
                 detail,
+                thumb,
                 leftPx: clampedX,
               };
             },
@@ -3051,7 +3064,9 @@
 
         canvases.forEach((canvas) => {
           const trackEl = canvas.closest(".ui-rec-lane-track");
-          const camId = (trackEl && trackEl.dataset.camId) || this.recActiveCameraId;
+          const camId =
+            (trackEl && (trackEl.dataset.recLane || trackEl.dataset.camId)) ||
+            this.recActiveCameraId;
           const isActive = camId === this.recActiveCameraId;
           const cov = this.recCoverageMap[camId] || null;
           const clips = isActive ? this.recIndexClips : [];
@@ -3301,7 +3316,8 @@
           const list = Array.isArray(this.recLanesPref.customIds) ? this.recLanesPref.customIds : [];
           return camId === this.recActiveCameraId || list.includes(camId);
         }
-        return this.recVisibleLanesInfo.lanes.some((c) => c.id === camId);
+        const visible = this.recVisibleLanesInfo.visible || [];
+        return visible.some((c) => c.id === camId);
       },
 
       toggleRecLaneCamera(camId) {
@@ -3309,7 +3325,7 @@
         const base =
           this.recLanesPref.preset === "custom" && Array.isArray(this.recLanesPref.customIds)
             ? this.recLanesPref.customIds.slice()
-            : this.recVisibleLanesInfo.lanes.map((c) => c.id);
+            : (this.recVisibleLanesInfo.visible || []).map((c) => c.id);
         const set = new Set(base);
         if (set.has(camId)) {
           set.delete(camId);

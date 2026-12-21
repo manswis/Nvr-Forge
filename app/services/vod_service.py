@@ -33,7 +33,11 @@ from app.domain.interfaces import (
 )
 from app.domain.models import AuthPrincipal, RecordingClip
 from app.services.recording_index_service import RecordingIndexService
-from app.services.recording_indexer import remove_lock_sidecar, write_lock_sidecar
+from app.services.recording_indexer import (
+    remove_lock_sidecar,
+    remove_sprite_sidecar,
+    write_lock_sidecar,
+)
 from app.services.retention_reaper import ClipLeaseManager, SystemClock
 
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
@@ -378,6 +382,7 @@ class VodService:
             raise ClipLockedError(f"Recording clip {clip.id!r} has an active download/export lease")
         src_path = self._resolve_safe_clip_path(clip)
         src_path.unlink(missing_ok=True)
+        remove_sprite_sidecar(src_path)
         self._recording_repo.delete_by_ids([clip.id])
         self._event_repo.append_audit(
             ts_utc=_utc_iso(self._clock.now_epoch_sec()),
@@ -447,3 +452,15 @@ class VodService:
     def storage_usage_summary(self) -> tuple[int, int]:
         """Return ``(total_recording_bytes, locked_recording_bytes)`` from indexed clips."""
         return self._recording_repo.total_bytes_summary()
+
+    def resolve_sprite_path(self, clip_id: str) -> Path:
+        """Return verified contained ``.sprite.jpg`` path or raise ResourceNotFoundError."""
+        clip = self._recording_repo.get_by_id(clip_id)
+        if clip is None or not clip.sprite_rel_path:
+            raise ResourceNotFoundError(f"Sprite for recording {clip_id!r} not found")
+        candidate = (self._recordings_root / clip.sprite_rel_path).resolve()
+        if not candidate.is_relative_to(self._recordings_root):
+            raise ValidationError("Sprite path escapes configured recordings directory")
+        if not candidate.is_file():
+            raise ResourceNotFoundError(f"Sprite file for recording {clip_id!r} not found")
+        return candidate

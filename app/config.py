@@ -370,6 +370,22 @@ class AppConstants:
     RECORDING_INDEX_DEFAULT_PAGE_SIZE: int = 50
     RECORDING_INDEX_MAX_PAGE_SIZE: int = 500
     RECORDING_RANGE_MAX_BULK_CLIPS: int = 500
+
+    # --- Trickplay Scrub Sprites (Phase R2) ---
+    SPRITE_SUFFIX: str = ".sprite.jpg"
+    SPRITE_TMP_SUFFIX: str = ".sprite.jpg.tmp"
+    SPRITE_QUEUE_MAX: int = 128
+    SPRITE_CONCURRENCY: int = 1
+    SPRITE_INTERVAL_SEC: int = 15
+    SPRITE_WIDTH_PX: int = 160
+    SPRITE_COLS: int = 6
+    SPRITE_ASPECT_RATIO: float = 16.0 / 9.0
+    SPRITE_JPEG_QUALITY: int = 6
+    SPRITE_FFMPEG_TIMEOUT_SEC: float = 20.0
+    SPRITE_MIN_CLIP_DURATION_SEC: float = 2.0
+    SPRITE_BACKFILL_LIMIT: int = 50
+    SPRITE_NICE_LEVEL: int = 15
+    SPRITE_CACHE_CONTROL: str = "private, max-age=86400"
     NETSDK_DESTRUCTIVE_KEYS: tuple[str, ...] = ("Format", "Reboot", "ResetDefault", "NetworkMode")
     SSE_HEARTBEAT_SEC: float = 15.0
     SSE_QUEUE_MAX_EVENTS: int = 100

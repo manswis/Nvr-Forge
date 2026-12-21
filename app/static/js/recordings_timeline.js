@@ -312,7 +312,7 @@
     };
 
     const onPointerDown = (ev) => {
-      if (ev.button !== 0) return;
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
       const rect = laneEl.getBoundingClientRect();
       const win = handlers.getWindow();
       const hit = pointerXToEpoch(rect, ev.clientX, win.windowStartMs, win.windowEndMs);
@@ -392,9 +392,60 @@
     };
   }
 
+  const MAX_SPRITE_CACHE = 24;
+  /** @type {Map<string, HTMLImageElement>} */
+  const _spriteCache = new Map();
+
+  /**
+   * Compute background-position and dimensions for one trickplay sprite frame.
+   * @param {object|null|undefined} tp
+   * @param {number} mediaTimeSec
+   * @returns {{url: string, bgPos: string, w: number, h: number}|null}
+   */
+  function computeSpriteFrame(tp, mediaTimeSec) {
+    if (!tp || !tp.url || !tp.interval_ms || !tp.cols || !tp.count || !tp.w || !tp.h) {
+      return null;
+    }
+    const rawIdx = Math.floor((Math.max(0, Number(mediaTimeSec) || 0) * 1000) / tp.interval_ms);
+    const idx = Math.max(0, Math.min(tp.count - 1, rawIdx));
+    const col = idx % tp.cols;
+    const row = Math.floor(idx / tp.cols);
+    return {
+      url: tp.url,
+      bgPos: `-${col * tp.w}px -${row * tp.h}px`,
+      w: tp.w,
+      h: tp.h,
+    };
+  }
+
+  /**
+   * Preload a clip's sprite JPEG once inside a bounded LRU cache (max 24 URLs).
+   * @param {string|null|undefined} url
+   */
+  function preloadSprite(url) {
+    if (!url || typeof Image !== "function") return;
+    if (_spriteCache.has(url)) {
+      const existing = _spriteCache.get(url);
+      _spriteCache.delete(url);
+      _spriteCache.set(url, existing);
+      return;
+    }
+    const img = new Image();
+    img.src = url;
+    _spriteCache.set(url, img);
+    if (_spriteCache.size > MAX_SPRITE_CACHE) {
+      const oldestKey = _spriteCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        _spriteCache.delete(oldestKey);
+      }
+    }
+  }
+
   root.NVR_RECORDINGS_TIMELINE = Object.freeze({
     pointerXToEpoch,
     drawLaneCanvas,
     attachLaneInteractions,
+    computeSpriteFrame,
+    preloadSprite,
   });
 })(typeof window !== "undefined" ? window : globalThis);

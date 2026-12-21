@@ -55,6 +55,16 @@ def remove_lock_sidecar(clip_path: Path) -> None:
     sidecar_path_for_clip(clip_path).unlink(missing_ok=True)
 
 
+def sprite_path_for_clip(clip_path: Path) -> Path:
+    """Return canonical ``.sprite.jpg`` path adjacent to an ``.mp4`` clip."""
+    return Path(f"{clip_path}{AppConstants.SPRITE_SUFFIX}")
+
+
+def remove_sprite_sidecar(clip_path: Path) -> None:
+    """Remove ``.sprite.jpg`` trickplay sprite sheet if present."""
+    sprite_path_for_clip(clip_path).unlink(missing_ok=True)
+
+
 def _normalize_codec(raw_codec: object) -> str:
     """Map FFprobe codec_name values to canonical NVR-Forge codec tags."""
     if not isinstance(raw_codec, str) or not raw_codec.strip():
@@ -318,6 +328,11 @@ class RecordingIndexer:
                     deleted_empty += 1
                 else:
                     skipped += 1
+            # Reclaim orphaned .sprite.jpg sheets whose parent .mp4 no longer exists.
+            for sprite_file in cam_dir.rglob(f"*{AppConstants.SPRITE_SUFFIX}"):
+                parent_mp4 = Path(str(sprite_file).removesuffix(AppConstants.SPRITE_SUFFIX))
+                if not parent_mp4.is_file():
+                    sprite_file.unlink(missing_ok=True)
 
         return ReconcileSummary(
             indexed=indexed,

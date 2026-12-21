@@ -26,7 +26,11 @@ from app.domain.models import (
     RetentionPolicy,
     RetentionRunSummary,
 )
-from app.services.recording_indexer import remove_lock_sidecar, sidecar_path_for_clip
+from app.services.recording_indexer import (
+    remove_lock_sidecar,
+    remove_sprite_sidecar,
+    sidecar_path_for_clip,
+)
 
 _SAFE_RECORDING_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _LEASE_TOKEN_BYTES = 8
@@ -146,6 +150,7 @@ class RetentionReaper:
         if sidecar_path_for_clip(candidate).is_file():
             return False
         candidate.unlink(missing_ok=True)
+        remove_sprite_sidecar(candidate)
         return True
 
     def _prune_empty_dirs(self) -> int:

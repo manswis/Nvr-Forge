@@ -1399,7 +1399,7 @@ def test_live_dashboard_shell_attention_and_autofit_contract() -> None:
 
     # 2. Isolate Authenticated Shell + View 1 Live Dashboard HTML slice
     shell_start = index_html.index("<!-- AUTHENTICATED APPLICATION SHELL")
-    shell_end = index_html.index("<!-- VIEW 2: RECORDINGS", shell_start)
+    shell_end = index_html.index("<!-- VIEW 2: PLAYER-FIRST RECORDINGS", shell_start)
     v1_slice = index_html[shell_start:shell_end]
 
     # Single-source-of-truth deduplication: no legacy Widgets pill, no duplicated Settings gear

@@ -169,12 +169,20 @@ UPDATE cameras
     WHERE timezone != 'UTC';
 """
 
+_V6_MIGRATION_SQL = """
+ALTER TABLE recordings
+    ADD COLUMN sprite_rel_path TEXT;
+ALTER TABLE recordings
+    ADD COLUMN sprite_meta_json TEXT;
+"""
+
 _MIGRATIONS: tuple[tuple[int, str], ...] = (
     (1, _V1_MIGRATION_SQL),
     (2, _V2_MIGRATION_SQL),
     (3, _V3_MIGRATION_SQL),
     (4, _V4_MIGRATION_SQL),
     (5, _V5_MIGRATION_SQL),
+    (6, _V6_MIGRATION_SQL),
 )
 
 

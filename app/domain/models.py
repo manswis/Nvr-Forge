@@ -308,6 +308,8 @@ class RecordingClip:
     file_path: str
     is_locked: bool
     status: str
+    sprite_rel_path: str | None = None
+    sprite_meta_json: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

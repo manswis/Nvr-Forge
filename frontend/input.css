@@ -2142,6 +2142,13 @@ nav a {
     color: #f4f4f5;
     white-space: nowrap;
   }
+  .ui-rec-hover-thumb {
+    border-radius: 0.375rem;
+    background-repeat: no-repeat;
+    margin: 0 auto 0.375rem;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background-color: #09090b;
+  }
   :root[data-theme="light"] .ui-rec-hover-card {
     background-color: rgba(255, 255, 255, 0.96);
     border-color: rgba(24, 24, 27, 0.14);

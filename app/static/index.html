@@ -40,8 +40,8 @@
   <script defer src="/static/js/player.js?v=l4d"></script>
   <script defer src="/static/js/auth.js?v=l4d"></script>
   <script defer src="/static/js/recordings_ctrl.js?v=r1"></script>
-  <script defer src="/static/js/recordings_player.js?v=r1"></script>
-  <script defer src="/static/js/recordings_timeline.js?v=r1"></script>
+  <script defer src="/static/js/recordings_player.js?v=r2"></script>
+  <script defer src="/static/js/recordings_timeline.js?v=r2"></script>
   <script defer src="/static/js/charts.js?v=l4d"></script>
   <script defer src="/static/js/settings_ctrl.js?v=l4d"></script>
   <script defer src="/static/js/schedule_ctrl.js?v=l4d"></script>
@@ -1493,8 +1493,8 @@
                       </template>
                     </div>
                     <div class="inline-flex items-center gap-1">
-                      <button type="button" class="ui-btn-ghost ui-btn-compact" aria-label="Zoom out" title="Zoom out (-)" @click="stepRecZoom(1)">-</button>
-                      <button type="button" class="ui-btn-ghost ui-btn-compact" aria-label="Zoom in" title="Zoom in (+)" @click="stepRecZoom(-1)">+</button>
+                      <button type="button" class="ui-btn-ghost ui-btn-compact" aria-label="Zoom out" title="Zoom out (-)" @click="stepRecZoom(-1)">-</button>
+                      <button type="button" class="ui-btn-ghost ui-btn-compact" aria-label="Zoom in" title="Zoom in (+)" @click="stepRecZoom(1)">+</button>
                     </div>
                   </div>
 
@@ -1603,6 +1603,12 @@
                         <canvas class="block w-full h-full" :data-rec-canvas="laneCam.id"></canvas>
                         <template x-if="laneCam.id === recActiveCameraId && recHoverInfo">
                           <div class="ui-rec-hover-card text-xs tabular-nums" :style="'left:' + recHoverInfo.leftPx + 'px'">
+                            <template x-if="recHoverInfo.thumb">
+                              <div
+                                class="ui-rec-hover-thumb"
+                                :style="'width:' + recHoverInfo.thumb.w + 'px;height:' + recHoverInfo.thumb.h + 'px;background-image:url(' + recHoverInfo.thumb.url + ');background-position:' + recHoverInfo.thumb.bgPos"
+                              ></div>
+                            </template>
                             <span class="font-semibold" x-text="recHoverInfo.timeLabel"></span>
                             <span class="text-text-secondary" x-text="' · ' + recHoverInfo.detail"></span>
                           </div>

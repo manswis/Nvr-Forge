@@ -275,6 +275,19 @@ class RecordingRepository(Protocol):
         """Delete clip metadata rows by ID list and return row count removed."""
         ...
 
+    def set_sprite_metadata(
+        self,
+        clip_id: str,
+        sprite_rel_path: str | None,
+        sprite_meta_json: str | None,
+    ) -> bool:
+        """Persist or clear trickplay sprite path and JSON descriptor for one clip."""
+        ...
+
+    def list_missing_sprites(self, limit: int) -> list[RecordingClip]:
+        """Return newest indexed clips lacking a generated trickplay sprite sheet."""
+        ...
+
 
 class EventRepository(Protocol):
     """Persistence contract for events, audit_log, and daily bandwidth telemetry."""

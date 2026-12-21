@@ -30,6 +30,12 @@ def _row_to_clip(row: sqlite3.Row) -> RecordingClip:
         file_path=str(row["file_path"]),
         is_locked=bool(row["is_locked"]),
         status=str(row["status"]),
+        sprite_rel_path=(
+            str(row["sprite_rel_path"]) if row["sprite_rel_path"] is not None else None
+        ),
+        sprite_meta_json=(
+            str(row["sprite_meta_json"]) if row["sprite_meta_json"] is not None else None
+        ),
     )
 
 
@@ -44,14 +50,17 @@ class SqliteRecordingRepository:
         sql = """
         INSERT INTO recordings (
             id, camera_id, start_utc, end_utc, duration_sec, size_bytes,
-            stream_type, codec, width, height, has_audio, file_path, is_locked, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            stream_type, codec, width, height, has_audio, file_path, is_locked, status,
+            sprite_rel_path, sprite_meta_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(file_path) DO UPDATE SET
             duration_sec = excluded.duration_sec,
             size_bytes = excluded.size_bytes,
             end_utc = excluded.end_utc,
             is_locked = MAX(recordings.is_locked, excluded.is_locked),
-            status = excluded.status;
+            status = excluded.status,
+            sprite_rel_path = COALESCE(excluded.sprite_rel_path, recordings.sprite_rel_path),
+            sprite_meta_json = COALESCE(excluded.sprite_meta_json, recordings.sprite_meta_json);
         """
         with self._db.transaction() as tx:
             tx.execute(
@@ -71,6 +80,8 @@ class SqliteRecordingRepository:
                     clip.file_path,
                     int(clip.is_locked),
                     clip.status,
+                    clip.sprite_rel_path,
+                    clip.sprite_meta_json,
                 ),
             )
 
@@ -240,3 +251,31 @@ class SqliteRecordingRepository:
         with self._db.transaction() as tx:
             cur = tx.execute(sql, tuple(clip_ids))
             return int(cur.rowcount)
+
+    def set_sprite_metadata(
+        self,
+        clip_id: str,
+        sprite_rel_path: str | None,
+        sprite_meta_json: str | None,
+    ) -> bool:
+        """Persist or clear trickplay sprite metadata for one recording clip."""
+        with self._db.transaction() as tx:
+            cur = tx.execute(
+                "UPDATE recordings SET sprite_rel_path = ?, sprite_meta_json = ? WHERE id = ?",
+                (sprite_rel_path, sprite_meta_json, clip_id),
+            )
+            return cur.rowcount > 0
+
+    def list_missing_sprites(self, limit: int) -> list[RecordingClip]:
+        """Return newest indexed clips missing a trickplay sprite sheet."""
+        if limit <= 0:
+            raise ValidationError(f"limit must be positive, got {limit}")
+        sql = """
+        SELECT * FROM recordings
+        WHERE sprite_rel_path IS NULL
+        ORDER BY end_utc DESC
+        LIMIT ?;
+        """
+        with self._db.transaction() as tx:
+            rows = tx.execute(sql, (limit,)).fetchall()
+        return [_row_to_clip(r) for r in rows]

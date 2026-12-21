@@ -11,8 +11,10 @@ from http import HTTPStatus
 from pathlib import Path
 
 from fastapi import APIRouter, Query, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
+
+from app.config import AppConstants
 
 from app.schemas.recordings import (
     CameraCoverageResponse,
@@ -290,6 +292,21 @@ async def export_range(
             "Content-Length": str(file_size),
             "Content-Disposition": f'attachment; filename="{merged_path.name}"',
         },
+    )
+
+
+@router.get("/{clip_id}/sprite.jpg")
+async def get_recording_sprite(
+    clip_id: str,
+    container: ContainerDep,
+    _actor: PrincipalDep,
+) -> FileResponse:
+    """Serve trickplay JPEG sprite sheet with strict containment and private caching."""
+    sprite_path = container.vod_service.resolve_sprite_path(clip_id)
+    return FileResponse(
+        path=sprite_path,
+        media_type="image/jpeg",
+        headers={"Cache-Control": AppConstants.SPRITE_CACHE_CONTROL},
     )
 
 

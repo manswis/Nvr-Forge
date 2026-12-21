@@ -19,7 +19,7 @@ _EMOJI_RE = re.compile(
 def _extract_view2_and_delete_modal_html(index_html: str) -> str:
     """Slice View 2 (#view-recordings-root) and the Admin Range Delete modal markup."""
     start = index_html.index('id="view-recordings-root"')
-    end = index_html.index('id="view-telemetry-root"')
+    end = index_html.index("<!-- VIEW 3: TELEMETRY", start)
     view2 = index_html[start:end]
     if "recDeleteModal.open" in index_html:
         m_start = index_html.index("recDeleteModal.open")
@@ -72,6 +72,7 @@ def test_recordings_redesign_assets_hygiene_and_compiled_css() -> None:
         ".ui-rec-live-btn",
         ".ui-rec-range-bar",
         ".ui-rec-hover-card",
+        ".ui-rec-hover-thumb",
         ".ui-rec-overlay-tl",
         ".ui-rec-overlay-tr",
         ".ui-rec-center-overlay",
@@ -137,3 +138,11 @@ def test_recordings_redesign_guardrails_g1_to_g4_and_lifecycle() -> None:
     assert "AbortController" in app_js
     assert 'role="slider"' in index_html
     assert 'aria-live="polite"' in index_html
+
+    # Phase R2 trickplay sprite preview card & bounded LRU cache
+    assert "computeSpriteFrame" in timeline_js
+    assert "preloadSprite" in timeline_js
+    assert "MAX_SPRITE_CACHE = 24" in timeline_js
+    assert "recHoverInfo.thumb" in index_html
+    assert "ui-rec-hover-thumb" in index_html
+    assert "dataset.recLane" in app_js

@@ -437,6 +437,19 @@ If triggered, Phase R3 runs a strict spike before any production refactor:
   - [x] Viewer receives `403 Forbidden` on `POST /range/lock` and `POST /range/delete`; Admin `dry_run=true` accurately reports `deletable_count` & `skipped_locked_count`; Admin `dry_run=false` deletes only unlocked clips and preserves locked clips on disk & SQLite (**Guardrail G4**).
   - [x] Existing `GET /api/recordings`, `/stream`, `/export-range`, `/download-zip`, `/{id}/lock`, `DELETE /{id}` routes preserved intact.
 
+### Phase R2 — Trickplay Scrub Previews (Background Sprite Pipeline)
+- [x] Database migration `v5 → v6` (`sprite_rel_path`, `sprite_meta_json` in `app/db/database.py`), `RecordingClip` (`app/domain/models.py`), `RecordingRepository` (`app/domain/interfaces.py`, `app/db/recording_repo.py` with `set_sprite_metadata` & `list_missing_sprites`).
+- [x] Non-blocking background `SpriteWorkerQueue` (`app/services/sprite_worker.py`) with bounded `asyncio.Queue`, `concurrency=1`, `nice -n 15`, keyframe-only FFmpeg command, atomic rename, `.tmp` cleanup, and backfill helper.
+- [x] Storage cleanup parity (`sprite_path_for_clip`, `remove_sprite_sidecar` in `app/services/recording_indexer.py` + orphan cleanup in `reconcile_storage()`, `RetentionReaper`, `VodService.delete_clip()`, `RecordingIndexService.delete_range()`).
+- [x] `GET /api/recordings/{clip_id}/sprite.jpg` (`FileResponse`, strict containment, `Cache-Control: private, max-age=86400`) and `/api/recordings/index` `tp` hydration (`_parse_trickplay_meta` falling back to `null` on missing/corrupt JSON).
+- [x] Frontend trickplay hover preview card (`computeSpriteFrame`, bounded 24-entry LRU `preloadSprite` in `recordings_timeline.js`, `.ui-rec-hover-thumb` in `frontend/input.css` + `app/static/css/app.css` + `index.html`).
+- [x] Unit + UI contract tests (`tests/unit/test_sprite_worker.py`, `tests/ui/test_recordings_redesign_ui.py`).
+
+### Phase R3 — Optional HLS Byte-Range Spike (Deferred Contingency Gate)
+- [ ] Deferred behind trigger gate: initiate ONLY if live `lab` testing of Dual-`<video>` shows `> 150 ms` clip-boundary hitches on Chrome/Safari.
+
+---
+
 ### Phase R1.3 — Pure Frontend Controllers & Dual-`<video>` Player Engine
 - [x] Add `RECORDINGS_PLAYER` and updated `TIMELINE` constants + `RECORDINGS_LANES_PREF` storage key in [app/static/js/constants.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/constants.js).
 - [x] Refactor [app/static/js/recordings_ctrl.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/recordings_ctrl.js) with pure helpers for wall-clock ↔ `(clip, media_offset_sec + delta)` mapping, gap resolution, range snapping, and calendar grid generation.

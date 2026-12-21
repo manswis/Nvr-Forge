@@ -7,8 +7,9 @@ path containment under ``recordings_root``, preserve locked/leased clips, and em
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -27,6 +28,7 @@ from app.domain.recording_index import (
     DayTotals,
     NormalizedClip,
     TimelineGap,
+    TrickplayMeta,
     day_bounds,
     extract_local_footage_days,
     find_gaps,
@@ -40,12 +42,43 @@ from app.domain.recording_index import (
 )
 from app.services.recording_indexer import (
     remove_lock_sidecar,
+    remove_sprite_sidecar,
     sidecar_path_for_clip,
     write_lock_sidecar,
 )
 from app.services.retention_reaper import ClipLeaseManager
 
 _ROUND_DECIMALS = 3
+
+
+def _parse_trickplay_meta(clip: RecordingClip) -> TrickplayMeta | None:
+    """Parse ``sprite_meta_json`` into ``TrickplayMeta``, returning None if missing or corrupt."""
+    if not clip.sprite_rel_path or not clip.sprite_meta_json:
+        return None
+    try:
+        raw = json.loads(clip.sprite_meta_json)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    try:
+        interval_ms = int(raw["interval_ms"])
+        cols = int(raw["cols"])
+        count = int(raw["count"])
+        w = int(raw["w"])
+        h = int(raw["h"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if min(interval_ms, cols, count, w, h) <= 0:
+        return None
+    return TrickplayMeta(
+        url=f"/api/recordings/{clip.id}/sprite.jpg",
+        interval_ms=interval_ms,
+        cols=cols,
+        count=count,
+        w=w,
+        h=h,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,6 +276,9 @@ class RecordingIndexService:
                 )
             start_idx = (page_num - 1) * size_num
             visible = visible[start_idx : start_idx + size_num]
+        visible = tuple(
+            replace(item, tp=_parse_trickplay_meta(item.clip)) for item in visible
+        )
 
         effective_end_dt = min(day_end_dt, now_dt)
         if effective_end_dt > day_start_dt:
@@ -453,6 +489,7 @@ class RecordingIndexService:
 
         for _clip, path in deletable:
             path.unlink(missing_ok=True)
+            remove_sprite_sidecar(path)
         deleted_ids = [c.id for c, _ in deletable]
         self._recording_repo.delete_by_ids(deleted_ids)
         self._event_repo.append_audit(
