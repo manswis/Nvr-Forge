@@ -243,6 +243,57 @@
       }),
 
     // --- Recordings & VOD ---
+    getRecordingsIndex: (cameraId, date, tz, opts = {}) =>
+      requestJson(
+        `/api/recordings/index${buildQuery({
+          camera_id: cameraId,
+          date,
+          tz,
+          locked_only: opts.lockedOnly ? "true" : "false",
+          page: opts.page ?? null,
+          page_size: opts.pageSize ?? null,
+        })}`,
+        opts.signal ? { signal: opts.signal } : {}
+      ),
+    getRecordingsCoverage: (cameraIds, date, tz, opts = {}) =>
+      requestJson(
+        `/api/recordings/coverage${buildQuery({
+          camera_ids: Array.isArray(cameraIds) ? cameraIds.join(",") : cameraIds,
+          date,
+          tz,
+        })}`,
+        opts.signal ? { signal: opts.signal } : {}
+      ),
+    getRecordingsDays: (month, tz, cameraIds = null, opts = {}) =>
+      requestJson(
+        `/api/recordings/days${buildQuery({
+          month,
+          tz,
+          camera_ids:
+            Array.isArray(cameraIds) && cameraIds.length > 0 ? cameraIds.join(",") : null,
+        })}`,
+        opts.signal ? { signal: opts.signal } : {}
+      ),
+    lockRecordingsRange: (cameraId, startUtc, endUtc, locked) =>
+      requestJson("/api/recordings/range/lock", {
+        method: "POST",
+        body: JSON.stringify({
+          camera_id: cameraId,
+          start_utc: startUtc,
+          end_utc: endUtc,
+          locked: Boolean(locked),
+        }),
+      }),
+    deleteRecordingsRange: (cameraId, startUtc, endUtc, dryRun = false) =>
+      requestJson("/api/recordings/range/delete", {
+        method: "POST",
+        body: JSON.stringify({
+          camera_id: cameraId,
+          start_utc: startUtc,
+          end_utc: endUtc,
+          dry_run: Boolean(dryRun),
+        }),
+      }),
     listRecordings: (cameraId, startUtc, endUtc, lockedOnly = false) =>
       requestJson(
         `/api/recordings${buildQuery({

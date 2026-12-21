@@ -438,40 +438,40 @@ If triggered, Phase R3 runs a strict spike before any production refactor:
   - [x] Existing `GET /api/recordings`, `/stream`, `/export-range`, `/download-zip`, `/{id}/lock`, `DELETE /{id}` routes preserved intact.
 
 ### Phase R1.3 — Pure Frontend Controllers & Dual-`<video>` Player Engine
-- [ ] Add `RECORDINGS_PLAYER` and updated `TIMELINE` constants + `RECORDINGS_LANES_PREF` storage key in [app/static/js/constants.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/constants.js).
-- [ ] Refactor [app/static/js/recordings_ctrl.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/recordings_ctrl.js) with pure helpers for wall-clock ↔ `(clip, media_offset_sec + delta)` mapping, gap resolution, range snapping, and calendar grid generation.
-- [ ] Create `app/static/js/recordings_player.js` implementing the Dual-`<video>` continuous player:
-  - [ ] Unlocks **both** `<video>` slots on first user gesture (**Guardrail G1**).
-  - [ ] Copies `muted`, `volume`, `playbackRate`, and `compatH264` on every A↔B swap (**Guardrail G1**).
-  - [ ] Preloads next clip when remaining trimmed duration `<= Math.max(8, 3 * playbackRate)` (**Guardrail G1**).
-  - [ ] Applies `media_offset_sec` on trimmed clips (**Guardrail G3**).
-  - [ ] Auto-skips gaps when `skipGaps` is ON and emits non-emoji warning pill on skipped `fault` gaps.
-  - [ ] Supports `0.5× / 1× / 2× / 4×`, HEVC→H.264 compat fallback, frame-accurate canvas snapshot (`NVR_PLAYER.captureVideoFrameDataUrl`), and full teardown in `destroy()` (wired into route change & `signOut()`).
+- [x] Add `RECORDINGS_PLAYER` and updated `TIMELINE` constants + `RECORDINGS_LANES_PREF` storage key in [app/static/js/constants.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/constants.js).
+- [x] Refactor [app/static/js/recordings_ctrl.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/recordings_ctrl.js) with pure helpers for wall-clock ↔ `(clip, media_offset_sec + delta)` mapping, gap resolution, range snapping, and calendar grid generation.
+- [x] Create `app/static/js/recordings_player.js` implementing the Dual-`<video>` continuous player:
+  - [x] Unlocks **both** `<video>` slots on first user gesture (**Guardrail G1**).
+  - [x] Copies `muted`, `volume`, `playbackRate`, and `compatH264` on every A↔B swap (**Guardrail G1**).
+  - [x] Preloads next clip when remaining trimmed duration `<= Math.max(8, 3 * playbackRate)` (**Guardrail G1**).
+  - [x] Applies `media_offset_sec` on trimmed clips (**Guardrail G3**).
+  - [x] Auto-skips gaps when `skipGaps` is ON and emits non-emoji warning pill on skipped `fault` gaps.
+  - [x] Supports `0.5× / 1× / 2× / 4×`, HEVC→H.264 compat fallback, frame-accurate canvas snapshot (`NVR_PLAYER.captureVideoFrameDataUrl`), and full teardown in `destroy()` (wired into route change & `signOut()`).
 
 ### Phase R1.4 — Scalable Multi-Camera Canvas Timeline & Range Controller
-- [ ] Create `app/static/js/recordings_timeline.js`:
-  - [ ] DPR-aware `<canvas>` lane renderer supporting footage, locked stripes, expected neutral gaps, fault hatched/underlined gaps, animated hatched in-progress live tail, and `NOW` marker.
-  - [ ] Updates hover/cursor timestamp strictly on `pointermove` and commits `<video>` seeks strictly on `pointerup` / click (**Guardrail G2**).
-  - [ ] Implements zoom levels (`24h / 6h / 1h / 15m`), wheel/pinch/button zoom anchored around cursor/playhead, horizontal pan, sticky active lane, dimmed inactive lanes, and auto-compact lane height (`44px` vs `28px`).
-  - [ ] Implements draggable `[ ‹ | › ]` range handles (toggled via `Select Range` button, `Shift+Drag`, or `[`/`]`), snapped cleanly to clip boundaries.
-  - [ ] Wires ARIA slider attributes (`role="slider"`, `aria-valuenow`, `aria-valuetext`), `aria-live="polite"`, and full keyboard shortcut map.
+- [x] Create `app/static/js/recordings_timeline.js`:
+  - [x] DPR-aware `<canvas>` lane renderer supporting footage, locked stripes, expected neutral gaps, fault hatched/underlined gaps, animated hatched in-progress live tail, and `NOW` marker.
+  - [x] Updates hover/cursor timestamp strictly on `pointermove` and commits `<video>` seeks strictly on `pointerup` / click (**Guardrail G2**).
+  - [x] Implements zoom levels (`24h / 6h / 1h / 15m`), wheel/pinch/button zoom anchored around cursor/playhead, horizontal pan, sticky active lane, dimmed inactive lanes, and auto-compact lane height (`44px` vs `28px`).
+  - [x] Implements draggable `[ ‹ | › ]` range handles (toggled via `Select Range` button, `Shift+Drag`, or `[`/`]`), snapped cleanly to clip boundaries.
+  - [x] Wires ARIA slider attributes (`role="slider"`, `aria-valuenow`, `aria-valuetext`), `aria-live="polite"`, and full keyboard shortcut map.
 
 ### Phase R1.5 — View 2 UI Assembly, Styling & Secondary `List` Tab
-- [ ] Author View 2 semantic styles (Dark + Light + 6 accents, sticky active lane, hatched fault/live patterns, frosted popovers, responsive `<640px` mobile layout) in [frontend/input.css](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/frontend/input.css) and rebuild [app/static/css/app.css](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/css/app.css) via `./scripts/build_css.sh`.
-- [ ] Replace View 2 markup in [app/static/index.html](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/index.html) and load `recordings_player.js` + `recordings_timeline.js` (zero CDN, zero emojis, zero `vh`, zero `text-[10px]`).
-- [ ] Wire top bar (calendar footage-dot popover, `<`/`>`/`Today`, searchable camera selector, `Lanes (X/N)` popover, `All | Locked | Issues` chips, `Player | List` switch) in [app/static/js/app.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/app.js).
-- [ ] Wire **`LIVE`** button & hatched live tail click to open Live View focused on the active camera (**Guardrail G4**).
-- [ ] Wire Range Action Bar (`Export MP4`, Admin `Lock/Unlock`, Admin `Delete` → confirmation modal showing snapped range, deletable clip count, duration, size, and skipped locked count — **Guardrail G4**).
-- [ ] Wire secondary `List` tab with SQL aggregate summary, paged table, `Watch` jump-to-player, and multi-select bulk **`Download ZIP`** (`/api/recordings/download-zip`), bulk Lock, and bulk confirmed Delete (**Guardrail G4**).
-- [ ] Wire `recordingsPlayer.destroy()` into `signOut()` and view navigation.
+- [x] Author View 2 semantic styles (Dark + Light + 6 accents, sticky active lane, hatched fault/live patterns, frosted popovers, responsive `<640px` mobile layout) in [frontend/input.css](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/frontend/input.css) and update [app/static/css/app.css](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/css/app.css).
+- [x] Replace View 2 markup in [app/static/index.html](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/index.html) and load `recordings_player.js` + `recordings_timeline.js` (zero CDN, zero emojis, zero `vh`, zero `text-[10px]`).
+- [x] Wire top bar (calendar footage-dot popover, `<`/`>`/`Today`, searchable camera selector, `Lanes (X/N)` popover, `All | Locked | Issues` chips, `Player | List` switch) in [app/static/js/app.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/app.js).
+- [x] Wire **`LIVE`** button & hatched live tail click to open Live View focused on the active camera (**Guardrail G4**).
+- [x] Wire Range Action Bar (`Export MP4`, Admin `Lock/Unlock`, Admin `Delete` → confirmation modal showing snapped range, deletable clip count, duration, size, and skipped locked count — **Guardrail G4**).
+- [x] Wire secondary `List` tab with SQL aggregate summary, paged table, `Watch` jump-to-player, and multi-select bulk **`Download ZIP`** (`/api/recordings/download-zip`), bulk Lock, and bulk confirmed Delete (**Guardrail G4**).
+- [x] Wire `recordingsPlayer.destroy()` into `signOut()` and view navigation.
 
 ### Phase R1.6 — Phase R1 Verification & Exit Gate
-- [ ] Add UI contract tests in `tests/ui/test_phase3_batch3b_ui.py` (or `tests/ui/test_recordings_redesign_ui.py`) asserting:
-  - [ ] Zero CDN links, zero Unicode emojis, zero `text-[10px]`, zero `vh`, zero uncompiled Tailwind classes.
-  - [ ] Dark + Light + 6-accent CSS token usage for timeline/player controls.
-  - [ ] Dual-`<video>` slots exist, gesture unlock + `muted`/`volume`/`playbackRate` sync + `Math.max(8, 3 * playbackRate)` preload math verified (**Guardrail G1**).
-  - [ ] `pointermove` never invokes seek/src change; `pointerup` commits seek (**Guardrail G2**).
-  - [ ] `Download ZIP` button and `/api/recordings/download-zip` wiring preserved in `List` tab; `LIVE` button wired to Live View; Admin-only range Delete modal explicitly mentions locked clips are skipped (**Guardrail G4**).
+- [x] Add UI contract tests in `tests/ui/test_phase3_batch3b_ui.py` and `tests/ui/test_recordings_redesign_ui.py` asserting:
+  - [x] Zero CDN links, zero Unicode emojis, zero `text-[10px]`, zero `vh`, zero uncompiled Tailwind classes.
+  - [x] Dark + Light + 6-accent CSS token usage for timeline/player controls.
+  - [x] Dual-`<video>` slots exist, gesture unlock + `muted`/`volume`/`playbackRate` sync + `Math.max(8, 3 * playbackRate)` preload math verified (**Guardrail G1**).
+  - [x] `pointermove` never invokes seek/src change; `pointerup` commits seek (**Guardrail G2**).
+  - [x] `Download ZIP` button and `/api/recordings/download-zip` wiring preserved in `List` tab; `LIVE` button wired to Live View; Admin-only range Delete modal explicitly mentions locked clips are skipped (**Guardrail G4**).
 - [ ] Run full automated suite on `lab`: `ruff check .`, `mypy --strict app tests`, `docker compose --profile test run --rm nvr-test`, and `pytest -s tests/integration` (`>= 95%` / target `99.9%+` branch coverage).
 - [ ] Live visual & playback sign-off on `lab` (`50ft Road` + `30ft Road1`):
   - [ ] Timeline displays full local Toronto day (`00:00 → 24:00`) with zero truncation.

@@ -39,7 +39,9 @@
   <script defer src="/static/js/live_ctrl.js?v=l4b"></script>
   <script defer src="/static/js/player.js?v=l4d"></script>
   <script defer src="/static/js/auth.js?v=l4d"></script>
-  <script defer src="/static/js/recordings_ctrl.js?v=l4d"></script>
+  <script defer src="/static/js/recordings_ctrl.js?v=r1"></script>
+  <script defer src="/static/js/recordings_player.js?v=r1"></script>
+  <script defer src="/static/js/recordings_timeline.js?v=r1"></script>
   <script defer src="/static/js/charts.js?v=l4d"></script>
   <script defer src="/static/js/settings_ctrl.js?v=l4d"></script>
   <script defer src="/static/js/schedule_ctrl.js?v=l4d"></script>
@@ -1046,276 +1048,745 @@
         <main x-show="route !== C.ROUTES.LIVE" class="flex-1 w-full max-w-6xl mx-auto px-3 py-3 md:px-8 md:py-7 pb-24 md:pb-8">
 
           <!-- ============================================================== -->
-          <!-- VIEW 2: RECORDINGS, MULTI-CAM TIMELINE & INLINE VOD EXPORT     -->
+          <!-- VIEW 2: PLAYER-FIRST RECORDINGS & SCALABLE MULTI-CAM TIMELINE  -->
           <!-- ============================================================== -->
-          <section x-show="route === C.ROUTES.RECORDINGS" class="space-y-4">
+          <section x-show="route === C.ROUTES.RECORDINGS" class="space-y-3" id="view-recordings-root">
+            <!-- Screen-reader live region announcing skipped gaps and seeks -->
+            <div class="sr-only" role="status" aria-live="polite" x-text="recSrAnnouncement"></div>
 
-            <!-- Recordings Header -->
-            <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-subtle">
-              <div class="flex items-center gap-2.5 min-w-0">
-                <h1 class="text-lg font-semibold tracking-tight truncate">Recordings</h1>
-                <span class="ui-tag tabular-nums" x-text="displayTimezone"></span>
-                <span class="ui-tag tabular-nums" x-text="recClips.length + ' Clips · ' + formatBytes(recTotalBytes)"></span>
-              </div>
-              <div class="flex items-center gap-2 flex-wrap">
-                <button type="button" class="ui-btn-secondary" @click="openRangeExportModal()" :disabled="cameras.length === 0">
-                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                  <span>Export Time Range</span>
-                </button>
-                <button type="button" class="ui-btn-ghost" aria-label="Refresh recordings" @click="loadRecordings()">
-                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
-                </button>
-              </div>
-            </div>
+            <!-- Top Control Bar -->
+            <header class="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-subtle">
+              <div class="flex flex-wrap items-center gap-2 min-w-0">
+                <h1 class="text-lg font-semibold tracking-tight">Recordings</h1>
 
-            <!-- Filter Bar -->
-            <div class="ui-panel p-3 flex flex-wrap items-center justify-between gap-3">
-              <div class="flex flex-wrap items-center gap-2 min-w-0 flex-1">
-                <select
-                  class="ui-select w-full sm:w-48"
-                  aria-label="Filter by camera"
-                  x-model="recFilterCameraId"
-                  @change="loadRecordings()"
-                >
-                  <option value="all">All Cameras</option>
-                  <template x-for="cam in cameras" :key="cam.id">
-                    <option :value="cam.id" x-text="cam.name"></option>
-                  </template>
-                </select>
+                <!-- Local-Date Selector + Calendar Footage-Dot Popover -->
+                <div class="relative">
+                  <div class="inline-flex items-center gap-0.5 ui-segmented">
+                    <button
+                      type="button"
+                      class="ui-btn-ghost ui-btn-compact"
+                      aria-label="Previous day"
+                      title="Previous day"
+                      @click="shiftRecDate(-1)"
+                    >
+                      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                    </button>
+                    <button
+                      type="button"
+                      class="ui-segmented-btn tabular-nums gap-1.5"
+                      data-active="false"
+                      aria-haspopup="dialog"
+                      :aria-expanded="String(recCalendarOpen)"
+                      @click="toggleRecCalendar()"
+                    >
+                      <span x-text="recFormattedDateLabel"></span>
+                      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
+                    <button
+                      type="button"
+                      class="ui-btn-ghost ui-btn-compact"
+                      aria-label="Next day"
+                      title="Next day"
+                      :disabled="recIsToday"
+                      @click="shiftRecDate(1)"
+                    >
+                      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                    </button>
+                  </div>
 
-                <div class="inline-flex items-center gap-1">
-                  <button type="button" class="ui-btn-ghost" aria-label="Previous day" @click="shiftRecDate(-1)">
-                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-                  </button>
-                  <input
-                    type="date"
-                    class="ui-input w-auto tabular-nums"
-                    aria-label="Recording date"
-                    x-model="recDate"
-                    @change="loadRecordings()"
+                  <!-- Calendar Popover (Active IANA Timezone + Footage Dots) -->
+                  <div
+                    x-show="recCalendarOpen"
+                    x-cloak
+                    @click.outside="recCalendarOpen = false"
+                    class="ui-rec-popover ui-rec-popover-left space-y-2.5"
+                    style="width: 17.5rem;"
+                    role="dialog"
+                    aria-label="Select recording date"
                   >
-                  <button type="button" class="ui-btn-ghost" aria-label="Next day" @click="shiftRecDate(1)">
-                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-                  </button>
+                    <div class="flex items-center justify-between gap-2">
+                      <button type="button" class="ui-btn-ghost ui-btn-compact" aria-label="Previous month" @click="shiftRecCalendarMonth(-1)">
+                        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                      </button>
+                      <div class="text-center min-w-0">
+                        <div class="text-xs font-semibold truncate" x-text="recCalendarMonthTitle"></div>
+                        <div class="text-xs text-text-muted truncate" x-text="displayTimezone"></div>
+                      </div>
+                      <button type="button" class="ui-btn-ghost ui-btn-compact" aria-label="Next month" @click="shiftRecCalendarMonth(1)">
+                        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                      </button>
+                    </div>
+                    <div class="ui-rec-cal-grid text-center text-xs text-text-muted select-none">
+                      <span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span>
+                    </div>
+                    <div class="ui-rec-cal-grid">
+                      <template x-for="cell in recCalendarCells" :key="cell.ymd">
+                        <button
+                          type="button"
+                          class="ui-rec-cal-day"
+                          :data-selected="cell.isSelected"
+                          :class="cell.inMonth ? 'text-text-primary' : 'text-text-muted'"
+                          :disabled="cell.isFuture"
+                          @click="selectRecDate(cell.ymd)"
+                        >
+                          <span x-text="cell.dayNum"></span>
+                          <span
+                            class="ui-rec-cal-dot"
+                            :class="cell.hasFootage ? (cell.isSelected ? 'bg-surface' : 'bg-accent') : ''"
+                            :style="cell.hasFootage ? '' : 'opacity:0'"
+                          ></span>
+                        </button>
+                      </template>
+                    </div>
+                  </div>
                 </div>
 
-                <div class="ui-segmented">
-                  <button type="button" class="ui-segmented-btn" :data-active="!recLockedOnly" @click="recLockedOnly = false; loadRecordings()">All</button>
-                  <button type="button" class="ui-segmented-btn" :data-active="recLockedOnly" @click="recLockedOnly = true; loadRecordings()">Locked Only</button>
+                <button
+                  type="button"
+                  class="ui-btn-secondary ui-btn-compact"
+                  :disabled="recIsToday"
+                  @click="selectRecToday()"
+                >Today</button>
+
+                <!-- Searchable Active Camera Selector -->
+                <div class="relative">
+                  <button
+                    type="button"
+                    class="ui-btn-secondary ui-btn-compact tabular-nums"
+                    aria-haspopup="listbox"
+                    :aria-expanded="String(recCamMenuOpen)"
+                    @click="recCamMenuOpen = !recCamMenuOpen; recCamSearch = ''"
+                  >
+                    <span
+                      class="w-2 h-2 rounded-full shrink-0"
+                      :class="recActiveCoverage && recActiveCoverage.fault_count > 0 ? 'bg-status-warn' : 'bg-status-ok'"
+                    ></span>
+                    <span class="truncate max-w-[12rem]" x-text="recActiveCamera ? recActiveCamera.name : 'Select camera'"></span>
+                    <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+
+                  <div
+                    x-show="recCamMenuOpen"
+                    x-cloak
+                    @click.outside="recCamMenuOpen = false"
+                    class="ui-rec-popover ui-rec-popover-left space-y-2"
+                    style="width: 17.5rem;"
+                    role="listbox"
+                    aria-label="Choose active camera"
+                  >
+                    <input
+                      x-show="cameras.length > C.TIMELINE.SEARCH_CAM_THRESHOLD"
+                      type="search"
+                      class="ui-input"
+                      placeholder="Filter cameras..."
+                      aria-label="Filter cameras"
+                      x-model="recCamSearch"
+                    >
+                    <div class="overflow-y-auto divide-y divide-subtle" style="max-height: 15rem;">
+                      <template x-for="cam in recSearchedCameras" :key="cam.id">
+                        <button
+                          type="button"
+                          class="ui-view-menu-row w-full text-left"
+                          @click="switchRecActiveCamera(cam.id); recCamMenuOpen = false"
+                        >
+                          <div class="min-w-0">
+                            <div
+                              class="text-xs font-medium truncate"
+                              :class="cam.id === recActiveCameraId ? 'text-accent' : ''"
+                              x-text="cam.name"
+                            ></div>
+                            <div class="text-xs text-text-muted tabular-nums" x-text="recCameraDurationLabel(cam.id)"></div>
+                          </div>
+                          <span x-show="cam.id === recActiveCameraId" class="text-xs font-semibold text-accent shrink-0">Playing</span>
+                        </button>
+                      </template>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Multi-Camera Lane Selector (Scales cleanly 1 to 20+ cameras) -->
+                <div class="relative">
+                  <button
+                    type="button"
+                    class="ui-btn-secondary ui-btn-compact tabular-nums"
+                    aria-haspopup="dialog"
+                    :aria-expanded="String(recLanesMenuOpen)"
+                    @click="recLanesMenuOpen = !recLanesMenuOpen"
+                  >
+                    <span>Lanes</span>
+                    <span class="ui-tag" x-text="recVisibleLanesInfo.visible.length + '/' + cameras.length"></span>
+                    <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+
+                  <div
+                    x-show="recLanesMenuOpen"
+                    x-cloak
+                    @click.outside="recLanesMenuOpen = false"
+                    class="ui-rec-popover ui-rec-popover-left space-y-2.5"
+                    style="width: 19rem;"
+                    role="dialog"
+                    aria-label="Configure visible timeline lanes"
+                  >
+                    <div class="flex items-center justify-between text-xs">
+                      <span class="font-semibold">Timeline Lanes</span>
+                      <span class="text-text-muted">Active stays pinned</span>
+                    </div>
+                    <div class="grid grid-cols-2 gap-1.5">
+                      <button type="button" class="ui-preset-chip" :data-active="recLanesPref.preset === 'active_only'" @click="setRecLanePreset('active_only')">Active only</button>
+                      <button type="button" class="ui-preset-chip" :data-active="recLanesPref.preset === 'default'" @click="setRecLanePreset('default')">Default (Max 4)</button>
+                      <button type="button" class="ui-preset-chip" :data-active="recLanesPref.preset === 'with_footage'" @click="setRecLanePreset('with_footage')">With footage</button>
+                      <button type="button" class="ui-preset-chip" :data-active="recLanesPref.preset === 'all'" @click="setRecLanePreset('all')">Show all (compact)</button>
+                    </div>
+                    <div class="border-t border-subtle pt-2 space-y-1 overflow-y-auto" style="max-height: 12rem;">
+                      <template x-for="cam in cameras" :key="cam.id">
+                        <label class="ui-view-menu-row">
+                          <span class="flex items-center gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              class="w-4 h-4"
+                              :checked="cam.id === recActiveCameraId || isRecLaneSelected(cam.id)"
+                              :disabled="cam.id === recActiveCameraId"
+                              @change="toggleRecLaneCamera(cam.id)"
+                            >
+                            <span class="truncate text-xs" x-text="cam.name"></span>
+                          </span>
+                          <span class="text-xs text-text-muted tabular-nums shrink-0" x-text="cam.id === recActiveCameraId ? 'Pinned' : recCameraDurationLabel(cam.id)"></span>
+                        </label>
+                      </template>
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              <form class="flex items-center gap-1.5" @submit.prevent="jumpTimelineToInput()">
-                <input
-                  type="text"
-                  class="ui-input w-24 tabular-nums"
-                  placeholder="HH:MM"
-                  aria-label="Jump to time"
-                  x-model="recJumpTime"
-                >
-                <button type="submit" class="ui-btn-secondary shrink-0">Jump</button>
-              </form>
-            </div>
+              <!-- Right Header Controls: Filter Chips, Player|List Toggle, Refresh -->
+              <div class="flex flex-wrap items-center gap-2">
+                <div class="ui-segmented" role="group" aria-label="Filter recordings">
+                  <button type="button" class="ui-segmented-btn" :data-active="recFilterMode === 'all'" @click="setRecFilterMode('all')">All</button>
+                  <button type="button" class="ui-segmented-btn" :data-active="recFilterMode === 'locked'" @click="setRecFilterMode('locked')">Locked</button>
+                  <button type="button" class="ui-segmented-btn" :data-active="recFilterMode === 'issues'" @click="setRecFilterMode('issues')">Issues</button>
+                </div>
 
-            <!-- Synchronized Multi-Cam 24h / 6h / 1h Timeline -->
-            <div class="ui-panel p-4 space-y-3">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2 flex-wrap">
-                  <span class="text-xs font-semibold">Timeline</span>
-                  <div class="ui-segmented">
-                    <template x-for="zh in C.TIMELINE.ZOOM_HOURS" :key="zh">
+                <div class="ui-segmented" role="tablist" aria-label="Recordings view mode">
+                  <button type="button" role="tab" class="ui-segmented-btn" :data-active="recViewMode === 'player'" :aria-selected="String(recViewMode === 'player')" @click="setRecViewMode('player')">Player</button>
+                  <button type="button" role="tab" class="ui-segmented-btn" :data-active="recViewMode === 'list'" :aria-selected="String(recViewMode === 'list')" @click="setRecViewMode('list')">List</button>
+                </div>
+
+                <button type="button" class="ui-btn-ghost ui-btn-compact" aria-label="Refresh recordings" title="Refresh recordings" @click="loadRecordings(false)">
+                  <svg class="w-4 h-4" :class="recLoading ? 'animate-spin' : ''" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                </button>
+              </div>
+            </header>
+
+            <!-- Empty Camera Fleet State -->
+            <template x-if="cameras.length === 0">
+              <div class="ui-panel p-6 text-center space-y-1.5">
+                <p class="text-sm font-medium">No cameras configured yet</p>
+                <p class="text-xs text-text-secondary">Add a camera in Live view to start browsing recordings.</p>
+              </div>
+            </template>
+
+            <!-- PLAYER + TIMELINE WORKSPACE -->
+            <div x-show="cameras.length > 0 && recViewMode === 'player'" class="space-y-3">
+              <!-- Dual-<video> Preloaded Continuous 16:9 Stage (Guardrail G1) -->
+              <div id="nvr-rec-player-stage" class="ui-rec-player-stage">
+                <video
+                  id="nvr-rec-video-a"
+                  class="absolute inset-0 w-full h-full object-contain"
+                  playsinline
+                  preload="auto"
+                ></video>
+                <video
+                  id="nvr-rec-video-b"
+                  class="absolute inset-0 w-full h-full object-contain"
+                  playsinline
+                  preload="auto"
+                ></video>
+
+                <!-- Top-Left Overlay: Wall-Clock Time, Camera, Stream Quality, Lock Badge -->
+                <div class="ui-rec-overlay-tl flex flex-wrap items-center gap-2">
+                  <div class="ui-rec-player-pill tabular-nums">
+                    <span class="w-2 h-2 rounded-full shrink-0" :class="recPlayerSnap.playing ? 'bg-accent' : 'bg-text-muted'"></span>
+                    <span x-text="recPlayerOverlayLabel"></span>
+                    <template x-if="recPlayerSnap.activeClip">
+                      <span class="text-white/85" x-text="'· ' + (recPlayerSnap.activeClip.stream_type === 0 ? 'HD' : 'SD')"></span>
+                    </template>
+                  </div>
+                  <template x-if="recPlayerSnap.activeClip && recPlayerSnap.activeClip.is_locked">
+                    <span class="ui-tag ui-status-ok">Locked</span>
+                  </template>
+                </div>
+
+                <!-- Top-Right Auto-Dismiss Warning Pill when Skip Gaps Jumps a Fault Gap -->
+                <template x-if="recSkippedGapNotice">
+                  <div class="ui-rec-overlay-tr">
+                    <div class="ui-tag ui-status-warn px-3 py-1.5">
+                      <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                      <span x-text="recSkippedGapNotice"></span>
+                    </div>
+                  </div>
+                </template>
+
+                <!-- Buffering Spinner -->
+                <template x-if="recPlayerSnap.loading || recLoading">
+                  <div class="ui-rec-center-overlay pointer-events-none">
+                    <svg class="w-6 h-6 text-white animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+                  </div>
+                </template>
+
+                <!-- Held-at-Gap Overlay (when Skip Gaps is OFF) -->
+                <template x-if="!recLoading && recPlayerSnap.waitingAtGap">
+                  <div class="ui-rec-center-overlay">
+                    <div class="text-sm font-semibold text-white" x-text="recPlayerSnap.waitingAtGap.label + ' (' + recFormatDurationHuman(recPlayerSnap.waitingAtGap.durationSec) + ')'"></div>
+                    <p class="text-xs text-white/85">Skip Gaps is off. Jump across this gap to continue playback.</p>
+                    <button type="button" class="ui-btn-primary" @click="jumpOverHeldGap()">Jump to Next Footage</button>
+                  </div>
+                </template>
+
+                <!-- Empty Day / No Clips Overlay -->
+                <template x-if="!recLoading && recIndexClips.length === 0">
+                  <div class="ui-rec-center-overlay">
+                    <div class="text-sm font-semibold text-white">No recorded footage for this day</div>
+                    <p class="text-xs text-white/85">Pick another highlighted day on the calendar or watch the live stream.</p>
+                    <button type="button" class="ui-rec-live-btn" @click="openActiveCameraLive()">
+                      <span class="w-2 h-2 rounded-full bg-status-error"></span>
+                      <span>Watch Live</span>
+                    </button>
+                  </div>
+                </template>
+              </div>
+
+              <!-- Transport Bar -->
+              <div class="ui-rec-transport" role="toolbar" aria-label="Playback transport">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button type="button" class="ui-btn-secondary ui-btn-compact tabular-nums" title="Back 10s" @click="recStepSeconds(-C.RECORDINGS_PLAYER.SKIP_BUTTON_SEC)">-10s</button>
+                  <button
+                    type="button"
+                    class="ui-btn-primary ui-btn-compact gap-1.5"
+                    title="Play or Pause (Space)"
+                    :aria-label="recPlayerSnap.playing ? 'Pause' : 'Play'"
+                    :disabled="recIndexClips.length === 0"
+                    @click="toggleRecPlay()"
+                  >
+                    <svg x-show="!recPlayerSnap.playing" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                    <svg x-show="recPlayerSnap.playing" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                    <span x-text="recPlayerSnap.playing ? 'Pause' : 'Play'"></span>
+                  </button>
+                  <button type="button" class="ui-btn-secondary ui-btn-compact tabular-nums" title="Forward 10s" @click="recStepSeconds(C.RECORDINGS_PLAYER.SKIP_BUTTON_SEC)">+10s</button>
+
+                  <button type="button" class="ui-btn-ghost ui-btn-compact" title="Previous clip" :disabled="recIndexClips.length === 0" @click="recStepClip(-1)">Prev</button>
+                  <button type="button" class="ui-btn-ghost ui-btn-compact" title="Next clip" :disabled="recIndexClips.length === 0" @click="recStepClip(1)">Next</button>
+                  <button
+                    type="button"
+                    class="ui-btn-ghost ui-btn-compact text-status-warn"
+                    :title="recFilterMode === 'locked' ? 'Next locked clip (E)' : 'Next fault or gap (E)'"
+                    @click="recJumpTarget(1)"
+                    x-text="recFilterMode === 'locked' ? 'Next locked' : 'Next issue'"
+                  ></button>
+
+                  <!-- Speed Selector -->
+                  <div class="ui-segmented" role="group" aria-label="Playback speed">
+                    <template x-for="sp in C.RECORDINGS_PLAYER.SPEEDS" :key="sp">
                       <button
                         type="button"
                         class="ui-segmented-btn tabular-nums"
-                        :data-active="recZoomHours === zh"
-                        @click="setRecZoom(zh)"
-                        x-text="zh + 'h'"
+                        :data-active="recPlayerSnap.playbackRate === sp"
+                        @click="setRecPlaybackRate(sp)"
+                        x-text="sp + 'x'"
                       ></button>
                     </template>
                   </div>
-                </div>
-                <div class="text-xs text-text-secondary tabular-nums truncate min-w-0">
-                  <template x-if="recScrubTooltip">
-                    <span x-text="recScrubTooltip.cameraName + ' · ' + recScrubTooltip.timeLabel + ' · ' + recScrubTooltip.detail"></span>
-                  </template>
-                  <template x-if="!recScrubTooltip">
-                    <span>Hover or tap any lane to scrub and play</span>
-                  </template>
-                </div>
-              </div>
 
-              <!-- Ruler Ticks -->
-              <div class="relative h-4 text-xs text-text-muted tabular-nums select-none">
-                <template x-for="(tk, idx) in recTimelineTicks" :key="idx">
-                  <span
-                    class="absolute -translate-x-1/2"
-                    :class="idx === 0 ? 'translate-x-0' : (idx === recTimelineTicks.length - 1 ? '-translate-x-full' : '')"
-                    :style="'left:' + tk.leftPct + '%'"
-                    x-text="tk.label"
-                  ></span>
-                </template>
-              </div>
-
-              <!-- Camera Swimlanes -->
-              <div class="space-y-2.5">
-                <template x-for="cam in recTimelineCameras" :key="cam.id">
-                  <div class="space-y-1">
-                    <div class="flex items-center justify-between text-xs gap-2">
-                      <span class="font-medium truncate min-w-0" x-text="cam.name"></span>
-                      <span class="text-text-muted tabular-nums shrink-0" x-text="timelineBlocksForCamera(cam.id).length + ' segments'"></span>
-                    </div>
-                    <div
-                      class="ui-timeline-track"
-                      @pointermove="scrubTimeline(cam, $event)"
-                      @click="clickTimeline(cam, $event)"
+                  <!-- Volume & Mute (Synced across A<->B swaps - Guardrail G1) -->
+                  <div class="inline-flex items-center gap-1.5 px-1">
+                    <button
+                      type="button"
+                      class="ui-btn-ghost ui-btn-compact"
+                      :aria-label="recPlayerSnap.muted ? 'Unmute' : 'Mute'"
+                      :aria-pressed="String(!recPlayerSnap.muted)"
+                      title="Mute / Unmute (M)"
+                      @click="toggleRecMute()"
                     >
-                      <template x-for="gap in timelineGapsForCamera(cam.id)" :key="gap.key">
-                        <span
-                          class="absolute"
-                          :class="gap.expected ? 'top-0 bottom-0 bg-text-muted/40 opacity-25' : 'bottom-0 h-1 bg-status-warn'"
-                          :style="'left:' + gap.leftPct + '%;width:' + gap.widthPct + '%'"
-                          :title="gap.label"
-                        ></span>
-                      </template>
-                      <template x-for="blk in timelineBlocksForCamera(cam.id)" :key="blk.id">
-                        <span
-                          class="absolute top-0 bottom-0"
-                          :class="blk.kind === 'hd' ? 'bg-accent' : 'bg-accent/60'"
-                          :style="'left:' + blk.leftPct + '%;width:' + blk.widthPct + '%'"
-                        ></span>
-                      </template>
-                      <template x-for="ev in timelineEventsForCamera(cam.id)" :key="ev.id">
-                        <span
-                          class="absolute top-0 bottom-0 w-1"
-                          :class="ev.kind === 'expected' ? 'bg-text-muted' : (ev.kind === 'paused' ? 'bg-status-warn' : 'bg-status-error')"
-                          :style="'left:' + ev.leftPct + '%'"
-                          :title="ev.label + (ev.event.detail ? ': ' + ev.event.detail : '')"
-                        ></span>
+                      <svg x-show="recPlayerSnap.muted" class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
+                      <svg x-show="!recPlayerSnap.muted" class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+                    </button>
+                    <input
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      aria-label="Volume"
+                      class="hidden sm:inline-flex ui-rec-vol-slider"
+                      :value="recPlayerSnap.muted ? 0 : recPlayerSnap.volume"
+                      @input="setRecVolume($event.target.value)"
+                    >
+                  </div>
+                </div>
+
+                <!-- Right Transport Utilities -->
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <label class="inline-flex items-center gap-1.5 text-xs text-text-secondary px-1.5 select-none">
+                    <input type="checkbox" class="w-4 h-4" :checked="recPlayerSnap.skipGaps" @change="toggleRecSkipGaps()">
+                    <span>Skip Gaps</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    class="ui-btn-secondary ui-btn-compact"
+                    :class="recRange.active ? 'text-accent' : ''"
+                    :aria-pressed="String(recRange.active)"
+                    :disabled="recIndexClips.length === 0"
+                    @click="toggleRecRangeSelect()"
+                    x-text="recRange.active ? 'Clear Range' : 'Select Range'"
+                  ></button>
+
+                  <button
+                    type="button"
+                    class="ui-btn-secondary ui-btn-compact"
+                    title="Snapshot decoded frame (S)"
+                    :disabled="!recPlayerSnap.activeClip"
+                    @click="captureRecSnapshot()"
+                  >Snapshot</button>
+
+                  <button
+                    type="button"
+                    class="ui-btn-secondary ui-btn-compact"
+                    :aria-pressed="String(recPlayerSnap.compatH264)"
+                    @click="toggleRecCompatH264()"
+                    x-text="recPlayerSnap.compatH264 ? 'H.264 Compat: ON' : 'H.264 Compat'"
+                  ></button>
+
+                  <button
+                    type="button"
+                    class="ui-btn-ghost ui-btn-compact"
+                    aria-label="Fullscreen player"
+                    title="Fullscreen"
+                    @click="toggleRecFullscreen()"
+                  >
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="ui-rec-live-btn"
+                    title="Jump to Live View for this camera"
+                    @click="openActiveCameraLive()"
+                  >
+                    <span class="w-2 h-2 rounded-full bg-status-error"></span>
+                    <span>LIVE</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Multi-Camera DPR-Aware Canvas Timeline -->
+              <div class="ui-rec-timeline-shell p-3 space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <div class="ui-segmented" role="group" aria-label="Timeline zoom">
+                      <template x-for="zm in C.TIMELINE.ZOOM_PRESETS_MIN" :key="zm">
+                        <button
+                          type="button"
+                          class="ui-segmented-btn tabular-nums"
+                          :data-active="recZoomMin === zm"
+                          @click="setRecZoomMin(zm)"
+                          x-text="C.TIMELINE.ZOOM_LABELS[String(zm)]"
+                        ></button>
                       </template>
                     </div>
+                    <div class="inline-flex items-center gap-1">
+                      <button type="button" class="ui-btn-ghost ui-btn-compact" aria-label="Zoom out" title="Zoom out (-)" @click="stepRecZoom(1)">-</button>
+                      <button type="button" class="ui-btn-ghost ui-btn-compact" aria-label="Zoom in" title="Zoom in (+)" @click="stepRecZoom(-1)">+</button>
+                    </div>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-xs text-text-secondary tabular-nums" x-text="recTimelineSummaryLabel"></span>
+
+                    <!-- Mobile Quick Time Jumper -->
+                    <div class="relative">
+                      <button
+                        type="button"
+                        class="ui-btn-secondary ui-btn-compact tabular-nums"
+                        aria-haspopup="dialog"
+                        :aria-expanded="String(recJumpOpen)"
+                        @click="recJumpOpen = !recJumpOpen"
+                      >Jump HH:MM</button>
+                      <form
+                        x-show="recJumpOpen"
+                        x-cloak
+                        @click.outside="recJumpOpen = false"
+                        @submit.prevent="submitRecJumpTime()"
+                        class="ui-rec-popover ui-rec-popover-right flex items-center gap-1.5"
+                        style="width: 12.5rem;"
+                      >
+                        <input
+                          type="text"
+                          class="ui-input tabular-nums"
+                          placeholder="HH:MM"
+                          aria-label="Jump to local time"
+                          x-model="recJumpInput"
+                        >
+                        <button type="submit" class="ui-btn-primary ui-btn-compact shrink-0">Go</button>
+                      </form>
+                    </div>
+
+                    <!-- On-Demand Legend Popover -->
+                    <div class="relative">
+                      <button
+                        type="button"
+                        class="ui-btn-ghost ui-btn-compact"
+                        aria-label="Timeline legend"
+                        title="Timeline legend"
+                        :aria-expanded="String(recLegendOpen)"
+                        @click="recLegendOpen = !recLegendOpen"
+                      >?</button>
+                      <div
+                        x-show="recLegendOpen"
+                        x-cloak
+                        @click.outside="recLegendOpen = false"
+                        class="ui-rec-popover ui-rec-popover-right space-y-1.5 text-xs"
+                        style="width: 14.5rem;"
+                      >
+                        <div class="font-semibold">Timeline Key</div>
+                        <div class="flex items-center gap-2"><span class="ui-rec-swatch-box bg-accent"></span><span>Recorded video</span></div>
+                        <div class="flex items-center gap-2"><span class="ui-rec-swatch-box bg-status-ok"></span><span>Locked (pinned)</span></div>
+                        <div class="flex items-center gap-2"><span class="ui-rec-swatch-box bg-inset border border-default"></span><span>Expected idle</span></div>
+                        <div class="flex items-center gap-2"><span class="ui-rec-swatch-box bg-status-warn"></span><span>Hatched: Fault / gap</span></div>
+                        <div class="flex items-center gap-2"><span class="ui-rec-swatch-box bg-status-error"></span><span>Hatched tail: Recording now</span></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Ruler Ticks + Accessible ARIA Slider Handle -->
+                <div class="flex items-center">
+                  <div class="hidden sm:block shrink-0" style="width: 9.5rem;"></div>
+                  <div class="relative flex-1 min-w-0 h-4 text-xs text-text-muted tabular-nums select-none">
+                    <template x-for="(tk, idx) in recTimelineTicks" :key="idx">
+                      <span
+                        class="absolute -translate-x-1/2"
+                        :class="idx === 0 ? 'translate-x-0' : (idx === recTimelineTicks.length - 1 ? '-translate-x-full' : '')"
+                        :style="'left:' + tk.leftPct + '%'"
+                        x-text="tk.label"
+                      ></span>
+                    </template>
+                  </div>
+                </div>
+
+                <!-- Scrollable Camera Lanes (Sticky Active Lane + Dimmed Comparison Lanes) -->
+                <div
+                  id="nvr-rec-timeline-slider"
+                  class="ui-rec-lanes-scroll ui-timeline-track border border-subtle rounded-lg"
+                  style="height: auto;"
+                  tabindex="0"
+                  role="slider"
+                  aria-label="Recording timeline playhead"
+                  :aria-valuemin="recDaySpanMs.dayStartMs"
+                  :aria-valuemax="recDaySpanMs.dayEndMs"
+                  :aria-valuenow="Math.round(recEffectivePlayheadMs || recDaySpanMs.dayStartMs)"
+                  :aria-valuetext="recPlayerOverlayLabel"
+                  @wheel.prevent="onRecTimelineWheel($event)"
+                >
+                  <template x-for="laneCam in recVisibleLanesInfo.visible" :key="laneCam.id">
+                    <div
+                      class="ui-rec-lane-row"
+                      :data-active="laneCam.id === recActiveCameraId"
+                      :data-compact="recVisibleLanesInfo.isCompact"
+                      @click="onRecLaneRowClick(laneCam.id, $event)"
+                    >
+                      <div class="ui-rec-lane-gutter">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                          <span class="text-xs font-semibold truncate" :class="laneCam.id === recActiveCameraId ? 'text-text-primary' : 'text-text-secondary'" x-text="laneCam.name"></span>
+                        </div>
+                        <span class="text-xs text-text-muted tabular-nums shrink-0" x-text="recCameraDurationLabel(laneCam.id)"></span>
+                      </div>
+                      <div class="ui-rec-lane-track relative" :data-rec-lane="laneCam.id">
+                        <canvas class="block w-full h-full" :data-rec-canvas="laneCam.id"></canvas>
+                        <template x-if="laneCam.id === recActiveCameraId && recHoverInfo">
+                          <div class="ui-rec-hover-card text-xs tabular-nums" :style="'left:' + recHoverInfo.leftPx + 'px'">
+                            <span class="font-semibold" x-text="recHoverInfo.timeLabel"></span>
+                            <span class="text-text-secondary" x-text="' · ' + recHoverInfo.detail"></span>
+                          </div>
+                        </template>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+
+                <!-- Hidden Cameras Summary Strip (when 5-20+ cameras are filtered) -->
+                <template x-if="recVisibleLanesInfo.hiddenCount > 0">
+                  <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary pt-1">
+                    <span x-text="recVisibleLanesInfo.hiddenCount + ' hidden camera(s) · ' + recVisibleLanesInfo.hiddenWithFootageCount + ' with footage today'"></span>
+                    <button type="button" class="ui-link-btn" @click="setRecLanePreset('all')">Show all lanes</button>
                   </div>
                 </template>
               </div>
 
-              <!-- Legend -->
-              <div class="flex flex-wrap items-center gap-4 pt-1 border-t border-subtle text-xs text-text-secondary">
-                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-accent/60"></span>SD Recorded</span>
-                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-accent"></span>HD Recorded</span>
-                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-text-muted/40"></span>Expected Idle</span>
-                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-status-warn"></span>Paused / Unexpected Gap</span>
-                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-status-error"></span>Offline / Missed</span>
-              </div>
-            </div>
-
-            <!-- Empty / Loading State -->
-            <template x-if="recLoading">
-              <div class="ui-panel p-6 text-center text-xs text-text-secondary">Loading recordings...</div>
-            </template>
-
-            <template x-if="!recLoading && recClips.length === 0">
-              <div class="ui-panel p-6 text-center space-y-1.5">
-                <p class="text-sm font-medium">No recordings found for this date</p>
-                <p class="text-xs text-text-secondary">Switch date or camera filter, or verify USB storage recording is active.</p>
-              </div>
-            </template>
-
-            <!-- Desktop Clip Table (>= md) -->
-            <div x-show="!recLoading && recClips.length > 0" class="hidden md:block ui-panel overflow-hidden">
-              <div class="overflow-x-auto">
-                <table class="w-full text-left text-xs">
-                  <thead class="bg-inset border-b border-subtle text-text-secondary">
-                    <tr>
-                      <th class="px-3 py-2.5 w-10">
-                        <input type="checkbox" class="w-4 h-4" aria-label="Select all clips" :checked="recAllSelected" @change="toggleSelectAllClips()">
-                      </th>
-                      <th class="px-3 py-2.5 font-semibold">Camera</th>
-                      <th class="px-3 py-2.5 font-semibold">Local Start - End</th>
-                      <th class="px-3 py-2.5 font-semibold">Stream</th>
-                      <th class="px-3 py-2.5 font-semibold">Duration</th>
-                      <th class="px-3 py-2.5 font-semibold">Size</th>
-                      <th class="px-3 py-2.5 font-semibold">Status</th>
-                      <th class="px-3 py-2.5 font-semibold text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-subtle">
-                    <template x-for="clip in recClips" :key="clip.id">
-                      <tr class="hover:bg-inset/60 transition-colors">
-                        <td class="px-3 py-2">
-                          <input type="checkbox" class="w-4 h-4" :aria-label="'Select clip ' + clip.id" :checked="isClipSelected(clip.id)" @change="toggleSelectClip(clip.id)">
-                        </td>
-                        <td class="px-3 py-2 font-medium max-w-[12rem] truncate" x-text="cameraNameById(clip.camera_id)"></td>
-                        <td class="px-3 py-2 tabular-nums whitespace-nowrap" x-text="formatLocalTime(clip.start_utc) + ' – ' + formatLocalTime(clip.end_utc)"></td>
-                        <td class="px-3 py-2">
-                          <span class="ui-tag" x-text="(clip.stream_type === 0 ? 'HD' : 'SD') + ' ' + clip.codec.toUpperCase()"></span>
-                        </td>
-                        <td class="px-3 py-2 tabular-nums" x-text="formatDuration(clip.duration_sec)"></td>
-                        <td class="px-3 py-2 tabular-nums" x-text="formatBytes(clip.size_bytes)"></td>
-                        <td class="px-3 py-2">
-                          <span x-show="clip.is_locked" class="ui-tag ui-status-warn">Locked</span>
-                          <span x-show="!clip.is_locked" class="text-text-muted">—</span>
-                        </td>
-                        <td class="px-3 py-2 text-right whitespace-nowrap">
-                          <div class="inline-flex items-center gap-1">
-                            <button type="button" class="ui-btn-secondary" @click="openVodPlayer(clip)">Play</button>
-                            <template x-if="isAdmin">
-                              <button type="button" class="ui-btn-ghost" :title="clip.is_locked ? 'Unlock' : 'Lock'" @click="toggleClipLock(clip)" x-text="clip.is_locked ? 'Unlock' : 'Lock'"></button>
-                            </template>
-                            <button type="button" class="ui-btn-ghost" title="Download MP4" aria-label="Download MP4" @click="downloadSingleClip(clip)">
-                              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                            </button>
-                            <template x-if="isAdmin">
-                              <button type="button" class="ui-btn-ghost" :disabled="clip.is_locked" title="Delete clip" aria-label="Delete clip" @click="deleteClip(clip)">
-                                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-                              </button>
-                            </template>
-                          </div>
-                        </td>
-                      </tr>
+              <!-- Discoverable Sticky Range Action Bar (Guardrail G4) -->
+              <template x-if="recRange.active">
+                <div class="ui-rec-range-bar">
+                  <div class="min-w-0 space-y-0.5">
+                    <div class="text-xs font-semibold tabular-nums" x-text="recRangeSummaryTitle"></div>
+                    <div class="text-xs text-text-secondary tabular-nums" x-text="recRangeSummarySubtitle"></div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      class="ui-btn-primary ui-btn-compact"
+                      aria-label="Export Time Range"
+                      title="Export Time Range"
+                      :disabled="recRangeSnapped.clipCount === 0"
+                      @click="exportRecRangeMp4()"
+                    >Export MP4</button>
+                    <template x-if="isAdmin">
+                      <button
+                        type="button"
+                        class="ui-btn-secondary ui-btn-compact"
+                        :disabled="recRangeSnapped.clipCount === 0"
+                        @click="lockRecRange(true)"
+                      >Lock</button>
                     </template>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <!-- Mobile Clip Cards (< md) -->
-            <div x-show="!recLoading && recClips.length > 0" class="md:hidden ui-list-group">
-              <template x-for="clip in recClips" :key="clip.id">
-                <div class="ui-row items-start">
-                  <label class="min-w-[2.75rem] min-h-[2.75rem] flex items-center justify-center shrink-0">
-                    <input type="checkbox" class="w-4 h-4" :checked="isClipSelected(clip.id)" @change="toggleSelectClip(clip.id)">
-                  </label>
-                  <div class="min-w-0 flex-1 space-y-1">
-                    <div class="flex items-center justify-between gap-2">
-                      <span class="text-xs font-semibold truncate" x-text="cameraNameById(clip.camera_id)"></span>
-                      <span class="text-xs text-text-secondary tabular-nums shrink-0" x-text="formatBytes(clip.size_bytes)"></span>
-                    </div>
-                    <div class="text-xs text-text-secondary tabular-nums" x-text="formatLocalTime(clip.start_utc) + ' – ' + formatLocalTime(clip.end_utc) + ' · ' + formatDuration(clip.duration_sec)"></div>
-                    <div class="flex flex-wrap items-center gap-1.5 pt-1">
-                      <span class="ui-tag" x-text="clip.stream_type === 0 ? 'HD' : 'SD'"></span>
-                      <span x-show="clip.is_locked" class="ui-tag ui-status-warn">Locked</span>
-                      <button type="button" class="ui-btn-secondary ml-auto" @click="openVodPlayer(clip)">Play</button>
-                    </div>
+                    <template x-if="isAdmin">
+                      <button
+                        type="button"
+                        class="ui-btn-secondary ui-btn-compact"
+                        :disabled="recRangeSnapped.lockedCount === 0"
+                        @click="lockRecRange(false)"
+                      >Unlock</button>
+                    </template>
+                    <template x-if="isAdmin">
+                      <button
+                        type="button"
+                        class="ui-btn-danger ui-btn-compact"
+                        :disabled="recRangeSnapped.clipCount === 0"
+                        @click="openRangeDeleteConfirm(recRangeSnapped.startUtc, recRangeSnapped.endUtc)"
+                      >Delete</button>
+                    </template>
+                    <button type="button" class="ui-btn-ghost ui-btn-compact" @click="clearRecRangeSelection()">Cancel</button>
                   </div>
                 </div>
               </template>
             </div>
 
-            <!-- Sticky Multi-Select Action Bar -->
-            <template x-if="recSelectedIds.length > 0">
-              <div class="fixed left-3 right-3 md:left-[240px] md:right-8 bottom-16 md:bottom-6 z-30 ui-panel px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-default">
-                <span class="text-xs font-semibold tabular-nums" x-text="recSelectedIds.length + ' selected (' + formatBytes(recSelectedBytes) + ')'"></span>
-                <div class="flex items-center gap-2 flex-wrap">
-                  <button type="button" class="ui-btn-primary" @click="downloadSelectedZip()">Download ZIP</button>
-                  <button type="button" class="ui-btn-secondary" @click="openRangeExportModal()">Export Range</button>
-                  <template x-if="isAdmin">
-                    <button type="button" class="ui-btn-secondary" @click="lockSelectedClips(true)">Lock</button>
-                  </template>
-                  <template x-if="isAdmin">
-                    <button type="button" class="ui-btn-danger" @click="deleteSelectedClips()">Delete</button>
-                  </template>
+            <!-- SECONDARY LIST TAB (Aggregate Totals, Paged Table & Bulk Download ZIP) -->
+            <div x-show="cameras.length > 0 && recViewMode === 'list'" class="space-y-3">
+              <!-- SQL Aggregate Totals Header (Never Truncated) -->
+              <div class="ui-panel px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div class="flex flex-wrap items-center gap-2 tabular-nums">
+                  <span class="font-semibold" x-text="recActiveCamera ? recActiveCamera.name : ''"></span>
+                  <span class="ui-tag" x-text="recIndexTotals.clip_count + ' clips'"></span>
+                  <span class="ui-tag" x-text="recFormatDurationHuman(recIndexTotals.total_duration_sec)"></span>
+                  <span class="ui-tag" x-text="formatBytes(recIndexTotals.total_bytes)"></span>
+                </div>
+                <div class="flex items-center gap-2 tabular-nums">
+                  <span class="text-text-muted" x-text="'Page ' + recListPage + ' of ' + recListTotalPages"></span>
+                  <button type="button" class="ui-btn-secondary ui-btn-compact" :disabled="recListPage <= 1" @click="setRecListPage(recListPage - 1)">Previous</button>
+                  <button type="button" class="ui-btn-secondary ui-btn-compact" :disabled="recListPage >= recListTotalPages" @click="setRecListPage(recListPage + 1)">Next</button>
                 </div>
               </div>
-            </template>
+
+              <template x-if="!recLoading && recListClips.length === 0">
+                <div class="ui-panel p-6 text-center text-xs text-text-secondary">
+                  No clips match this camera, date, and filter.
+                </div>
+              </template>
+
+              <!-- Desktop Clip Table (>= md) -->
+              <div x-show="!recLoading && recListClips.length > 0" class="hidden md:block ui-panel overflow-hidden">
+                <div class="overflow-x-auto">
+                  <table class="w-full text-left text-xs">
+                    <thead class="bg-inset border-b border-subtle text-text-secondary">
+                      <tr>
+                        <th class="px-3 py-2.5 w-10">
+                          <input type="checkbox" class="w-4 h-4" aria-label="Select all clips on page" :checked="recAllSelected" @change="toggleSelectAllClips()">
+                        </th>
+                        <th class="px-3 py-2.5 font-semibold">Local Time</th>
+                        <th class="px-3 py-2.5 font-semibold">Duration</th>
+                        <th class="px-3 py-2.5 font-semibold">Size</th>
+                        <th class="px-3 py-2.5 font-semibold">Stream</th>
+                        <th class="px-3 py-2.5 font-semibold text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-subtle">
+                      <template x-for="clip in recListClips" :key="clip.id">
+                        <tr class="hover:bg-inset/60 transition-colors">
+                          <td class="px-3 py-2">
+                            <input type="checkbox" class="w-4 h-4" :aria-label="'Select clip ' + clip.id" :checked="isClipSelected(clip.id)" @change="toggleSelectClip(clip.id)">
+                          </td>
+                          <td class="px-3 py-2 tabular-nums whitespace-nowrap">
+                            <div class="inline-flex items-center gap-1.5">
+                              <span x-text="formatLocalTime(clip.trimmed_start_utc || clip.start_utc) + ' - ' + formatLocalTime(clip.trimmed_end_utc || clip.end_utc)"></span>
+                              <span x-show="clip.is_locked" class="ui-tag ui-status-ok">Locked</span>
+                            </div>
+                          </td>
+                          <td class="px-3 py-2 tabular-nums" x-text="formatDuration(clip.trimmed_duration_sec || clip.duration_sec)"></td>
+                          <td class="px-3 py-2 tabular-nums" x-text="formatBytes(clip.size_bytes)"></td>
+                          <td class="px-3 py-2">
+                            <span class="ui-tag" x-text="(clip.stream_type === 0 ? 'HD' : 'SD') + ' ' + clip.codec.toUpperCase()"></span>
+                          </td>
+                          <td class="px-3 py-2 text-right whitespace-nowrap">
+                            <div class="inline-flex items-center gap-1">
+                              <button type="button" class="ui-btn-secondary ui-btn-compact" @click="watchClipFromList(clip)">Watch</button>
+                              <template x-if="isAdmin">
+                                <button type="button" class="ui-btn-ghost ui-btn-compact" @click="toggleClipLock(clip)" x-text="clip.is_locked ? 'Unlock' : 'Lock'"></button>
+                              </template>
+                              <button type="button" class="ui-btn-ghost ui-btn-compact" title="Download MP4" aria-label="Download MP4" @click="downloadSingleClip(clip)">
+                                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                              </button>
+                              <template x-if="isAdmin">
+                                <button type="button" class="ui-btn-ghost ui-btn-compact" :disabled="clip.is_locked" title="Delete clip" aria-label="Delete clip" @click="deleteClip(clip)">
+                                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                                </button>
+                              </template>
+                            </div>
+                          </td>
+                        </tr>
+                      </template>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Mobile Clip Cards (< md) -->
+              <div x-show="!recLoading && recListClips.length > 0" class="md:hidden ui-list-group">
+                <template x-for="clip in recListClips" :key="clip.id">
+                  <div class="ui-row items-start">
+                    <label class="min-w-[2.75rem] min-h-[2.75rem] flex items-center justify-center shrink-0">
+                      <input type="checkbox" class="w-4 h-4" :checked="isClipSelected(clip.id)" @change="toggleSelectClip(clip.id)">
+                    </label>
+                    <div class="min-w-0 flex-1 space-y-1">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-semibold tabular-nums" x-text="formatLocalTime(clip.trimmed_start_utc || clip.start_utc) + ' - ' + formatLocalTime(clip.trimmed_end_utc || clip.end_utc)"></span>
+                        <span class="text-xs text-text-secondary tabular-nums shrink-0" x-text="formatBytes(clip.size_bytes)"></span>
+                      </div>
+                      <div class="flex flex-wrap items-center gap-1.5 pt-1">
+                        <span class="ui-tag" x-text="(clip.stream_type === 0 ? 'HD' : 'SD') + ' · ' + formatDuration(clip.trimmed_duration_sec || clip.duration_sec)"></span>
+                        <span x-show="clip.is_locked" class="ui-tag ui-status-ok">Locked</span>
+                        <button type="button" class="ui-btn-secondary ui-btn-compact ml-auto" @click="watchClipFromList(clip)">Watch</button>
+                      </div>
+                    </div>
+                  </div>
+                </template>
+              </div>
+
+              <!-- Sticky Multi-Select Bulk Action Bar (Preserves Download ZIP - Guardrail G4) -->
+              <template x-if="recSelectedIds.length > 0">
+                <div class="fixed left-3 right-3 md:left-[240px] md:right-8 bottom-16 md:bottom-6 z-30 ui-panel px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-default">
+                  <span class="text-xs font-semibold tabular-nums" x-text="recSelectedIds.length + ' selected (' + formatBytes(recSelectedBytes) + ')'"></span>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <button type="button" class="ui-btn-primary" @click="downloadSelectedZip()">Download ZIP</button>
+                    <template x-if="isAdmin">
+                      <button type="button" class="ui-btn-secondary" @click="lockSelectedClips(true)">Lock</button>
+                    </template>
+                    <template x-if="isAdmin">
+                      <button type="button" class="ui-btn-secondary" @click="lockSelectedClips(false)">Unlock</button>
+                    </template>
+                    <template x-if="isAdmin">
+                      <button type="button" class="ui-btn-danger" @click="deleteSelectedClips()">Delete</button>
+                    </template>
+                  </div>
+                </div>
+              </template>
+            </div>
           </section>
 
           <!-- ============================================================== -->
@@ -1678,109 +2149,51 @@
   </template>
 
   <!-- ====================================================================== -->
-  <!-- INLINE VOD PLAYER SHEET (.ui-sheet, AUTO-ADVANCE ON BY DEFAULT)        -->
+  <!-- ADMIN RANGE DELETE CONFIRMATION SHEET (SKIPS LOCKED CLIPS - G4)        -->
   <!-- ====================================================================== -->
-  <template x-if="vodOpen && vodClip">
-    <div class="ui-modal-backdrop" @click.self="closeVodPlayer()">
-      <div class="ui-modal-panel ui-modal-lg">
-        <div class="md:hidden py-2 flex justify-center"><span class="w-9 h-1 rounded-full bg-text-muted/40"></span></div>
-        <div class="px-5 py-3 border-b border-subtle flex items-center justify-between gap-2">
-          <div class="min-w-0">
-            <h2 class="text-sm font-semibold truncate" x-text="cameraNameById(vodClip.camera_id)"></h2>
-            <p class="text-xs text-text-secondary tabular-nums truncate" x-text="formatLocalTime(vodClip.start_utc) + ' – ' + formatLocalTime(vodClip.end_utc) + ' · ' + formatBytes(vodClip.size_bytes)"></p>
-          </div>
-          <button type="button" class="ui-btn-ghost shrink-0" aria-label="Close player" @click="closeVodPlayer()">
-            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
-          </button>
-        </div>
-
-        <div class="bg-black w-full aspect-video">
-          <video
-            id="nvr-vod-video"
-            class="w-full h-full object-contain"
-            controls
-            playsinline
-            @ended="onVodEnded()"
-          ></video>
-        </div>
-
-        <div class="px-4 py-3 border-t border-subtle bg-surface pb-safe-modal flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-2">
-            <button type="button" class="ui-btn-secondary" @click="stepVodClip(-1)">Prev</button>
-            <button type="button" class="ui-btn-secondary" @click="stepVodClip(1)">Next</button>
-            <div class="ui-segmented">
-              <template x-for="sp in C.VOD.SPEEDS" :key="sp">
-                <button
-                  type="button"
-                  class="ui-segmented-btn tabular-nums"
-                  :data-active="vodSpeed === sp"
-                  @click="setVodSpeed(sp)"
-                  x-text="sp + 'x'"
-                ></button>
-              </template>
-            </div>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-2">
-            <label class="inline-flex items-center gap-2 text-xs text-text-secondary min-h-[2.75rem] px-1">
-              <input type="checkbox" class="w-4 h-4" :checked="vodAutoPlayNext" @change="toggleVodAutoPlayNext()">
-              <span>Auto-Play Next Clip</span>
-            </label>
-            <button type="button" class="ui-btn-secondary" @click="toggleVodCompatH264()" x-text="vodCompatH264 ? 'H.264 Compat: ON' : 'H.264 Compat'"></button>
-            <template x-if="isAdmin">
-              <button type="button" class="ui-btn-secondary" @click="toggleClipLock(vodClip)" x-text="vodClip.is_locked ? 'Unlock' : 'Lock'"></button>
-            </template>
-            <button type="button" class="ui-btn-primary" @click="downloadSingleClip(vodClip)">Download MP4</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  </template>
-
-  <!-- ====================================================================== -->
-  <!-- TIME-RANGE CONTINUOUS MP4 EXPORT SHEET (.ui-sheet)                     -->
-  <!-- ====================================================================== -->
-  <template x-if="rangeModalOpen">
-    <div class="ui-modal-backdrop" @click.self="rangeModalOpen = false">
-      <form @submit.prevent="submitRangeExport()" class="ui-modal-panel ui-modal-sm">
-        <div class="md:hidden py-2 flex justify-center"><span class="w-9 h-1 rounded-full bg-text-muted/40"></span></div>
+  <template x-if="recDeleteModal.open">
+    <div class="ui-modal-backdrop" @click.self="closeRangeDeleteConfirm()">
+      <div class="ui-modal-panel ui-modal-sm" role="dialog" aria-modal="true" aria-label="Confirm Range Delete">
         <div class="px-5 py-3.5 border-b border-subtle flex items-center justify-between">
           <div>
-            <h2 class="text-sm font-semibold">Export Continuous MP4</h2>
-            <p class="text-xs text-text-secondary">Lossless FFmpeg stream-copy concatenation for <span class="tabular-nums" x-text="recDate"></span></p>
+            <h2 class="text-sm font-semibold">Delete Unlocked Clips?</h2>
+            <p class="text-xs text-text-secondary truncate" x-text="recActiveCamera ? recActiveCamera.name : ''"></p>
           </div>
-          <button type="button" class="ui-btn-ghost" aria-label="Close" @click="rangeModalOpen = false">
+          <button type="button" class="ui-btn-ghost" aria-label="Close" @click="closeRangeDeleteConfirm()">
             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
           </button>
         </div>
-        <div class="p-5 space-y-4 overflow-y-auto">
-          <template x-if="rangeForm.error">
-            <div class="rounded-lg px-3 py-2 text-xs ui-status-error" x-text="rangeForm.error"></div>
+
+        <div class="p-5 space-y-3 text-xs">
+          <template x-if="recDeleteModal.error">
+            <div class="rounded-lg px-3 py-2 ui-status-error" x-text="recDeleteModal.error"></div>
           </template>
-          <div class="space-y-1">
-            <label class="block text-xs font-medium text-text-secondary">Camera</label>
-            <select class="ui-select" x-model="rangeForm.cameraId" required>
-              <template x-for="cam in cameras" :key="cam.id">
-                <option :value="cam.id" x-text="cam.name"></option>
-              </template>
-            </select>
+          <div class="ui-panel p-3 space-y-1.5 tabular-nums">
+            <div class="flex justify-between gap-2">
+              <span class="text-text-secondary">Snapped range</span>
+              <span class="font-medium" x-text="recDeleteModal.snappedLabel"></span>
+            </div>
+            <div class="flex justify-between gap-2">
+              <span class="text-text-secondary">Clips to delete</span>
+              <span class="font-semibold" x-text="recDeleteModal.deletableCount + ' clips (' + recFormatDurationHuman(recDeleteModal.totalDurationSec) + ' · ' + formatBytes(recDeleteModal.totalBytes) + ')'"></span>
+            </div>
           </div>
-          <div class="grid grid-cols-2 gap-3">
-            <div class="space-y-1">
-              <label class="block text-xs font-medium text-text-secondary">Start (UTC)</label>
-              <input type="time" class="ui-input tabular-nums" x-model="rangeForm.startTime" required>
-            </div>
-            <div class="space-y-1">
-              <label class="block text-xs font-medium text-text-secondary">End (UTC)</label>
-              <input type="time" class="ui-input tabular-nums" x-model="rangeForm.endTime" required>
-            </div>
+          <div class="rounded-lg px-3 py-2 ui-status-warn">
+            <span x-text="recDeleteModal.skippedLockedCount > 0 ? (recDeleteModal.skippedLockedCount + ' locked clip(s) in this range will be preserved and skipped.') : 'Locked clips are always skipped by range deletion.'"></span>
           </div>
         </div>
+
         <div class="px-5 py-3.5 border-t border-subtle bg-surface pb-safe-modal flex justify-end gap-2">
-          <button type="button" class="ui-btn-secondary" @click="rangeModalOpen = false">Cancel</button>
-          <button type="submit" class="ui-btn-primary">Export MP4</button>
+          <button type="button" class="ui-btn-secondary" @click="closeRangeDeleteConfirm()">Cancel</button>
+          <button
+            type="button"
+            class="ui-btn-danger"
+            :disabled="recDeleteModal.busy || recDeleteModal.deletableCount === 0"
+            @click="confirmRangeDelete()"
+            x-text="recDeleteModal.busy ? 'Deleting...' : ('Delete ' + recDeleteModal.deletableCount + ' Clips')"
+          ></button>
         </div>
-      </form>
+      </div>
     </div>
   </template>
 

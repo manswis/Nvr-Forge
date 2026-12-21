@@ -16,6 +16,8 @@
   const PLAYER = root.NVR_PLAYER;
   const AUTH = root.NVR_AUTH;
   const REC = root.NVR_RECORDINGS;
+  const REC_PLAYER = root.NVR_RECORDINGS_PLAYER;
+  const REC_TL = root.NVR_RECORDINGS_TIMELINE;
   const CHARTS = root.NVR_CHARTS;
   const CFG = root.NVR_SETTINGS;
   const SCHED = root.NVR_SCHEDULE;
@@ -98,6 +100,36 @@
   function writeBoolPref(key, value) {
     try {
       root.localStorage.setItem(key, value ? "true" : "false");
+    } catch (_err) {
+      // Ignore storage quota/private mode failures.
+    }
+  }
+
+  /**
+   * Read persisted JSON preference safely from localStorage.
+   * @param {string} key
+   * @param {any} fallback
+   * @returns {any}
+   */
+  function readJsonPref(key, fallback) {
+    try {
+      const raw = root.localStorage.getItem(key);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : fallback;
+    } catch (_err) {
+      return fallback;
+    }
+  }
+
+  /**
+   * Persist JSON preference safely into localStorage.
+   * @param {string} key
+   * @param {any} value
+   */
+  function writeJsonPref(key, value) {
+    try {
+      root.localStorage.setItem(key, JSON.stringify(value));
     } catch (_err) {
       // Ignore storage quota/private mode failures.
     }
@@ -205,29 +237,74 @@
       nowMs: Date.now(),
       resizing: null,
 
-      // --- View 2: Recordings, Multi-Cam Timeline & Inline VOD ---
-      recFilterCameraId: "all",
+      // --- View 2: Player-First Recordings & Scalable Multi-Cam Timeline ---
+      recActiveCameraId: null,
       recDate: REC.todayInTimezone(browserTz),
-      recLockedOnly: false,
-      recZoomHours: C.TIMELINE.DEFAULT_ZOOM_HOURS,
-      recFocusHour: 12,
-      recJumpTime: "",
+      recFilterMode: "all",
+      recViewMode: "player",
+      recZoomMin: C.TIMELINE.DEFAULT_ZOOM_MIN,
+      recFocusMs: null,
+      recPreviewPlayheadMs: null,
+      recHoverInfo: null,
+      recCalendarOpen: false,
+      recCalendarMonth: REC.todayInTimezone(browserTz).slice(0, 7),
+      recFootageDays: [],
+      recCamMenuOpen: false,
+      recCamSearch: "",
+      recLanesMenuOpen: false,
+      recLanesPref: readJsonPref(C.STORAGE_KEYS.RECORDINGS_LANES_PREF, {
+        preset: "default",
+        customIds: [],
+      }),
+      recJumpOpen: false,
+      recJumpInput: "",
+      recLegendOpen: false,
       recLoading: false,
-      recClips: [],
-      recEvents: [],
+      recDayStartUtc: null,
+      recDayEndUtc: null,
+      recServerNowUtc: null,
+      recIndexTotals: { clip_count: 0, total_bytes: 0, total_duration_sec: 0 },
+      recIndexClips: [],
+      recIndexGaps: [],
+      recListPage: 1,
+      recListClips: [],
+      recCoverageMap: {},
       recSelectedIds: [],
-      recScrubTooltip: null,
-      vodOpen: false,
-      vodClip: null,
-      vodCompatH264: false,
-      vodSpeed: C.VOD.DEFAULT_SPEED,
-      vodAutoPlayNext: readBoolPref(C.STORAGE_KEYS.VOD_AUTOPLAY_NEXT, true),
-      rangeModalOpen: false,
-      rangeForm: {
-        cameraId: "",
-        startTime: "00:00",
-        endTime: "01:00",
+      recRange: { active: false, startMs: 0, endMs: 0 },
+      recDeleteModal: {
+        open: false,
+        startUtc: "",
+        endUtc: "",
+        snappedLabel: "",
+        deletableCount: 0,
+        skippedLockedCount: 0,
+        totalDurationSec: 0,
+        totalBytes: 0,
+        busy: false,
         error: "",
+        sourceMode: "range",
+      },
+      recSkippedGapNotice: "",
+      recSrAnnouncement: "",
+      _recSkipNoticeTimer: null,
+      _recAbortCtrl: null,
+      _recPlayer: null,
+      _recLaneCleanups: [],
+      _recResizeObs: null,
+      _recHatchOffset: 0,
+      _recHatchTimer: null,
+      vodAutoPlayNext: readBoolPref(C.STORAGE_KEYS.VOD_AUTOPLAY_NEXT, true),
+      recPlayerSnap: {
+        playing: false,
+        muted: false,
+        volume: 1.0,
+        playbackRate: C.RECORDINGS_PLAYER.DEFAULT_SPEED,
+        compatH264: false,
+        skipGaps: readBoolPref(C.STORAGE_KEYS.RECORDINGS_SKIP_GAPS, true),
+        playheadMs: null,
+        waitingAtGap: null,
+        loading: false,
+        activeClip: null,
       },
 
       // --- View 3: Telemetry & System Health ---
@@ -594,41 +671,155 @@
       },
 
       // --- Recordings Computed Getters ---
-      get recTimelineCameras() {
-        if (this.recFilterCameraId === "all") {
-          return this.cameras;
+      get recFormattedDateLabel() {
+        return REC.formatDateChip(this.recDate);
+      },
+
+      get recIsToday() {
+        return this.recDate >= REC.todayInTimezone(this.displayTimezone);
+      },
+
+      get recCalendarMonthTitle() {
+        return REC.formatMonthTitle(this.recCalendarMonth);
+      },
+
+      get recCalendarCells() {
+        return REC.buildCalendarMonthGrid(
+          this.recCalendarMonth,
+          this.recFootageDays,
+          REC.todayInTimezone(this.displayTimezone),
+          this.recDate
+        );
+      },
+
+      get recActiveCamera() {
+        return (
+          this.cameras.find((c) => c.id === this.recActiveCameraId) ||
+          this.cameras[0] ||
+          null
+        );
+      },
+
+      get recActiveCoverage() {
+        return (this.recActiveCameraId && this.recCoverageMap[this.recActiveCameraId]) || null;
+      },
+
+      get recSearchedCameras() {
+        const q = String(this.recCamSearch || "").trim().toLowerCase();
+        if (!q) return this.cameras;
+        return this.cameras.filter((c) =>
+          `${c.name} ${c.device_id}`.toLowerCase().includes(q)
+        );
+      },
+
+      get recVisibleLanesInfo() {
+        const isMobile =
+          typeof window !== "undefined" &&
+          window.innerWidth < C.TIMELINE.MOBILE_BREAKPOINT_PX;
+        return REC.selectVisibleLanes(
+          this.cameras,
+          this.recCoverageMap,
+          this.recActiveCameraId,
+          this.recLanesPref,
+          isMobile
+        );
+      },
+
+      get recDaySpanMs() {
+        return REC.resolveLocalDaySpanMs(this.recDayStartUtc, this.recDayEndUtc, this.recDate);
+      },
+
+      get recEffectivePlayheadMs() {
+        if (Number.isFinite(this.recPreviewPlayheadMs)) {
+          return this.recPreviewPlayheadMs;
         }
-        return this.cameras.filter((c) => c.id === this.recFilterCameraId);
+        if (Number.isFinite(this.recPlayerSnap.playheadMs)) {
+          return this.recPlayerSnap.playheadMs;
+        }
+        return this.recDaySpanMs.dayStartMs;
       },
 
       get recTimelineWindow() {
-        const bounds = REC.dayBoundsUtc(this.recDate);
-        return REC.computeTimelineWindow(bounds.dayStartMs, this.recZoomHours, this.recFocusHour);
+        const span = this.recDaySpanMs;
+        const focus = Number.isFinite(this.recFocusMs)
+          ? this.recFocusMs
+          : this.recEffectivePlayheadMs;
+        return REC.computeTimelineWindowFromSpan(
+          span.dayStartMs,
+          span.dayEndMs,
+          this.recZoomMin * C.TIMELINE.MS_PER_MINUTE,
+          focus
+        );
       },
 
       get recTimelineTicks() {
         const win = this.recTimelineWindow;
-        return REC.buildTimelineTicks(
+        return REC.buildTimelineTicksFromSpan(
           win.windowStartMs,
           win.windowEndMs,
-          win.zoomHours,
           this.displayTimezone
         );
       },
 
-      get recTotalBytes() {
-        return this.recClips.reduce((sum, c) => sum + (Number(c.size_bytes) || 0), 0);
+      get recPlayerOverlayLabel() {
+        const camName = this.recActiveCamera ? this.recActiveCamera.name : "No camera";
+        const tsLabel = REC.formatOverlayTimestamp(
+          this.recEffectivePlayheadMs,
+          this.displayTimezone,
+          this.use24HourClock
+        );
+        return `${tsLabel} · ${camName}`;
+      },
+
+      get recTimelineSummaryLabel() {
+        const dur = REC.formatDurationHuman(this.recIndexTotals.total_duration_sec);
+        const bytes = formatBytes(this.recIndexTotals.total_bytes);
+        return `${this.recFormattedDateLabel} · ${dur} · ${bytes} · ${this.recIndexTotals.clip_count} clips`;
+      },
+
+      get recListTotalPages() {
+        return Math.max(
+          1,
+          Math.ceil((this.recIndexTotals.clip_count || 0) / C.TIMELINE.LIST_PAGE_SIZE)
+        );
       },
 
       get recSelectedBytes() {
         const set = new Set(this.recSelectedIds);
-        return this.recClips
+        return this.recListClips
           .filter((c) => set.has(c.id))
           .reduce((sum, c) => sum + (Number(c.size_bytes) || 0), 0);
       },
 
       get recAllSelected() {
-        return this.recClips.length > 0 && this.recSelectedIds.length === this.recClips.length;
+        return (
+          this.recListClips.length > 0 &&
+          this.recSelectedIds.length === this.recListClips.length
+        );
+      },
+
+      get recRangeSnapped() {
+        return REC.snapRangeToClips(
+          this.recIndexClips,
+          this.recRange.startMs,
+          this.recRange.endMs
+        );
+      },
+
+      get recRangeSummaryTitle() {
+        const s = this.recRangeSnapped;
+        return `${REC.formatLocalTime(s.startUtc, this.displayTimezone)} - ${REC.formatLocalTime(
+          s.endUtc,
+          this.displayTimezone
+        )}`;
+      },
+
+      get recRangeSummarySubtitle() {
+        const s = this.recRangeSnapped;
+        const lockNote = s.lockedCount > 0 ? ` · ${s.lockedCount} locked skipped on delete` : "";
+        return `${s.clipCount} clips · ${REC.formatDurationHuman(s.durationSec)} · ${formatBytes(
+          s.totalBytes
+        )}${lockNote}`;
       },
 
       // --- Telemetry Computed Getters ---
@@ -1145,8 +1336,10 @@
         }
         this.layout = LAYOUT.reconcileLayout(LAYOUT.loadRawLayout(), cams);
         LAYOUT.saveLayout(this.layout);
-        if (!this.rangeForm.cameraId && cams.length > 0) {
-          this.rangeForm.cameraId = cams[0].id;
+        if (cams.length > 0 && !cams.some((c) => c.id === this.recActiveCameraId)) {
+          this.recActiveCameraId = cams[0].id;
+        } else if (cams.length === 0) {
+          this.recActiveCameraId = null;
         }
         if (connectStreams) {
           this.$nextTick(() => {
@@ -1270,7 +1463,7 @@
         es.addEventListener("storage_alert", () => this.refreshHealth());
         es.addEventListener("recording_closed", () => {
           if (this.route === C.ROUTES.RECORDINGS) {
-            this.loadRecordings();
+            this.loadRecordings(true);
           }
         });
         es.onerror = () => {
@@ -1334,9 +1527,15 @@
         this.streamStates = leavingStates;
         playerPool.disconnectAll();
         if (nextRoute === C.ROUTES.RECORDINGS) {
-          await this.loadRecordings(this.recClips.length > 0);
-        } else if (nextRoute === C.ROUTES.TELEMETRY) {
-          await this.loadTelemetry(this.telemetryEvents.length > 0 || this.telemetryClips14d.length > 0);
+          this.initRecordingsWorkspace();
+          await this.loadRecordings(this.recIndexClips.length > 0);
+          return;
+        }
+        this.teardownRecordingsWorkspace();
+        if (nextRoute === C.ROUTES.TELEMETRY) {
+          await this.loadTelemetry(
+            this.telemetryEvents.length > 0 || this.telemetryClips14d.length > 0
+          );
         }
       },
 
@@ -1379,7 +1578,7 @@
         this.copyRecModal.open = false;
         this.timePicker.open = false;
         this.newKeyForm.createdPlaintext = "";
-        this.closeVodPlayer();
+        this.teardownRecordingsWorkspace();
         await API.logout().catch(() => {});
         this.stopRealtime();
         this.cameras = [];
@@ -2636,7 +2835,7 @@
         );
       },
 
-      // --- View 2: Recordings, Timeline, VOD & Multi-Select ---
+      // --- View 2: Player-First Recordings, Dual-<video> Engine & Multi-Cam Timeline ---
       formatBytes,
       formatLocalTime(isoUtc) {
         return REC.formatLocalTime(isoUtc, this.displayTimezone);
@@ -2644,129 +2843,813 @@
       formatDuration(sec) {
         return REC.formatDurationMmSs(sec);
       },
+      recFormatDurationHuman(sec) {
+        return REC.formatDurationHuman(sec);
+      },
 
-      async loadRecordings(silent = false) {
+      initRecordingsWorkspace() {
+        if (!this.authStatus.authenticated) return;
+        if (
+          this.cameras.length > 0 &&
+          (!this.recActiveCameraId || !this.cameras.some((c) => c.id === this.recActiveCameraId))
+        ) {
+          this.recActiveCameraId = this.cameras[0].id;
+        }
+        if (!this._recPlayer) {
+          this._recPlayer = REC_PLAYER.createContinuousPlayer({
+            onStateChange: (snap) => {
+              this.recPlayerSnap = Object.assign({}, snap);
+              this.redrawRecTimeline();
+            },
+            onFaultGapSkipped: (info) => {
+              const durLabel = REC.formatDurationHuman(info.durationSec || 0);
+              const label = `Skipped ${durLabel} offline gap (${info.label})`;
+              this.recSkippedGapNotice = label;
+              this.recSrAnnouncement = label;
+              clearTimeout(this._recSkipNoticeTimer);
+              this._recSkipNoticeTimer = setTimeout(() => {
+                this.recSkippedGapNotice = "";
+              }, C.RECORDINGS_PLAYER.SKIP_GAP_NOTICE_MS);
+            },
+            onCompatFallback: () => {
+              this.pushToast("Switched recording player to H.264 compatibility mode", "info");
+            },
+            onError: (msg) => {
+              this.pushToast(msg || "Recording playback error", "error");
+            },
+          });
+          this._recPlayer.setSkipGaps(this.recPlayerSnap.skipGaps);
+        }
+
+        this.$nextTick(() => {
+          const slotA = document.getElementById("nvr-rec-video-a");
+          const slotB = document.getElementById("nvr-rec-video-b");
+          if (this._recPlayer && (slotA || slotB)) {
+            this._recPlayer.attachElements(slotA, slotB);
+          }
+          this.attachRecTimelineLanes();
+        });
+
+        clearInterval(this._recHatchTimer);
+        this._recHatchTimer = setInterval(() => {
+          if (this.route !== C.ROUTES.RECORDINGS || this.recViewMode !== "player") return;
+          this._recHatchOffset = (this._recHatchOffset + 1) % C.TIMELINE.HATCH_STEP_PX;
+          this.redrawRecTimeline();
+        }, 250);
+
+        this.loadRecordings();
+      },
+
+      teardownRecordingsWorkspace() {
+        if (this._recAbortCtrl) {
+          this._recAbortCtrl.abort();
+          this._recAbortCtrl = null;
+        }
+        if (this._recPlayer) {
+          this._recPlayer.destroy();
+        }
+        this._clearRecLaneBindings();
+        if (this._recResizeObs) {
+          this._recResizeObs.disconnect();
+          this._recResizeObs = null;
+        }
+        clearInterval(this._recHatchTimer);
+        this._recHatchTimer = null;
+        clearTimeout(this._recSkipNoticeTimer);
+        this._recSkipNoticeTimer = null;
+        this.recSkippedGapNotice = "";
+        this.recPreviewPlayheadMs = null;
+        this.recHoverInfo = null;
+        this.recIndexClips = [];
+        this.recIndexGaps = [];
+        this.recListClips = [];
+        this.recCoverageMap = {};
+        this.recSelectedIds = [];
+        this.recRange = { active: false, startMs: 0, endMs: 0 };
+        this.recDeleteModal.open = false;
+      },
+
+      _clearRecLaneBindings() {
+        if (Array.isArray(this._recLaneCleanups)) {
+          for (const fn of this._recLaneCleanups) {
+            if (typeof fn === "function") fn();
+          }
+        }
+        this._recLaneCleanups = [];
+      },
+
+      attachRecTimelineLanes() {
+        this._clearRecLaneBindings();
+        const rootEl = document.getElementById("view-recordings-root");
+        if (!rootEl) return;
+
+        const tracks = rootEl.querySelectorAll(".ui-rec-lane-track");
+        tracks.forEach((trackEl) => {
+          const camId = trackEl.dataset.camId || this.recActiveCameraId;
+          const cleanup = REC_TL.attachLaneInteractions(trackEl, {
+            getWindow: () => this.recTimelineWindow,
+            getRange: () => this.recRange,
+            onHover: (hover) => {
+              if (!hover) {
+                this.recHoverInfo = null;
+                return;
+              }
+              const cam = this.cameras.find((c) => c.id === camId);
+              const detail = this._describeRecHoverAt(camId, hover.epochMs);
+              const clampedX = Math.max(
+                C.TIMELINE.HOVER_CLAMP_PAD_PX,
+                Math.min(
+                  Math.max(C.TIMELINE.HOVER_CLAMP_PAD_PX, hover.rect.width - C.TIMELINE.HOVER_CLAMP_PAD_PX),
+                  hover.clientX - hover.rect.left
+                )
+              );
+              this.recHoverInfo = {
+                cameraName: cam ? cam.name : "",
+                timeLabel: REC.formatOverlayTimestamp(
+                  hover.epochMs,
+                  this.displayTimezone,
+                  this.use24HourClock
+                ),
+                detail,
+                leftPx: clampedX,
+              };
+            },
+            onPreviewSeek: (epochMs) => {
+              // Guardrail G2: ONLY update cursor timestamp during drag; never seek <video> here.
+              this.recPreviewPlayheadMs = epochMs;
+              this.redrawRecTimeline();
+            },
+            onCommitSeek: (epochMs) => {
+              // Guardrail G2: Commit <video> seek strictly on pointerup/click.
+              this.recPreviewPlayheadMs = null;
+              if (camId && camId !== this.recActiveCameraId) {
+                this.switchRecActiveCamera(camId, epochMs);
+                return;
+              }
+              if (this._recPlayer) {
+                this._recPlayer.commitSeek(epochMs, { autoplay: true });
+              }
+              this.redrawRecTimeline();
+            },
+            onPreviewRange: (startMs, endMs) => {
+              this.recRange = { active: true, startMs, endMs };
+              this.redrawRecTimeline();
+            },
+            onCommitRange: (startMs, endMs) => {
+              this.recRange = { active: true, startMs, endMs };
+              this.redrawRecTimeline();
+            },
+          });
+          this._recLaneCleanups.push(cleanup);
+        });
+
+        if (this._recResizeObs) {
+          this._recResizeObs.disconnect();
+        }
+        const lanesShell = rootEl.querySelector(".ui-rec-lanes-scroll");
+        if (lanesShell && typeof ResizeObserver === "function") {
+          this._recResizeObs = new ResizeObserver(() => this.redrawRecTimeline());
+          this._recResizeObs.observe(lanesShell);
+        }
+        this.redrawRecTimeline();
+      },
+
+      _describeRecHoverAt(camId, epochMs) {
+        if (camId === this.recActiveCameraId) {
+          const hit = REC.resolvePlaybackAtEpoch(this.recIndexClips, this.recIndexGaps, epochMs);
+          if (hit.kind === "clip" && hit.clip) {
+            const prof = hit.clip.stream_type === 0 ? "HD" : "SD";
+            const lockTag = hit.clip.is_locked ? " · Locked" : "";
+            return `${prof} · ${formatBytes(hit.clip.size_bytes)}${lockTag}`;
+          }
+          if (hit.kind === "gap" && hit.gap) {
+            return hit.gap.label || "No recording";
+          }
+          return "No recording at this time";
+        }
+        const cov = this.recCoverageMap[camId];
+        if (!cov || !Array.isArray(cov.spans)) return "No recording";
+        for (const span of cov.spans) {
+          const s = Date.parse(span.start_utc);
+          const e = Date.parse(span.end_utc);
+          if (epochMs >= s && epochMs < e) {
+            if (span.kind === "footage") return "Recorded footage (click to watch)";
+            if (span.kind === "fault") return "Fault / offline gap";
+            return "Scheduled off / paused";
+          }
+        }
+        return "Click to switch camera";
+      },
+
+      redrawRecTimeline() {
+        const rootEl = document.getElementById("view-recordings-root");
+        if (!rootEl || this.recViewMode !== "player") return;
+        const win = this.recTimelineWindow;
+        const nowMs = this.recServerNowUtc ? Date.parse(this.recServerNowUtc) : Date.now();
+        const playheadMs = this.recEffectivePlayheadMs;
+        const canvases = rootEl.querySelectorAll(".ui-rec-lane-track canvas");
+
+        canvases.forEach((canvas) => {
+          const trackEl = canvas.closest(".ui-rec-lane-track");
+          const camId = (trackEl && trackEl.dataset.camId) || this.recActiveCameraId;
+          const isActive = camId === this.recActiveCameraId;
+          const cov = this.recCoverageMap[camId] || null;
+          const clips = isActive ? this.recIndexClips : [];
+          const lastClip = clips.length > 0 ? clips[clips.length - 1] : null;
+          const lastClosedClipEndMs = lastClip ? Date.parse(lastClip.end_utc) : null;
+
+          REC_TL.drawLaneCanvas(canvas, {
+            windowStartMs: win.windowStartMs,
+            windowEndMs: win.windowEndMs,
+            isActive,
+            filterMode: this.recFilterMode,
+            nowMs,
+            hatchOffset: this._recHatchOffset,
+            spans: cov ? cov.spans || [] : [],
+            clips,
+            gaps: isActive ? this.recIndexGaps : [],
+            isRecordingNow: Boolean(cov && cov.is_recording_now),
+            lastClosedClipEndMs,
+            rangeSelection: isActive ? this.recRange : { active: false },
+            playheadMs,
+          });
+        });
+      },
+
+      async loadRecDays(monthStr) {
+        if (!this.authStatus.authenticated) return;
+        try {
+          const res = await API.getRecordingsDays(monthStr, this.displayTimezone);
+          this.recFootageDays = Array.isArray(res.days_with_footage) ? res.days_with_footage : [];
+        } catch (_err) {
+          // Non-fatal calendar dot metadata error.
+        }
+      },
+
+      async loadRecordings(silent = false, opts = {}) {
         if (this.cameras.length === 0) {
-          this.recClips = [];
-          this.recEvents = [];
+          this.recIndexClips = [];
+          this.recIndexGaps = [];
+          this.recListClips = [];
+          this.recCoverageMap = {};
+          this.recIndexTotals = { clip_count: 0, total_bytes: 0, total_duration_sec: 0 };
           return;
         }
-        const showSpinner = !silent || this.recClips.length === 0;
+        if (
+          !this.recActiveCameraId ||
+          !this.cameras.some((c) => c.id === this.recActiveCameraId)
+        ) {
+          this.recActiveCameraId = this.cameras[0].id;
+        }
+        const camId = this.recActiveCameraId;
+
+        if (this._recAbortCtrl) {
+          this._recAbortCtrl.abort();
+        }
+        const ctrl = new AbortController();
+        this._recAbortCtrl = ctrl;
+        const signal = ctrl.signal;
+
+        const showSpinner = !silent || this.recIndexClips.length === 0;
         if (showSpinner) {
           this.recLoading = true;
-          this.recSelectedIds = [];
         }
         try {
-          const bounds = REC.dayBoundsUtc(this.recDate);
-          const targetCams = this.recTimelineCameras;
-          const [clipBatches, events] = await Promise.all([
-            Promise.all(
-              targetCams.map((cam) =>
-                API.listRecordings(cam.id, bounds.startUtc, bounds.endUtc, this.recLockedOnly)
-                  .catch(() => [])
-              )
-            ),
-            API.listEvents(
-              this.recFilterCameraId === "all" ? null : this.recFilterCameraId,
-              C.TELEMETRY.EVENTS_LIMIT
-            ).catch(() => []),
+          const allCamIds = this.cameras.map((c) => c.id);
+          const lockedOnly = this.recFilterMode === "locked";
+          const [indexData, covData, daysData] = await Promise.all([
+            API.getRecordingsIndex(camId, this.recDate, this.displayTimezone, lockedOnly, {
+              signal,
+            }),
+            API.getRecordingsCoverage(allCamIds, this.recDate, this.displayTimezone, {
+              signal,
+            }).catch(() => null),
+            API.getRecordingsDays(this.recCalendarMonth, this.displayTimezone, null, {
+              signal,
+            }).catch(() => null),
           ]);
-          const merged = clipBatches
-            .flat()
-            .sort((a, b) => Date.parse(a.start_utc) - Date.parse(b.start_utc));
-          this.recClips = merged;
-          this.recEvents = events;
-          const validIds = new Set(merged.map((c) => c.id));
-          this.recSelectedIds = this.recSelectedIds.filter((id) => validIds.has(id));
+          if (signal.aborted) return;
+
+          this.recDayStartUtc = indexData.day_start_utc;
+          this.recDayEndUtc = indexData.day_end_utc;
+          this.recServerNowUtc = indexData.now_utc;
+          this.recIndexTotals = indexData.totals || {
+            clip_count: 0,
+            total_bytes: 0,
+            total_duration_sec: 0,
+          };
+          this.recIndexClips = Array.isArray(indexData.clips) ? indexData.clips : [];
+          this.recIndexGaps = Array.isArray(indexData.gaps) ? indexData.gaps : [];
+
+          if (covData && covData.cameras) {
+            this.recCoverageMap = covData.cameras;
+          }
+          if (daysData && Array.isArray(daysData.days_with_footage)) {
+            this.recFootageDays = daysData.days_with_footage;
+          }
+
+          if (this.recViewMode === "list") {
+            await this.loadRecListPage(signal);
+          }
+
+          if (this._recPlayer) {
+            this._recPlayer.setTimelineData(
+              this.recIndexClips,
+              this.recIndexGaps,
+              this.recPlayerSnap.compatH264
+            );
+            const targetEpochMs = Number(opts.targetEpochMs);
+            if (Number.isFinite(targetEpochMs) && this.recIndexClips.length > 0) {
+              this._recPlayer.commitSeek(targetEpochMs, {
+                autoplay: Boolean(opts.autoplay ?? true),
+              });
+            } else if (!silent && !this.recPlayerSnap.activeClip && this.recIndexClips.length > 0) {
+              const firstBounds = REC.clipBoundsMs(this.recIndexClips[0]);
+              if (firstBounds) {
+                this._recPlayer.commitSeek(firstBounds.startMs, { autoplay: false });
+              }
+            }
+          }
+
+          this.$nextTick(() => this.attachRecTimelineLanes());
         } catch (err) {
+          if (err && err.name === "AbortError") return;
           if (!silent) {
-            this.pushToast(err.detail || "Failed to load recordings", "error");
+            this.pushToast((err && err.detail) || "Failed to load recordings", "error");
           }
         } finally {
-          if (showSpinner) {
+          if (showSpinner && (!this._recAbortCtrl || this._recAbortCtrl === ctrl)) {
             this.recLoading = false;
           }
         }
       },
 
+      async loadRecListPage(signal = undefined) {
+        if (!this.recActiveCameraId) {
+          this.recListClips = [];
+          return;
+        }
+        const dayBounds = this.recDayStartUtc && this.recDayEndUtc
+          ? { startUtc: this.recDayStartUtc, endUtc: this.recDayEndUtc }
+          : REC.dayBoundsUtc(this.recDate);
+        const offset = Math.max(0, (this.recListPage - 1) * C.TIMELINE.LIST_PAGE_SIZE);
+        try {
+          const rows = await API.listRecordings(
+            this.recActiveCameraId,
+            dayBounds.startUtc,
+            dayBounds.endUtc,
+            this.recFilterMode === "locked",
+            C.TIMELINE.LIST_PAGE_SIZE,
+            offset,
+            { signal }
+          );
+          if (signal && signal.aborted) return;
+          this.recListClips = Array.isArray(rows) ? rows : [];
+          const validIds = new Set(this.recListClips.map((c) => c.id));
+          this.recSelectedIds = this.recSelectedIds.filter((id) => validIds.has(id));
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+          this.pushToast((err && err.detail) || "Failed to load recordings list", "error");
+        }
+      },
+
+      setRecListPage(page) {
+        const clamped = Math.max(1, Math.min(this.recListTotalPages, Number(page) || 1));
+        if (clamped === this.recListPage) return;
+        this.recListPage = clamped;
+        this.loadRecListPage();
+      },
+
       shiftRecDate(deltaDays) {
-        this.recDate = REC.shiftDateStr(this.recDate, deltaDays);
+        this.selectRecDate(REC.shiftDateStr(this.recDate, deltaDays));
+      },
+
+      toggleRecCalendar() {
+        const next = !this.recCalendarOpen;
+        this.recCamMenuOpen = false;
+        this.recLanesMenuOpen = false;
+        this.recJumpOpen = false;
+        this.recLegendOpen = false;
+        this.recCalendarOpen = next;
+        if (next) {
+          this.loadRecDays(this.recCalendarMonth);
+        }
+      },
+
+      shiftRecCalendarMonth(deltaMonths) {
+        this.recCalendarMonth = REC.shiftMonthStr(this.recCalendarMonth, deltaMonths);
+        this.loadRecDays(this.recCalendarMonth);
+      },
+
+      selectRecDate(ymd) {
+        if (!ymd || typeof ymd !== "string") return;
+        this.recDate = ymd;
+        this.recCalendarMonth = ymd.slice(0, 7);
+        this.recCalendarOpen = false;
+        this.recFocusMs = null;
+        this.recPreviewPlayheadMs = null;
+        this.recRange = { active: false, startMs: 0, endMs: 0 };
+        this.recListPage = 1;
+        this.recSelectedIds = [];
+        if (this._recPlayer) {
+          this._recPlayer.setTimelineData([], [], this.recPlayerSnap.compatH264);
+        }
         this.loadRecordings();
       },
 
-      setRecZoom(zoomHours) {
-        this.recZoomHours = zoomHours;
+      selectRecToday() {
+        this.selectRecDate(REC.todayInTimezone(this.displayTimezone));
       },
 
-      jumpTimelineToInput() {
-        const hour = REC.parseJumpTimeToHour(this.recJumpTime);
+      async switchRecActiveCamera(camId, preserveEpochMs = null) {
+        if (!camId) return;
+        if (camId === this.recActiveCameraId && !Number.isFinite(preserveEpochMs)) {
+          this.recCamMenuOpen = false;
+          return;
+        }
+        this.recActiveCameraId = camId;
+        this.recCamMenuOpen = false;
+        this.recRange = { active: false, startMs: 0, endMs: 0 };
+        this.recListPage = 1;
+        this.recSelectedIds = [];
+        if (this._recPlayer) {
+          this._recPlayer.setTimelineData([], [], this.recPlayerSnap.compatH264);
+        }
+        await this.loadRecordings(false, {
+          targetEpochMs: Number.isFinite(preserveEpochMs) ? preserveEpochMs : undefined,
+          autoplay: Number.isFinite(preserveEpochMs),
+        });
+      },
+
+      recCameraDurationLabel(camId) {
+        const cov = this.recCoverageMap[camId];
+        if (!cov || !cov.clip_count) return "No footage";
+        return REC.formatDurationHuman(cov.recorded_sec || 0);
+      },
+
+      setRecLanePreset(preset) {
+        this.recLanesPref = {
+          preset,
+          customIds: Array.isArray(this.recLanesPref.customIds) ? this.recLanesPref.customIds : [],
+        };
+        writeJsonPref(C.STORAGE_KEYS.RECORDINGS_LANES_PREF, this.recLanesPref);
+        this.$nextTick(() => this.attachRecTimelineLanes());
+      },
+
+      isRecLaneSelected(camId) {
+        if (this.recLanesPref.preset === "custom") {
+          const list = Array.isArray(this.recLanesPref.customIds) ? this.recLanesPref.customIds : [];
+          return camId === this.recActiveCameraId || list.includes(camId);
+        }
+        return this.recVisibleLanesInfo.lanes.some((c) => c.id === camId);
+      },
+
+      toggleRecLaneCamera(camId) {
+        if (camId === this.recActiveCameraId) return;
+        const base =
+          this.recLanesPref.preset === "custom" && Array.isArray(this.recLanesPref.customIds)
+            ? this.recLanesPref.customIds.slice()
+            : this.recVisibleLanesInfo.lanes.map((c) => c.id);
+        const set = new Set(base);
+        if (set.has(camId)) {
+          set.delete(camId);
+        } else {
+          set.add(camId);
+        }
+        if (this.recActiveCameraId) set.add(this.recActiveCameraId);
+        this.recLanesPref = { preset: "custom", customIds: Array.from(set) };
+        writeJsonPref(C.STORAGE_KEYS.RECORDINGS_LANES_PREF, this.recLanesPref);
+        this.$nextTick(() => this.attachRecTimelineLanes());
+      },
+
+      setRecFilterMode(mode) {
+        if (this.recFilterMode === mode) return;
+        this.recFilterMode = mode;
+        this.recListPage = 1;
+        this.loadRecordings();
+      },
+
+      setRecViewMode(mode) {
+        if (this.recViewMode === mode) return;
+        this.recViewMode = mode;
+        if (mode === "list") {
+          this.loadRecListPage();
+        } else {
+          this.$nextTick(() => this.attachRecTimelineLanes());
+        }
+      },
+
+      openActiveCameraLive() {
+        this.recCalendarOpen = false;
+        this.recCamMenuOpen = false;
+        this.recLanesMenuOpen = false;
+        this.recJumpOpen = false;
+        this.recLegendOpen = false;
+        const cam = this.recActiveCamera;
+        if (cam) {
+          this.highlightedCameraId = cam.id;
+          this.maximizedCameraId = cam.id;
+        }
+        this.navigate(C.ROUTES.LIVE);
+      },
+
+      jumpOverHeldGap() {
+        if (this._recPlayer) this._recPlayer.jumpOverHeldGap();
+      },
+
+      recStepSeconds(sec) {
+        if (this._recPlayer) this._recPlayer.stepSeconds(sec);
+      },
+
+      toggleRecPlay() {
+        if (this._recPlayer) this._recPlayer.togglePlay();
+      },
+
+      recStepClip(delta) {
+        if (this._recPlayer) this._recPlayer.jumpAdjacentClip(delta);
+      },
+
+      recJumpTarget(delta) {
+        this.recStepClip(delta);
+      },
+
+      setRecPlaybackRate(rate) {
+        const numeric = Number(rate);
+        writeJsonPref(C.STORAGE_KEYS.RECORDINGS_SPEED, numeric);
+        if (this._recPlayer) this._recPlayer.setPlaybackRate(numeric);
+      },
+
+      toggleRecMute() {
+        if (this._recPlayer) this._recPlayer.setMuted(!this.recPlayerSnap.muted);
+      },
+
+      setRecVolume(val) {
+        if (this._recPlayer) this._recPlayer.setVolume(Number(val));
+      },
+
+      toggleRecSkipGaps() {
+        const next = !this.recPlayerSnap.skipGaps;
+        writeBoolPref(C.STORAGE_KEYS.RECORDINGS_SKIP_GAPS, next);
+        if (this._recPlayer) this._recPlayer.setSkipGaps(next);
+      },
+
+      toggleRecRangeSelect() {
+        if (this.recRange.active) {
+          this.clearRecRangeSelection();
+          return;
+        }
+        const span = this.recDaySpanMs;
+        const anchor = Number.isFinite(this.recEffectivePlayheadMs)
+          ? this.recEffectivePlayheadMs
+          : span.dayStartMs;
+        const halfMs = C.TIMELINE.DEFAULT_RANGE_HALF_SPAN_SEC * 1000;
+        const startMs = Math.max(span.dayStartMs, anchor - halfMs);
+        const endMs = Math.min(
+          span.dayEndMs,
+          Math.max(startMs + C.TIMELINE.MS_PER_MINUTE, anchor + halfMs)
+        );
+        this.recRange = { active: true, startMs, endMs };
+        this.redrawRecTimeline();
+      },
+
+      clearRecRangeSelection() {
+        this.recRange = { active: false, startMs: 0, endMs: 0 };
+        this.redrawRecTimeline();
+      },
+
+      captureRecSnapshot() {
+        if (!this._recPlayer) return;
+        const camName = this.recActiveCamera ? this.recActiveCamera.name : "camera";
+        const shot = this._recPlayer.captureSnapshot(camName);
+        if (!shot) {
+          this.pushToast("No decoded frame ready for snapshot yet", "error");
+          return;
+        }
+        const link = document.createElement("a");
+        link.href = shot.dataUrl;
+        link.download = shot.filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        this.pushToast(`Snapshot saved (${shot.filename})`, "info");
+      },
+
+      toggleRecCompatH264() {
+        if (this._recPlayer) {
+          this._recPlayer.setCompatH264(!this.recPlayerSnap.compatH264);
+        }
+      },
+
+      toggleRecFullscreen() {
+        const stage = document.querySelector(".ui-rec-player-stage");
+        if (!stage) return;
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        } else if (typeof stage.requestFullscreen === "function") {
+          stage.requestFullscreen().catch(() => {});
+        }
+      },
+
+      setRecZoomMin(zoomMin) {
+        const dayMin = Math.round(
+          (this.recDaySpanMs.dayEndMs - this.recDaySpanMs.dayStartMs) / C.TIMELINE.MS_PER_MINUTE
+        );
+        const minPreset = C.TIMELINE.MIN_ZOOM_SPAN_MS / C.TIMELINE.MS_PER_MINUTE;
+        this.recZoomMin = Math.max(minPreset, Math.min(dayMin, Number(zoomMin) || C.TIMELINE.DEFAULT_ZOOM_MIN));
+        this.recFocusMs = this.recEffectivePlayheadMs;
+        this.redrawRecTimeline();
+      },
+
+      stepRecZoom(dir) {
+        const presets = Array.from(C.TIMELINE.ZOOM_PRESETS_MIN); // [1440, 360, 60, 15]
+        let idx = presets.indexOf(this.recZoomMin);
+        if (idx === -1) {
+          idx = presets.reduce(
+            (best, v, i) => (Math.abs(v - this.recZoomMin) < Math.abs(presets[best] - this.recZoomMin) ? i : best),
+            0
+          );
+        }
+        const nextIdx = Math.max(0, Math.min(presets.length - 1, idx + (dir > 0 ? 1 : -1)));
+        this.setRecZoomMin(presets[nextIdx]);
+      },
+
+      onRecTimelineWheel(ev) {
+        ev.preventDefault();
+        const rect = ev.currentTarget.getBoundingClientRect();
+        if (!rect.width) return;
+        const win = this.recTimelineWindow;
+        const day = this.recDaySpanMs;
+        const hit = REC_TL.pointerXToEpoch(rect, ev.clientX, win.windowStartMs, win.windowEndMs);
+        const factor = ev.deltaY > 0 ? 1.25 : 0.8;
+        const daySpan = day.dayEndMs - day.dayStartMs;
+        const curSpan = win.windowEndMs - win.windowStartMs;
+        const nextSpan = Math.max(C.TIMELINE.MIN_ZOOM_SPAN_MS, Math.min(daySpan, curSpan * factor));
+        const ratio = (hit.epochMs - win.windowStartMs) / Math.max(1, curSpan);
+        const nextStart = Math.min(Math.max(hit.epochMs - ratio * nextSpan, day.dayStartMs), day.dayEndMs - nextSpan);
+        this.recZoomMin = Math.round(nextSpan / C.TIMELINE.MS_PER_MINUTE);
+        this.recFocusMs = nextStart + nextSpan / 2;
+        this.redrawRecTimeline();
+      },
+
+      submitRecJumpTime() {
+        const hour = REC.parseJumpTimeToHour(this.recJumpInput);
         if (hour === null) {
           this.pushToast("Enter time as HH:MM (24-hour)", "error");
           return;
         }
-        this.recFocusHour = hour;
-        if (this.recZoomHours === C.TIMELINE.HOURS_PER_DAY) {
-          this.recZoomHours = 6;
-        }
-      },
-
-      timelineBlocksForCamera(cameraId) {
-        const win = this.recTimelineWindow;
-        return this.recClips
-          .filter((c) => c.camera_id === cameraId)
-          .map((c) => REC.projectClipToTimeline(c, win.windowStartMs, win.windowEndMs))
-          .filter(Boolean);
-      },
-
-      timelineEventsForCamera(cameraId) {
-        const win = this.recTimelineWindow;
-        return this.recEvents
-          .filter((ev) => ev.camera_id === cameraId || ev.camera_id === null)
-          .map((ev) => REC.projectEventToTimeline(ev, win.windowStartMs, win.windowEndMs))
-          .filter(Boolean);
-      },
-
-      timelineGapsForCamera(cameraId) {
-        const win = this.recTimelineWindow;
-        const camClips = this.recClips.filter((c) => c.camera_id === cameraId);
-        const camEvents = this.recEvents.filter(
-          (ev) => ev.camera_id === cameraId || ev.camera_id === null
+        const day = this.recDaySpanMs;
+        const targetMs = Math.max(
+          day.dayStartMs,
+          Math.min(day.dayEndMs - 1000, day.dayStartMs + Math.round(hour * C.TIMELINE.MS_PER_HOUR))
         );
-        return REC.computeTimelineGaps(camClips, camEvents, win.windowStartMs, win.windowEndMs);
+        this.recJumpOpen = false;
+        this.recFocusMs = targetMs;
+        if (this.recZoomMin >= C.TIMELINE.ZOOM_PRESETS_MIN[0]) {
+          this.recZoomMin = C.TIMELINE.ZOOM_PRESETS_MIN[1];
+        }
+        if (this._recPlayer) {
+          this._recPlayer.commitSeek(targetMs, { autoplay: this.recPlayerSnap.playing });
+        }
+        this.redrawRecTimeline();
       },
 
-      scrubTimeline(camera, event) {
-        const rect = event.currentTarget.getBoundingClientRect();
-        if (!rect.width) return;
-        const frac = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-        const win = this.recTimelineWindow;
-        const camClips = this.recClips.filter((c) => c.camera_id === camera.id);
-        const hit = REC.hitTestTimeline(camClips, win.windowStartMs, win.windowEndMs, frac);
-        let detail = "No recording at this time";
-        if (hit.clip) {
-          detail = `${hit.clip.stream_type === 0 ? "HD" : "SD"} · ${formatBytes(hit.clip.size_bytes)}`;
-        } else {
-          const pct = frac * 100;
-          const gap = this.timelineGapsForCamera(camera.id).find(
-            (g) => pct >= g.leftPct && pct <= g.leftPct + g.widthPct
-          );
-          if (gap) {
-            detail = gap.label;
+      onRecLaneRowClick(camId, ev) {
+        if (ev && ev.target && typeof ev.target.closest === "function") {
+          if (ev.target.closest(".ui-rec-lane-track")) {
+            return; // Pointer commit handler on .ui-rec-lane-track already handles seeks/camera switch.
           }
         }
-        this.recScrubTooltip = {
-          cameraName: camera.name,
-          timeLabel: REC.formatLocalHourMin(hit.epochMs, this.displayTimezone),
-          detail,
-          clip: hit.clip,
-        };
+        this.switchRecActiveCamera(camId, this.recEffectivePlayheadMs);
       },
 
-      clickTimeline(camera, event) {
-        this.scrubTimeline(camera, event);
-        if (this.recScrubTooltip && this.recScrubTooltip.clip) {
-          this.openVodPlayer(this.recScrubTooltip.clip);
+      exportRecRangeMp4() {
+        if (!this.recRange.active || !this.recActiveCamera) return;
+        const snap = this.recRangeSnapped;
+        if (snap.clipCount === 0) {
+          this.pushToast("No complete clips overlap this selection", "error");
+          return;
         }
+        window.location.href = API.exportRangeUrl(this.recActiveCamera.id, snap.startUtc, snap.endUtc);
+        this.pushToast("Preparing lossless MP4 range export...", "info");
+      },
+
+      async lockRecRange(locked) {
+        if (!this.recRange.active || !this.recActiveCamera) return;
+        const snap = this.recRangeSnapped;
+        if (snap.clipCount === 0) {
+          this.pushToast("No complete clips in selected range", "error");
+          return;
+        }
+        try {
+          const res = await API.lockRecordingsRange(
+            this.recActiveCamera.id,
+            snap.startUtc,
+            snap.endUtc,
+            Boolean(locked)
+          );
+          this.pushToast(
+            `${locked ? "Locked" : "Unlocked"} ${res.updated_count} clips`,
+            "info"
+          );
+          await this.loadRecordings(true);
+        } catch (err) {
+          this.pushToast((err && err.detail) || "Failed to update range lock", "error");
+        }
+      },
+
+      async openRangeDeleteConfirm(startUtc = null, endUtc = null, sourceMode = "range") {
+        // Guardrail G4: Enforce Admin RBAC + dry_run preview modal before range Delete.
+        if (this.authStatus.role !== "admin") {
+          this.pushToast("Admin role required to delete recordings", "error");
+          return;
+        }
+        if (!this.recActiveCamera) return;
+        const snap = this.recRangeSnapped;
+        const sUtc = startUtc || snap.startUtc;
+        const eUtc = endUtc || snap.endUtc;
+        if (!sUtc || !eUtc) return;
+
+        this.recDeleteModal = {
+          open: true,
+          startUtc: sUtc,
+          endUtc: eUtc,
+          snappedLabel: `${REC.formatLocalTime(sUtc, this.displayTimezone)} - ${REC.formatLocalTime(
+            eUtc,
+            this.displayTimezone
+          )}`,
+          deletableCount: 0,
+          skippedLockedCount: 0,
+          totalDurationSec: 0,
+          totalBytes: 0,
+          busy: true,
+          error: "",
+          sourceMode,
+        };
+        try {
+          const dry = await API.deleteRecordingsRange(
+            this.recActiveCamera.id,
+            sUtc,
+            eUtc,
+            true
+          );
+          this.recDeleteModal.startUtc = dry.snapped_start_utc || sUtc;
+          this.recDeleteModal.endUtc = dry.snapped_end_utc || eUtc;
+          this.recDeleteModal.snappedLabel = `${REC.formatLocalTime(
+            this.recDeleteModal.startUtc,
+            this.displayTimezone
+          )} - ${REC.formatLocalTime(this.recDeleteModal.endUtc, this.displayTimezone)}`;
+          this.recDeleteModal.deletableCount = Number(dry.deletable_count) || 0;
+          this.recDeleteModal.skippedLockedCount = Number(dry.skipped_locked_count) || 0;
+          this.recDeleteModal.totalDurationSec = Number(dry.total_duration_sec) || 0;
+          this.recDeleteModal.totalBytes = Number(dry.total_bytes) || 0;
+        } catch (err) {
+          this.recDeleteModal.error = (err && err.detail) || "Failed to calculate delete summary";
+        } finally {
+          this.recDeleteModal.busy = false;
+        }
+      },
+
+      closeRangeDeleteConfirm() {
+        this.recDeleteModal.open = false;
+        this.recDeleteModal.busy = false;
+        this.recDeleteModal.error = "";
+      },
+
+      async confirmRangeDelete() {
+        if (this.recDeleteModal.busy || !this.recActiveCamera) return;
+        this.recDeleteModal.busy = true;
+        this.recDeleteModal.error = "";
+        try {
+          const res = await API.deleteRecordingsRange(
+            this.recActiveCamera.id,
+            this.recDeleteModal.startUtc,
+            this.recDeleteModal.endUtc,
+            false
+          );
+          const msg = `Deleted ${res.deleted_count} clips${
+            res.skipped_locked_count > 0 ? ` (${res.skipped_locked_count} locked skipped)` : ""
+          }`;
+          this.closeRangeDeleteConfirm();
+          this.clearRecRangeSelection();
+          this.recSelectedIds = [];
+          this.pushToast(msg, "info");
+          await this.loadRecordings(false);
+        } catch (err) {
+          this.recDeleteModal.error = (err && err.detail) || "Range delete failed";
+        } finally {
+          this.recDeleteModal.busy = false;
+        }
+      },
+
+      watchClipFromList(clip) {
+        if (!clip) return;
+        this.recViewMode = "player";
+        this.$nextTick(() => {
+          this.attachRecTimelineLanes();
+          if (this._recPlayer) {
+            this._recPlayer.playClip(clip, true);
+          }
+        });
       },
 
       toggleSelectClip(clipId) {
@@ -2781,71 +3664,12 @@
         if (this.recAllSelected) {
           this.recSelectedIds = [];
         } else {
-          this.recSelectedIds = this.recClips.map((c) => c.id);
+          this.recSelectedIds = this.recListClips.map((c) => c.id);
         }
       },
 
       isClipSelected(clipId) {
         return this.recSelectedIds.includes(clipId);
-      },
-
-      openVodPlayer(clip) {
-        this.vodClip = clip;
-        this.vodCompatH264 = this.preferH264Compat;
-        this.vodSpeed = C.VOD.DEFAULT_SPEED;
-        this.vodOpen = true;
-        this.$nextTick(() => this.syncVodElement());
-      },
-
-      closeVodPlayer() {
-        const el = document.getElementById("nvr-vod-video");
-        if (el) {
-          el.pause();
-          el.removeAttribute("src");
-          el.load();
-        }
-        this.vodOpen = false;
-        this.vodClip = null;
-      },
-
-      syncVodElement() {
-        const el = document.getElementById("nvr-vod-video");
-        if (!el || !this.vodClip) return;
-        el.src = API.recordingStreamUrl(this.vodClip.id, this.vodCompatH264);
-        el.playbackRate = this.vodSpeed;
-        el.play().catch(() => {});
-      },
-
-      setVodSpeed(speed) {
-        this.vodSpeed = speed;
-        const el = document.getElementById("nvr-vod-video");
-        if (el) el.playbackRate = speed;
-      },
-
-      toggleVodAutoPlayNext() {
-        this.vodAutoPlayNext = !this.vodAutoPlayNext;
-        writeBoolPref(C.STORAGE_KEYS.VOD_AUTOPLAY_NEXT, this.vodAutoPlayNext);
-      },
-
-      toggleVodCompatH264() {
-        this.vodCompatH264 = !this.vodCompatH264;
-        this.$nextTick(() => this.syncVodElement());
-      },
-
-      onVodEnded() {
-        if (!this.vodAutoPlayNext || !this.vodClip) return;
-        const next = REC.adjacentClip(this.recClips, this.vodClip.id, 1);
-        if (next) {
-          this.openVodPlayer(next);
-        }
-      },
-
-      stepVodClip(delta) {
-        if (!this.vodClip) return;
-        const target = REC.adjacentClip(this.recClips, this.vodClip.id, delta);
-        if (target) {
-          this.openVodPlayer(target);
-        }
       },
 
       downloadSingleClip(clip) {
@@ -2862,18 +3686,16 @@
         try {
           const updated = await API.toggleRecordingLock(clip.id, !clip.is_locked);
           clip.is_locked = updated.is_locked;
-          if (this.vodClip && this.vodClip.id === clip.id) {
-            this.vodClip = updated;
-          }
           this.pushToast(updated.is_locked ? "Clip locked (protected)" : "Clip unlocked", "info");
+          await this.loadRecordings(true);
         } catch (err) {
-          this.pushToast(err.detail || "Failed to update clip lock", "error");
+          this.pushToast((err && err.detail) || "Failed to update clip lock", "error");
         }
       },
 
       async lockSelectedClips(locked) {
         for (const id of this.recSelectedIds) {
-          const clip = this.recClips.find((c) => c.id === id);
+          const clip = this.recListClips.find((c) => c.id === id);
           if (clip && clip.is_locked !== locked) {
             await this.toggleClipLock(clip);
           }
@@ -2881,52 +3703,32 @@
       },
 
       async deleteClip(clip) {
+        if (this.authStatus.role !== "admin") {
+          this.pushToast("Admin role required to delete recordings", "error");
+          return;
+        }
         try {
           await API.deleteRecording(clip.id);
-          this.recClips = this.recClips.filter((c) => c.id !== clip.id);
+          this.recListClips = this.recListClips.filter((c) => c.id !== clip.id);
           this.recSelectedIds = this.recSelectedIds.filter((id) => id !== clip.id);
-          if (this.vodClip && this.vodClip.id === clip.id) {
-            this.closeVodPlayer();
-          }
           this.pushToast("Recording deleted", "info");
+          await this.loadRecordings(true);
         } catch (err) {
-          this.pushToast(err.detail || "Failed to delete recording", "error");
+          this.pushToast((err && err.detail) || "Failed to delete recording", "error");
         }
       },
 
       async deleteSelectedClips() {
-        const targets = this.recClips.filter(
+        if (this.authStatus.role !== "admin") {
+          this.pushToast("Admin role required to delete recordings", "error");
+          return;
+        }
+        const targets = this.recListClips.filter(
           (c) => this.recSelectedIds.includes(c.id) && !c.is_locked
         );
         for (const clip of targets) {
           await this.deleteClip(clip);
         }
-      },
-
-      openRangeExportModal() {
-        this.rangeForm.error = "";
-        if (!this.rangeForm.cameraId && this.cameras.length > 0) {
-          this.rangeForm.cameraId =
-            this.recFilterCameraId !== "all" ? this.recFilterCameraId : this.cameras[0].id;
-        }
-        this.rangeModalOpen = true;
-      },
-
-      submitRangeExport() {
-        this.rangeForm.error = "";
-        if (!this.rangeForm.cameraId) {
-          this.rangeForm.error = "Select a camera to export";
-          return;
-        }
-        const startUtc = `${this.recDate}T${this.rangeForm.startTime}:00Z`;
-        const endUtc = `${this.recDate}T${this.rangeForm.endTime}:00Z`;
-        if (Date.parse(endUtc) <= Date.parse(startUtc)) {
-          this.rangeForm.error = "End time must be after start time";
-          return;
-        }
-        window.location.href = API.exportRangeUrl(this.rangeForm.cameraId, startUtc, endUtc);
-        this.rangeModalOpen = false;
-        this.pushToast("Preparing lossless MP4 range export...", "info");
       },
 
       // --- View 3: Telemetry & System Health ---
@@ -4454,16 +5256,24 @@
             this.closeTzPopover();
           } else if (this.settingsSubDialog !== null) {
             this.closeSettingsSubDialog();
-          } else if (this.vodOpen) {
-            this.closeVodPlayer();
+          } else if (this.recDeleteModal.open) {
+            this.closeRangeDeleteConfirm();
+          } else if (this.recCalendarOpen) {
+            this.recCalendarOpen = false;
+          } else if (this.recCamMenuOpen) {
+            this.recCamMenuOpen = false;
+          } else if (this.recLanesMenuOpen) {
+            this.recLanesMenuOpen = false;
+          } else if (this.recJumpOpen) {
+            this.recJumpOpen = false;
+          } else if (this.recLegendOpen) {
+            this.recLegendOpen = false;
           } else if (this.timePicker.open) {
             this.closeTimePicker();
           } else if (this.cameraDiscardAlertOpen) {
             this.cancelDiscardCameraSheet();
           } else if (this.copyRecModal.open) {
             this.copyRecModal.open = false;
-          } else if (this.rangeModalOpen) {
-            this.rangeModalOpen = false;
           } else if (this.cameraSheetOpen) {
             this.requestCloseCameraSheet();
           } else if (this.tilePauseConfirmCamId) {
@@ -4484,29 +5294,81 @@
             this.requestCloseSettingsModal();
           } else if (this.mobileMenuOpen) {
             this.mobileMenuOpen = false;
+          } else if (this.route === C.ROUTES.RECORDINGS && this.recRange.active) {
+            this.clearRecRangeSelection();
           }
           return;
         }
 
-        if (this.vodOpen && !isTyping) {
-          const video = document.getElementById("nvr-vod-video");
-          if (!video) return;
-          if (ev.code === "Space") {
+        const hasOpenModal =
+          this.settingsModalOpen ||
+          this.settingsSubDialog !== null ||
+          this.cameraSheetOpen ||
+          this.addCameraModalOpen ||
+          this.copyRecModal.open ||
+          this.recDeleteModal.open;
+
+        if (
+          this.route === C.ROUTES.RECORDINGS &&
+          this.recViewMode === "player" &&
+          !isTyping &&
+          !hasOpenModal &&
+          !ev.ctrlKey &&
+          !ev.metaKey &&
+          !ev.altKey
+        ) {
+          if (ev.code === "Space" || ev.key === "k" || ev.key === "K") {
             ev.preventDefault();
-            if (video.paused) {
-              video.play().catch(() => {});
-            } else {
-              video.pause();
-            }
+            this.toggleRecPlay();
           } else if (ev.key === "ArrowLeft") {
             ev.preventDefault();
-            video.currentTime = Math.max(0, video.currentTime - C.VOD.SEEK_STEP_SEC);
+            const step = ev.shiftKey
+              ? C.RECORDINGS_PLAYER.SEEK_COARSE_STEP_SEC
+              : C.RECORDINGS_PLAYER.SEEK_STEP_SEC;
+            this.recStepSeconds(-step);
           } else if (ev.key === "ArrowRight") {
             ev.preventDefault();
-            video.currentTime = Math.min(
-              video.duration || video.currentTime + C.VOD.SEEK_STEP_SEC,
-              video.currentTime + C.VOD.SEEK_STEP_SEC
-            );
+            const step = ev.shiftKey
+              ? C.RECORDINGS_PLAYER.SEEK_COARSE_STEP_SEC
+              : C.RECORDINGS_PLAYER.SEEK_STEP_SEC;
+            this.recStepSeconds(step);
+          } else if (ev.key === ",") {
+            ev.preventDefault();
+            if (this._recPlayer) this._recPlayer.stepFrame(-1);
+          } else if (ev.key === ".") {
+            ev.preventDefault();
+            if (this._recPlayer) this._recPlayer.stepFrame(1);
+          } else if (ev.key === "[") {
+            ev.preventDefault();
+            const anchor = this.recEffectivePlayheadMs;
+            const end = this.recRange.active
+              ? Math.max(anchor + 1000, this.recRange.endMs)
+              : Math.min(this.recDaySpanMs.dayEndMs, anchor + C.TIMELINE.DEFAULT_RANGE_HALF_SPAN_SEC * 1000);
+            this.recRange = { active: true, startMs: anchor, endMs: end };
+            this.redrawRecTimeline();
+          } else if (ev.key === "]") {
+            ev.preventDefault();
+            const anchor = this.recEffectivePlayheadMs;
+            const start = this.recRange.active
+              ? Math.min(anchor - 1000, this.recRange.startMs)
+              : Math.max(this.recDaySpanMs.dayStartMs, anchor - C.TIMELINE.DEFAULT_RANGE_HALF_SPAN_SEC * 1000);
+            this.recRange = { active: true, startMs: start, endMs: anchor };
+            this.redrawRecTimeline();
+          } else if (ev.key === "+" || ev.key === "=") {
+            ev.preventDefault();
+            this.stepRecZoom(1);
+          } else if (ev.key === "-") {
+            ev.preventDefault();
+            this.stepRecZoom(-1);
+          } else if (ev.key === "s" || ev.key === "S") {
+            ev.preventDefault();
+            this.captureRecSnapshot();
+          } else if (ev.key === "m" || ev.key === "M") {
+            ev.preventDefault();
+            this.toggleRecMute();
+          } else if (ev.key === "e" || ev.key === "E") {
+            ev.preventDefault();
+            this.exportRecRangeMp4();
           }
         }
       },
