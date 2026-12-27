@@ -64,7 +64,7 @@ class _StubMountInspector:
 
 
 class _StubTranscoder:
-    async def transcode_h264(self, src_path: Path, dst_path: Path) -> None:
+    async def transcode_compat_h264(self, src_path: Path, dst_path: Path) -> None:
         dst_path.write_bytes(src_path.read_bytes())
 
     async def concat_clips(self, source_paths: list[Path], dst_path: Path) -> None:
