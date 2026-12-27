@@ -33,6 +33,7 @@ from app.services.recording_indexer import (
 from app.services.retention_reaper import ClipLeaseManager, RetentionReaper
 from app.services.sprite_worker import (
     SpriteWorkerQueue,
+    SubprocessSpriteRunner,
     build_sprite_ffmpeg_cmd,
     compute_sprite_dimensions,
 )
@@ -259,12 +260,17 @@ def test_sprite_cleanup_parity_and_orphan_reconcile(tmp_path: Path) -> None:
         auth_method="session",
     )
 
-    # 1. Orphan sprite cleaned by RecordingIndexer.reconcile_storage
+    # 1. Orphan sprite cleaned by RecordingIndexer.reconcile_storage; paired sprite preserved
     orphan_sprite = cam_dir / "ghost.mp4.sprite.jpg"
     orphan_sprite.write_bytes(b"jpg")
+    paired_mp4 = cam_dir / "paired.mp4"
+    paired_mp4.write_bytes(b"mp4")
+    paired_sprite = sprite_path_for_clip(paired_mp4)
+    paired_sprite.write_bytes(b"jpg")
     indexer = RecordingIndexer(rec_root, rec_repo)
     indexer.reconcile_storage([cam])
     assert not orphan_sprite.exists()
+    assert paired_sprite.is_file()
 
     # 2. VodService.resolve_sprite_path & delete_clip cleanup
     mp4_vod = cam_dir / "vod.mp4"
@@ -363,6 +369,19 @@ def test_sprite_cleanup_parity_and_orphan_reconcile(tmp_path: Path) -> None:
         RetentionPolicy(default_retention_days=7, max_storage_gb=0.0, min_free_disk_gb=0.0),
     )
     assert not sp_exp.exists()
+
+
+@pytest.mark.unit
+async def test_subprocess_sprite_runner_success_and_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Covers SubprocessSpriteRunner normal exit and TimeoutError kill/wait cleanup."""
+    import sys
+
+    runner = SubprocessSpriteRunner()
+    rc = await runner.run([sys.executable, "-c", "pass"], timeout_sec=5.0)
+    assert rc == 0
+
+    with pytest.raises(TimeoutError):
+        await runner.run([sys.executable, "-c", "import time; time.sleep(5)"], timeout_sec=0.05)
 
 
 @pytest.mark.unit

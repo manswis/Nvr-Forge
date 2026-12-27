@@ -485,7 +485,7 @@ If triggered, Phase R3 runs a strict spike before any production refactor:
   - [x] Dual-`<video>` slots exist, gesture unlock + `muted`/`volume`/`playbackRate` sync + `Math.max(8, 3 * playbackRate)` preload math verified (**Guardrail G1**).
   - [x] `pointermove` never invokes seek/src change; `pointerup` commits seek (**Guardrail G2**).
   - [x] `Download ZIP` button and `/api/recordings/download-zip` wiring preserved in `List` tab; `LIVE` button wired to Live View; Admin-only range Delete modal explicitly mentions locked clips are skipped (**Guardrail G4**).
-- [ ] Run full automated suite on `lab`: `ruff check .`, `mypy --strict app tests`, `docker compose --profile test run --rm nvr-test`, and `pytest -s tests/integration` (`>= 95%` / target `99.9%+` branch coverage).
+- [x] Run full automated suite on `lab`: `ruff check .`, `mypy --strict app tests`, `docker compose --profile test run --rm nvr-test`, and `pytest -s tests/integration` (`>= 95%` / target `99.9%+` branch coverage).
 - [ ] Live visual & playback sign-off on `lab` (`50ft Road` + `30ft Road1`):
   - [ ] Timeline displays full local Toronto day (`00:00 → 24:00`) with zero truncation.
   - [ ] Continuous playback crosses 3+ clip boundaries smoothly at `1×`, `2×`, and `4×` with audio intact.
@@ -495,28 +495,28 @@ If triggered, Phase R3 runs a strict spike before any production refactor:
 ---
 
 ### Phase R2.1 — SQLite v6 Migration & Background Sprite Pipeline
-- [ ] Add `DB_LATEST_SCHEMA_VERSION = 6` and sprite constants (`SPRITE_INTERVAL_SEC = 15`, `SPRITE_TILE_WIDTH = 160`, `SPRITE_COLS = 6`, `SPRITE_JPEG_QUALITY = 6`, `SPRITE_CONCURRENCY = 1`, `SPRITE_QUEUE_MAX = 256`, `SPRITE_FFMPEG_TIMEOUT_SEC = 20.0`, `CLIP_SPRITE_SUFFIX = ".sprite.jpg"`) to [app/config.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/config.py).
-- [ ] Add `_V6_MIGRATION_SQL` (`sprite_rel_path`, `sprite_meta_json` on `recordings`) to [app/db/database.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/db/database.py) and verify pre-migration backup + idempotent upgrade.
-- [ ] Extend `RecordingClip` (`app/domain/models.py`) and `SqliteRecordingRepository` (`set_sprite_metadata`, `list_missing_sprites`).
-- [ ] Create `app/services/sprite_worker.py` (`SpriteWorkerQueue` with `concurrency=1`, `nice -n 15`, `-skip_frame nokey` FFmpeg sprite builder, atomic `.tmp` rename, bounded timeout, and startup backfill task).
-- [ ] Wire `SpriteWorkerQueue` into `RecorderManager` / `RecordingIndexer` on segment close (strictly non-blocking).
+- [x] Add `DB_LATEST_SCHEMA_VERSION = 6` and sprite constants (`SPRITE_INTERVAL_SEC = 15`, `SPRITE_WIDTH_PX = 160`, `SPRITE_COLS = 6`, `SPRITE_JPEG_QUALITY = 6`, `SPRITE_CONCURRENCY = 1`, `SPRITE_QUEUE_MAX = 128`, `SPRITE_FFMPEG_TIMEOUT_SEC = 20.0`, `SPRITE_SUFFIX = ".sprite.jpg"`) to [app/config.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/config.py).
+- [x] Add `_V6_MIGRATION_SQL` (`sprite_rel_path`, `sprite_meta_json` on `recordings`) to [app/db/database.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/db/database.py) and verify pre-migration backup + idempotent upgrade.
+- [x] Extend `RecordingClip` (`app/domain/models.py`) and `SqliteRecordingRepository` (`set_sprite_metadata`, `list_missing_sprites`).
+- [x] Create `app/services/sprite_worker.py` (`SpriteWorkerQueue` with `concurrency=1`, `nice -n 15`, `-skip_frame nokey` FFmpeg sprite builder, atomic `.tmp` rename, bounded timeout, and startup backfill task).
+- [x] Wire `SpriteWorkerQueue` into `RecorderManager` & `app/bootstrap.py` on segment close and startup backfill (strictly non-blocking).
 
 ### Phase R2.2 — Lifecycle Cleanup & Sprite Endpoint
-- [ ] Add `sprite_path_for_clip()` helper in [app/services/recording_indexer.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/services/recording_indexer.py) and orphan `.sprite.jpg` cleanup in `reconcile()`.
-- [ ] Update [app/services/retention_reaper.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/services/retention_reaper.py) and [app/services/vod_service.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/services/vod_service.py) to unlink `.sprite.jpg` on retention eviction, single delete, and range delete, and include sprite bytes in storage accounting.
-- [ ] Add `GET /api/recordings/{clip_id}/sprite.jpg` (`PrincipalDep`, strict path containment, `Cache-Control: private, max-age=86400`) in [app/web/routers/recordings.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/web/routers/recordings.py).
-- [ ] Hydrate `tp` in `GET /api/recordings/index` automatically whenever `sprite_rel_path` & `sprite_meta_json` exist (zero schema change from R1).
+- [x] Add `sprite_path_for_clip()` helper in [app/services/recording_indexer.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/services/recording_indexer.py) and orphan `.sprite.jpg` cleanup in `reconcile_storage()`.
+- [x] Update [app/services/retention_reaper.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/services/retention_reaper.py), [app/services/vod_service.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/services/vod_service.py), and [app/services/recording_index_service.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/services/recording_index_service.py) to unlink `.sprite.jpg` on retention eviction, single delete, and range delete.
+- [x] Add `GET /api/recordings/{clip_id}/sprite.jpg` (`PrincipalDep`, strict path containment, `Cache-Control: private, max-age=86400`) in [app/web/routers/recordings.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/web/routers/recordings.py).
+- [x] Hydrate `tp` in `GET /api/recordings/index` automatically whenever `sprite_rel_path` & `sprite_meta_json` exist (zero schema change from R1).
 
 ### Phase R2.3 — Frontend Scrub Preview Card
-- [ ] Implement rAF-throttled floating trickplay preview card in `app/static/js/recordings_timeline.js` with `background-position` tile math, bounded sprite image cache, viewport edge clamping, gap-reason fallback, and graceful time-only fallback when `tp === null`.
-- [ ] Verify `pointermove` hover/scrub still triggers zero `<video>` seeks (**Guardrail G2**).
+- [x] Implement rAF-throttled floating trickplay preview card in `app/static/js/recordings_timeline.js` with `background-position` tile math, bounded 24-entry LRU sprite image cache, viewport edge clamping, gap-reason fallback, and graceful time-only fallback when `tp === null`.
+- [x] Verify `pointermove` hover/scrub still triggers zero `<video>` seeks (**Guardrail G2**).
 
 ### Phase R2.4 — Phase R2 Verification & Exit Gate
-- [ ] Unit & integration tests (`tests/unit/test_sprite_worker.py`, `tests/integration/test_recordings_sprite_api.py`):
-  - [ ] `v5 → v6` migration backup & schema integrity.
-  - [ ] Sprite generation FFmpeg command flags (`-skip_frame nokey`), atomic write, timeout/failure resilience (clip stays playable with `tp: null`).
-  - [ ] Path-traversal rejection on `/sprite.jpg` + `Cache-Control` header + `404` on missing sprite.
-  - [ ] Retention reaper, `delete_clip`, `delete_range`, and `reconcile` unlink `.sprite.jpg` cleanly with zero orphan leaks.
+- [x] Unit & integration tests (`tests/unit/test_sprite_worker.py`, `tests/integration/test_recordings_index_api.py`):
+  - [x] `v5 → v6` migration backup & schema integrity.
+  - [x] Sprite generation FFmpeg command flags (`-skip_frame nokey`), atomic write, timeout/failure resilience (clip stays playable with `tp: null`).
+  - [x] Path-traversal rejection on `/sprite.jpg` + `Cache-Control` header + `404` on missing sprite.
+  - [x] Retention reaper, `delete_clip`, `delete_range`, and `reconcile_storage` unlink `.sprite.jpg` cleanly with zero orphan leaks.
 - [ ] Run full suite on `lab` (`ruff`, `mypy --strict`, `pytest`, `tests/integration`) and verify live hover scrub thumbnails on real `50ft Road` clips without CPU spikes during recording.
 
 ---

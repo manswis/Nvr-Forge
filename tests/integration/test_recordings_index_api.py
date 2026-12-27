@@ -508,3 +508,70 @@ async def test_recordings_range_lock_delete_rbac_and_legacy_routes_preserved(
         )
         assert r_stream.status_code == 206
         assert r_stream.content == b"MP4DATA_"
+
+
+@pytest.mark.integration
+async def test_recordings_sprite_endpoint_and_index_tp_hydration(tmp_path: Path) -> None:
+    """Verifies GET /api/recordings/{id}/sprite.jpg headers/404s and /index tp hydration."""
+    now_utc = datetime(2026, 12, 7, 12, 0, 0, tzinfo=UTC)
+    transport, cam_repo, rec_repo, _ev, auth_svc, rec_root = _build_env(
+        tmp_path, now_utc=now_utc
+    )
+    cam_repo.upsert(_make_camera("cam_1"))
+    auth_svc.setup_initial_admin("admin", "StrongPass!1")
+    _, viewer_cookie = auth_svc.login("admin", "StrongPass!1")
+
+    cam_dir = rec_root / "cam_cam_1"
+    cam_dir.mkdir(parents=True)
+    mp4_path = cam_dir / "clip_sp.mp4"
+    mp4_path.write_bytes(b"MP4")
+    sprite_path = cam_dir / "clip_sp.mp4.sprite.jpg"
+    sprite_path.write_bytes(b"\xff\xd8\xff\xe0TESTJPG")
+
+    rec_repo.upsert_clip(
+        RecordingClip(
+            id="clip_sp",
+            camera_id="cam_1",
+            start_utc="2026-12-07T08:00:00Z",
+            end_utc="2026-12-07T08:03:00Z",
+            duration_sec=180.0,
+            size_bytes=3,
+            stream_type=1,
+            codec="H265",
+            width=800,
+            height=448,
+            has_audio=True,
+            file_path=str(mp4_path),
+            is_locked=False,
+            status="complete",
+            sprite_rel_path="cam_cam_1/clip_sp.mp4.sprite.jpg",
+            sprite_meta_json='{"interval_ms":15000,"cols":6,"count":12,"w":160,"h":90}',
+        )
+    )
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        client.cookies.set("nvr_session", viewer_cookie)
+
+        r_idx = await client.get(
+            "/api/recordings/index",
+            params={"camera_id": "cam_1", "date": "2026-12-07", "tz": "America/Toronto"},
+        )
+        assert r_idx.status_code == 200
+        tp = r_idx.json()["clips"][0]["tp"]
+        assert tp == {
+            "url": "/api/recordings/clip_sp/sprite.jpg",
+            "interval_ms": 15000,
+            "cols": 6,
+            "count": 12,
+            "w": 160,
+            "h": 90,
+        }
+
+        r_sprite = await client.get("/api/recordings/clip_sp/sprite.jpg")
+        assert r_sprite.status_code == 200
+        assert r_sprite.headers["content-type"] == "image/jpeg"
+        assert r_sprite.headers["cache-control"] == AppConstants.SPRITE_CACHE_CONTROL
+        assert r_sprite.content == b"\xff\xd8\xff\xe0TESTJPG"
+
+        r_missing = await client.get("/api/recordings/missing_clip/sprite.jpg")
+        assert r_missing.status_code == 404

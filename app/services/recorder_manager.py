@@ -58,6 +58,7 @@ from app.services.providers.rtsp_provider import parse_rtsp_source_config
 from app.services.recorder_ipc import IpcHandler, RecorderIpcServer
 from app.services.recording_indexer import RecordingIndexer
 from app.services.retention_reaper import RetentionReaper, SystemClock
+from app.services.sprite_worker import SpriteWorkerQueue
 from app.services.usb_guard import UsbStorageGuard
 from app.services.webhook_notifier import WebhookNotifier
 
@@ -277,6 +278,7 @@ class RecorderManager:
         rpc_channels: dict[str, InBandRpcChannel] | None = None,
         idle_rpc_executor: IdleRpcExecutor | None = None,
         rpc_lock_wait_sec: float = AppConstants.HW_RPC_LOCK_WAIT_SEC,
+        sprite_worker: SpriteWorkerQueue | None = None,
     ) -> None:
         self._camera_repo = camera_repo
         self._event_repo = event_repo
@@ -314,6 +316,7 @@ class RecorderManager:
         )
         self._idle_rpc_executor: IdleRpcExecutor | None = idle_rpc_executor
         self._rpc_lock_wait_sec: float = rpc_lock_wait_sec
+        self._sprite_worker: SpriteWorkerQueue | None = sprite_worker
         self._rpc_locks: dict[str, asyncio.Lock] = {}
         self._ipc_server: RecorderIpcServer | None = None
         self._stop_event = asyncio.Event()
@@ -818,6 +821,8 @@ class RecorderManager:
             )
             if res.clip is not None:
                 worker.mark_segment_written()
+                if self._sprite_worker is not None:
+                    self._sprite_worker.enqueue(res.clip)
             return {"action": res.action, "clip_id": res.clip.id if res.clip else None}
 
         async def _request_live(params: dict[str, object]) -> dict[str, object]:
@@ -952,6 +957,10 @@ class RecorderManager:
         await self.run_storage_watchdog_once()
         if self._storage_healthy:
             await asyncio.to_thread(self.run_reconcile_once)
+        if self._sprite_worker is not None:
+            self._sprite_worker.start()
+            if self._storage_healthy:
+                self._sprite_worker.enqueue_missing_sprites()
         cam_ids = await self.sync_cameras_from_db()
 
         total = max(1, len(cam_ids))
@@ -996,6 +1005,8 @@ class RecorderManager:
         self._camera_tasks.clear()
         for worker in self._workers.values():
             worker.stop()
+        if self._sprite_worker is not None:
+            await self._sprite_worker.stop()
         if self._ipc_server is not None:
             await self._ipc_server.stop()
             self._ipc_server = None

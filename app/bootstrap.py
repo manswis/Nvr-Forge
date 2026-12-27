@@ -52,6 +52,7 @@ from app.services.recorder_manager import (
 from app.services.recording_indexer import RecordingIndexer
 from app.services.retention_reaper import ClipLeaseManager, RetentionReaper
 from app.services.settings_service import SettingsService
+from app.services.sprite_worker import SpriteWorkerQueue
 from app.services.stream_proxy import StreamProxyService
 from app.services.usb_guard import PosixMountInspector, UsbStorageGuard
 from app.services.vault import AesGcmVault, load_or_create_master_key
@@ -231,6 +232,7 @@ def build_recorder_manager(settings: RuntimeSettings) -> RecorderManager:
         min_free_disk_gb=settings.min_free_disk_gb,
         max_locked_quota_pct=AppConstants.MAX_LOCKED_QUOTA_PCT,
     )
+    sprite_worker = SpriteWorkerQueue(recordings_root=rec_root, recording_repo=rec_repo)
     return RecorderManager(
         camera_repo=cam_repo,
         event_repo=ev_repo,
@@ -246,6 +248,7 @@ def build_recorder_manager(settings: RuntimeSettings) -> RecorderManager:
         ipc_socket_path=settings.ipc_socket_path,
         rpc_channels=rpc_channels,
         idle_rpc_executor=build_live_idle_rpc_executor(),
+        sprite_worker=sprite_worker,
     )
 
 
