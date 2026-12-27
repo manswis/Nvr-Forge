@@ -517,9 +517,9 @@ async def test_recordings_sprite_endpoint_and_index_tp_hydration(tmp_path: Path)
     transport, cam_repo, rec_repo, _ev, auth_svc, rec_root = _build_env(
         tmp_path, now_utc=now_utc
     )
-    cam_repo.upsert(_make_camera("cam_1"))
-    auth_svc.setup_initial_admin("admin", "StrongPass!1")
-    _, viewer_cookie = auth_svc.login("admin", "StrongPass!1")
+    cam_repo.upsert(CameraRecord("cam_1", "50ft Road", "6233744713", 0, "admin", "v1:x"))
+    auth_svc.bootstrap_admin("admin", "StrongPass!1")
+    _, viewer_cookie = auth_svc.authenticate_password("admin", "StrongPass!1")
 
     cam_dir = rec_root / "cam_cam_1"
     cam_dir.mkdir(parents=True)
@@ -570,7 +570,7 @@ async def test_recordings_sprite_endpoint_and_index_tp_hydration(tmp_path: Path)
         r_sprite = await client.get("/api/recordings/clip_sp/sprite.jpg")
         assert r_sprite.status_code == 200
         assert r_sprite.headers["content-type"] == "image/jpeg"
-        assert r_sprite.headers["cache-control"] == AppConstants.SPRITE_CACHE_CONTROL
+        assert r_sprite.headers["cache-control"] == "private, max-age=86400"
         assert r_sprite.content == b"\xff\xd8\xff\xe0TESTJPG"
 
         r_missing = await client.get("/api/recordings/missing_clip/sprite.jpg")

@@ -22,6 +22,7 @@ from app.domain.models import (
     CameraRecord,
     DiskUsageStats,
     MountEntry,
+    ProbedMediaInfo,
     RecordingClip,
     RetentionPolicy,
 )
@@ -62,6 +63,17 @@ class _StubMountInspector:
         total = 100 * 1024**3
         free = 50 * 1024**3
         return DiskUsageStats(total, total - free, free)
+
+
+class _StubProber:
+    def probe(self, file_path: Path) -> ProbedMediaInfo | None:
+        return ProbedMediaInfo(
+            duration_sec=180.0,
+            codec="H265",
+            width=800,
+            height=448,
+            has_audio=True,
+        )
 
 
 class _StubTranscoder:
@@ -267,7 +279,7 @@ def test_sprite_cleanup_parity_and_orphan_reconcile(tmp_path: Path) -> None:
     paired_mp4.write_bytes(b"mp4")
     paired_sprite = sprite_path_for_clip(paired_mp4)
     paired_sprite.write_bytes(b"jpg")
-    indexer = RecordingIndexer(rec_root, rec_repo)
+    indexer = RecordingIndexer(rec_root, rec_repo, prober=_StubProber())
     indexer.reconcile_storage([cam])
     assert not orphan_sprite.exists()
     assert paired_sprite.is_file()
