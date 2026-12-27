@@ -258,6 +258,7 @@ def test_phase3_batch3b_cupertino_and_views_contract() -> None:
         "/static/js/recordings_ctrl.js",
         "/static/js/recordings_player.js",
         "/static/js/recordings_timeline.js",
+        "/static/js/recordings_sync.js",
         "/static/js/charts.js",
         "/static/js/settings_ctrl.js",
         "/static/js/schedule_ctrl.js",

@@ -18,6 +18,7 @@
   const REC = root.NVR_RECORDINGS;
   const REC_PLAYER = root.NVR_RECORDINGS_PLAYER;
   const REC_TL = root.NVR_RECORDINGS_TIMELINE;
+  const REC_SYNC = root.NVR_RECORDINGS_SYNC;
   const CHARTS = root.NVR_CHARTS;
   const CFG = root.NVR_SETTINGS;
   const SCHED = root.NVR_SCHEDULE;
@@ -293,6 +294,16 @@
       _recResizeObs: null,
       _recHatchOffset: 0,
       _recHatchTimer: null,
+      recSyncMode: readBoolPref(C.STORAGE_KEYS.RECORDINGS_SYNC_MODE, false),
+      recSyncTileStates: {},
+      _recSyncCoordinator: null,
+      _recSyncTimer: null,
+      recQuickModal: {
+        open: false,
+        clip: null,
+        compatH264: false,
+        speed: C.RECORDINGS_PLAYER.DEFAULT_SPEED,
+      },
       vodAutoPlayNext: readBoolPref(C.STORAGE_KEYS.VOD_AUTOPLAY_NEXT, true),
       recPlayerSnap: {
         playing: false,
@@ -723,6 +734,13 @@
           this.recLanesPref,
           isMobile
         );
+      },
+
+      get recSyncSecondaryCameras() {
+        const maxSecondary = Math.max(0, C.RECORDINGS_PLAYER.MAX_SYNC_VIDEO_TILES - 1);
+        return (this.recVisibleLanesInfo.visible || [])
+          .filter((c) => c.id !== this.recActiveCameraId)
+          .slice(0, maxSecondary);
       },
 
       get recDaySpanMs() {
@@ -2889,10 +2907,44 @@
           this._recPlayer.setSkipGaps(this.recPlayerSnap.skipGaps);
         }
 
+        if (!this._recSyncCoordinator && REC_SYNC) {
+          this._recSyncCoordinator = REC_SYNC.createSyncCoordinator({
+            onTilesChanged: (states) => {
+              this.recSyncTileStates = states;
+            },
+          });
+        }
+        if (this._recSyncCoordinator) {
+          this._recSyncCoordinator.setEnabled(this.recSyncMode);
+        }
+
         this.$nextTick(() => {
           this._ensureRecPlayerAttached();
           this.attachRecTimelineLanes();
+          if (this.recSyncMode) {
+            this.refreshRecSyncTiles(true);
+          }
         });
+
+        clearInterval(this._recSyncTimer);
+        this._recSyncTimer = setInterval(() => {
+          if (
+            this.route !== C.ROUTES.RECORDINGS ||
+            this.recViewMode !== "player" ||
+            !this.recSyncMode ||
+            !this._recSyncCoordinator
+          ) {
+            return;
+          }
+          const secIds = this.recSyncSecondaryCameras.map((c) => c.id);
+          if (secIds.length === 0) return;
+          this._recSyncCoordinator.syncToMaster(
+            secIds,
+            this.recEffectivePlayheadMs,
+            Boolean(this.recPlayerSnap.playing),
+            false
+          );
+        }, C.RECORDINGS_PLAYER.SYNC_DRIFT_INTERVAL_MS);
 
         clearInterval(this._recHatchTimer);
         this._recHatchTimer = setInterval(() => {
@@ -2919,6 +2971,13 @@
         }
         clearInterval(this._recHatchTimer);
         this._recHatchTimer = null;
+        clearInterval(this._recSyncTimer);
+        this._recSyncTimer = null;
+        if (this._recSyncCoordinator) {
+          this._recSyncCoordinator.destroy();
+        }
+        this.recSyncTileStates = {};
+        this.closeRecQuickPreview();
         clearTimeout(this._recSkipNoticeTimer);
         this._recSkipNoticeTimer = null;
         this.recSkippedGapNotice = "";
@@ -3006,6 +3065,9 @@
               if (this._recPlayer) {
                 this._ensureRecPlayerAttached();
                 this._recPlayer.commitSeek(epochMs, { autoplay: true });
+              }
+              if (this.recSyncMode) {
+                this.refreshRecSyncTiles(true);
               }
               this.redrawRecTimeline();
             },
@@ -3191,7 +3253,10 @@
             }
           }
 
-          this.$nextTick(() => this.attachRecTimelineLanes());
+          this.$nextTick(() => {
+            this.attachRecTimelineLanes();
+            if (this.recSyncMode) this.refreshRecSyncTiles(true);
+          });
         } catch (err) {
           if (err && err.name === "AbortError") return;
           if (!silent) {
@@ -3354,10 +3419,126 @@
         if (this.recViewMode === mode) return;
         this.recViewMode = mode;
         if (mode === "list") {
+          // Phase R4.1: Pause active playback when switching to List view while preserving playhead.
+          if (this._recPlayer) this._recPlayer.pause();
+          if (this._recSyncCoordinator) this._recSyncCoordinator.pauseAll();
           this.loadRecListPage();
         } else {
-          this.$nextTick(() => this.attachRecTimelineLanes());
+          this.$nextTick(() => {
+            this._ensureRecPlayerAttached();
+            this.attachRecTimelineLanes();
+            if (this.recSyncMode) {
+              this.refreshRecSyncTiles(true);
+            }
+          });
         }
+      },
+
+      async setRecSyncMode(enabled) {
+        const next = Boolean(enabled);
+        this.recSyncMode = next;
+        writeBoolPref(C.STORAGE_KEYS.RECORDINGS_SYNC_MODE, next);
+        if (this._recSyncCoordinator) {
+          this._recSyncCoordinator.setEnabled(next);
+        }
+        if (next) {
+          await this.$nextTick();
+          await this.refreshRecSyncTiles(true);
+        }
+      },
+
+      async refreshRecSyncTiles(forceSeek = false) {
+        if (!this._recSyncCoordinator || !this.recSyncMode || this.recViewMode !== "player") {
+          return;
+        }
+        const secCams = this.recSyncSecondaryCameras;
+        const secIds = secCams.map((c) => c.id);
+        this._recSyncCoordinator.setContext(
+          this.recDate,
+          this.displayTimezone,
+          this.recFilterMode === "locked"
+        );
+        this._recSyncCoordinator.setCompatH264(this.recPlayerSnap.compatH264);
+        this._recSyncCoordinator.setPlaybackRate(this.recPlayerSnap.playbackRate);
+        secIds.forEach((cid) => {
+          const el = document.getElementById(`nvr-rec-sync-${cid}`);
+          this._recSyncCoordinator.attachTileElement(cid, el);
+        });
+        await this._recSyncCoordinator.ensureLoaded(secIds);
+        this._recSyncCoordinator.syncToMaster(
+          secIds,
+          this.recEffectivePlayheadMs,
+          Boolean(this.recPlayerSnap.playing),
+          forceSeek
+        );
+      },
+
+      promoteSyncCamera(camId) {
+        if (!camId || camId === this.recActiveCameraId) return;
+        this.switchRecActiveCamera(camId, this.recEffectivePlayheadMs);
+      },
+
+      openRecQuickPreview(clip) {
+        if (!clip) return;
+        this.recQuickModal = {
+          open: true,
+          clip,
+          compatH264: this.preferH264Compat,
+          speed: C.RECORDINGS_PLAYER.DEFAULT_SPEED,
+        };
+        this.$nextTick(() => this._syncRecQuickVideo());
+      },
+
+      closeRecQuickPreview() {
+        const el = document.getElementById("nvr-rec-quick-video");
+        if (el) REC_PLAYER.clearVideoElement(el);
+        this.recQuickModal.open = false;
+        this.recQuickModal.clip = null;
+      },
+
+      _syncRecQuickVideo() {
+        const el = document.getElementById("nvr-rec-quick-video");
+        if (!el || !this.recQuickModal.clip) return;
+        el.src = API.recordingStreamUrl(this.recQuickModal.clip.id, this.recQuickModal.compatH264);
+        el.playbackRate = this.recQuickModal.speed;
+        el.play().catch(() => {});
+      },
+
+      setRecQuickSpeed(spd) {
+        this.recQuickModal.speed = Number(spd) || C.RECORDINGS_PLAYER.DEFAULT_SPEED;
+        const el = document.getElementById("nvr-rec-quick-video");
+        if (el) el.playbackRate = this.recQuickModal.speed;
+      },
+
+      toggleRecQuickCompat() {
+        this.recQuickModal.compatH264 = !this.recQuickModal.compatH264;
+        this.$nextTick(() => this._syncRecQuickVideo());
+      },
+
+      captureRecQuickSnapshot() {
+        const el = document.getElementById("nvr-rec-quick-video");
+        const dataUrl = PLAYER.captureVideoFrameDataUrl(
+          el,
+          C.RECORDINGS_PLAYER.SNAPSHOT_JPEG_QUALITY
+        );
+        if (!dataUrl) {
+          this.pushToast("No decoded frame ready for snapshot yet", "error");
+          return;
+        }
+        const camName = this.recActiveCamera ? this.recActiveCamera.name : "clip";
+        const link = document.createElement("a");
+        link.href = dataUrl;
+        link.download = `${camName.replace(/[^a-zA-Z0-9_-]+/g, "_")}_preview.jpg`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        this.pushToast("Snapshot saved", "info");
+      },
+
+      openQuickPreviewInTimeline() {
+        const clip = this.recQuickModal.clip;
+        this.closeRecQuickPreview();
+        if (clip) this.watchClipFromList(clip);
       },
 
       openActiveCameraLive() {
@@ -3386,6 +3567,9 @@
         if (this._recPlayer) {
           this._ensureRecPlayerAttached();
           this._recPlayer.togglePlay();
+          if (this.recSyncMode) {
+            this.refreshRecSyncTiles(false);
+          }
         }
       },
 
@@ -3401,6 +3585,7 @@
         const numeric = Number(rate);
         writeJsonPref(C.STORAGE_KEYS.RECORDINGS_SPEED, numeric);
         if (this._recPlayer) this._recPlayer.setPlaybackRate(numeric);
+        if (this._recSyncCoordinator) this._recSyncCoordinator.setPlaybackRate(numeric);
       },
 
       toggleRecMute() {
@@ -3461,6 +3646,9 @@
       toggleRecCompatH264() {
         if (this._recPlayer) {
           this._recPlayer.setCompatH264(!this.recPlayerSnap.compatH264);
+          if (this.recSyncMode) {
+            this.refreshRecSyncTiles(true);
+          }
         }
       },
 
@@ -5282,6 +5470,8 @@
             this.closeSettingsSubDialog();
           } else if (this.recDeleteModal.open) {
             this.closeRangeDeleteConfirm();
+          } else if (this.recQuickModal.open) {
+            this.closeRecQuickPreview();
           } else if (this.recCalendarOpen) {
             this.recCalendarOpen = false;
           } else if (this.recCamMenuOpen) {
@@ -5330,7 +5520,8 @@
           this.cameraSheetOpen ||
           this.addCameraModalOpen ||
           this.copyRecModal.open ||
-          this.recDeleteModal.open;
+          this.recDeleteModal.open ||
+          this.recQuickModal.open;
 
         if (
           this.route === C.ROUTES.RECORDINGS &&

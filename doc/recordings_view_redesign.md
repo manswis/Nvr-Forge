@@ -524,3 +524,36 @@ If triggered, Phase R3 runs a strict spike before any production refactor:
 ### Phase R3 — Optional HLS Byte-Range Spike *(Deferred — Only If Triggered by R1 Live Gate)*
 - [ ] Evaluate boundary transition smoothness on `lab` across Safari & Chrome after Phase R1 completes.
 - [ ] *(Only if boundary stutter > 150 ms)* Run 12-clip real MediaMTX `fMP4` box/timestamp spike and report Go/No-Go before any production HLS work.
+
+---
+
+## 8. Phase R4 — Pro NVR Enhancements (View-Switch Pause, List Quick-Preview & Synchronized Multi-Camera Playback)
+
+### 8.1 Playback Lifecycle on Tab / Route Transitions
+1. **Switch to `List` tab (`Player → List`):** Immediately **pause** `_recPlayer` inside `setRecViewMode("list")` while preserving `playheadMs` and buffer state, so audio never leaks behind the table and returning to `Player` resumes at the exact frame.
+2. **Navigate away from `Recordings` (`Recordings → Live / Telemetry`):** Pause and run `teardownRecordingsWorkspace()` so HTTP `206` connections and hardware video decoders are released immediately for Live View WebRTC.
+
+### 8.2 `List` Tab Dual-Action `Watch` Pattern (Quick-Preview Modal + Timeline Escalation)
+- **Why:** Users triaging clips in `List` (bulk lock, download, delete) should not lose their scroll position, page number, or checkbox selection every time they inspect a clip.
+- **Interaction:**
+  - **`Watch` (primary action on a List row):** Opens a lightweight **Inline Clip Quick-Preview Modal** right over the `List` tab with standalone playback controls (`Play/Pause`, scrub bar, `0.5×–4×`, `H.264 Compat`, `Snapshot`, `Download`, `Lock`).
+  - **`Open in Timeline →` (inside Quick-Preview Modal + row icon):** Closes the modal, switches to `Player` tab, and commits `playClip(clip, true)` on the continuous timeline so the user can inspect surrounding gaps and other cameras.
+
+### 8.3 Synchronized Multi-Camera Playback (`Active Only` vs `Multi-Cam Sync`)
+- **Mode Switcher (in `Lanes` popover & stage header):**
+  - **`Single Focus` (default, 1 decoder):** Plays only the active/primary camera for minimum bandwidth and mobile battery usage.
+  - **`Sync All Visible` (up to `AppConstants.MAX_SYNC_VIDEO_TILES = 4` decoders):** Plays all visible timeline lanes together against a **single shared master wall-clock (`masterEpochMs`)**.
+- **Master Clock & Gap/Drift Rules (Professional NVR Standard):**
+  - **Shared Transport:** `Play/Pause`, `±10s`, `0.5×–4×`, and timeline scrub drive `masterEpochMs` across all active tiles simultaneously.
+  - **Per-Tile Gap Handling:** If a secondary camera has no clip at `masterEpochMs`, that tile pauses cleanly with a subtle `"No footage"` badge while other cameras keep playing; it auto-resumes as soon as `masterEpochMs` enters its next clip.
+  - **Drift Guard:** Every `500 ms`, secondary tiles drifting `> 750 ms` from `masterEpochMs` resync in-place (`currentTime` adjust, or clip reload if across a boundary).
+  - **Single-Audio Rule:** Only the **Primary** camera outputs audio (`muted = false`); all secondary tiles remain muted (`muted = true`).
+- **1-Click Promote to Primary (`Spotlight 1+N` Layout):**
+  - Displays the **Primary** camera in a large `16:9` spotlight frame with secondary synced cameras in a compact side/bottom strip.
+  - Clicking any secondary tile (or its **`Make Primary`** button, or its timeline lane) promotes it to the Primary spotlight, transfers audio unmute to it, and pins its lane to the top of the timeline without interrupting playback.
+
+### Phase R4 Tasks
+- [x] **R4.1 (Quick Win):** Pause `_recPlayer` (and any secondary sync tiles) on `setRecViewMode("list")` in `app/static/js/app.js`.
+- [x] **R4.2:** Add lightweight **Inline Clip Quick-Preview Modal** for `List → Watch` (`nvr-rec-quick-video`, speed `0.5×–4×`, `H.264 Compat`, `Snapshot`, `Download`, `Lock`) with **`Open in Timeline →`** escalation button.
+- [x] **R4.3:** Add `SyncPlaybackCoordinator` (`app/static/js/recordings_sync.js`) driving up to 4 total decoders from a shared `masterEpochMs` clock with `750 ms` drift correction, strict muted secondary tiles, and per-tile `"No footage"` gap badges.
+- [x] **R4.4:** Add `Active only | All visible` toggle in `Lanes` menu + `Spotlight (1+N)` layout with 1-click **`Make Primary`** promotion on every synced tile.

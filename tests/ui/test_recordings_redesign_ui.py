@@ -40,6 +40,7 @@ def test_recordings_redesign_assets_hygiene_and_compiled_css() -> None:
         _STATIC_DIR / "js" / "recordings_ctrl.js",
         _STATIC_DIR / "js" / "recordings_player.js",
         _STATIC_DIR / "js" / "recordings_timeline.js",
+        _STATIC_DIR / "js" / "recordings_sync.js",
         _STATIC_DIR / "js" / "app.js",
     ]
     for path in js_files:
@@ -73,6 +74,8 @@ def test_recordings_redesign_assets_hygiene_and_compiled_css() -> None:
         ".ui-rec-range-bar",
         ".ui-rec-hover-card",
         ".ui-rec-hover-thumb",
+        ".ui-rec-sync-strip",
+        ".ui-rec-sync-tile",
         ".ui-rec-overlay-tl",
         ".ui-rec-overlay-tr",
         ".ui-rec-center-overlay",
@@ -146,3 +149,15 @@ def test_recordings_redesign_guardrails_g1_to_g4_and_lifecycle() -> None:
     assert "recHoverInfo.thumb" in index_html
     assert "ui-rec-hover-thumb" in index_html
     assert "dataset.recLane" in app_js
+
+    # Phase R4: Pause on List/route leave, Quick-Preview modal + Timeline escalation, Sync Grid + Make Primary
+    sync_js = (_STATIC_DIR / "js" / "recordings_sync.js").read_text(encoding="utf-8")
+    assert "MAX_SYNC_VIDEO_TILES: 4" in constants_js
+    assert "SYNC_DRIFT_THRESHOLD_MS: 750" in constants_js
+    assert "SyncPlaybackCoordinator" in sync_js
+    assert "entry.el.muted = true" in sync_js
+    assert "openRecQuickPreview" in index_html
+    assert "openQuickPreviewInTimeline" in index_html
+    assert "Make Primary" in index_html
+    assert "promoteSyncCamera" in app_js
+    assert "this._recPlayer.pause()" in app_js

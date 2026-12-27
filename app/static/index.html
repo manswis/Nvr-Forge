@@ -31,8 +31,8 @@
       } catch (_e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/static/css/app.css?v=r3">
-  <script defer src="/static/js/constants.js?v=r3"></script>
+  <link rel="stylesheet" href="/static/css/app.css?v=r4">
+  <script defer src="/static/js/constants.js?v=r4"></script>
   <script defer src="/static/js/theme.js?v=l4b"></script>
   <script defer src="/static/js/api_client.js?v=r3"></script>
   <script defer src="/static/js/layout_store.js?v=l4b"></script>
@@ -42,11 +42,12 @@
   <script defer src="/static/js/recordings_ctrl.js?v=r3"></script>
   <script defer src="/static/js/recordings_player.js?v=r3"></script>
   <script defer src="/static/js/recordings_timeline.js?v=r3"></script>
+  <script defer src="/static/js/recordings_sync.js?v=r4"></script>
   <script defer src="/static/js/charts.js?v=l4d"></script>
   <script defer src="/static/js/settings_ctrl.js?v=l4d"></script>
   <script defer src="/static/js/schedule_ctrl.js?v=l4d"></script>
   <script defer src="/static/js/hardware_ctrl.js?v=l4d"></script>
-  <script defer src="/static/js/app.js?v=r3"></script>
+  <script defer src="/static/js/app.js?v=r4"></script>
   <script defer src="/static/js/vendor/alpine.min.js?v=l4b"></script>
 </head>
 <body class="min-h-[100dvh] bg-canvas text-text-primary">
@@ -1231,6 +1232,13 @@
                       <span class="font-semibold">Timeline Lanes</span>
                       <span class="text-text-muted">Active stays pinned</span>
                     </div>
+                    <div class="flex items-center justify-between gap-2 text-xs">
+                      <span class="text-text-secondary">Playback</span>
+                      <div class="ui-segmented" role="group" aria-label="Multi-camera playback mode">
+                        <button type="button" class="ui-segmented-btn" :data-active="!recSyncMode" @click="setRecSyncMode(false)">Active only</button>
+                        <button type="button" class="ui-segmented-btn" :data-active="recSyncMode" @click="setRecSyncMode(true)">All visible</button>
+                      </div>
+                    </div>
                     <div class="grid grid-cols-2 gap-1.5">
                       <button type="button" class="ui-preset-chip" :data-active="recLanesPref.preset === 'active_only'" @click="setRecLanePreset('active_only')">Active only</button>
                       <button type="button" class="ui-preset-chip" :data-active="recLanesPref.preset === 'default'" @click="setRecLanePreset('default')">Default (Max 4)</button>
@@ -1354,6 +1362,42 @@
                   </div>
                 </template>
               </div>
+
+              <!-- Secondary Synchronized Camera Tiles (Spotlight 1+N Mode, Max 4 Total Decoders) -->
+              <template x-if="recSyncMode && recSyncSecondaryCameras.length > 0">
+                <div class="ui-rec-sync-strip" aria-label="Synchronized secondary cameras">
+                  <template x-for="syncCam in recSyncSecondaryCameras" :key="syncCam.id">
+                    <div class="ui-rec-sync-tile" @click="promoteSyncCamera(syncCam.id)">
+                      <video
+                        :id="'nvr-rec-sync-' + syncCam.id"
+                        class="w-full h-full object-contain"
+                        muted
+                        playsinline
+                        preload="auto"
+                      ></video>
+                      <div class="ui-rec-overlay-tl flex items-center gap-1.5">
+                        <span class="ui-rec-player-pill" x-text="syncCam.name"></span>
+                        <span
+                          class="ui-tag"
+                          x-text="(recSyncTileStates[syncCam.id] && recSyncTileStates[syncCam.id].label) || 'Synced'"
+                        ></span>
+                      </div>
+                      <div class="ui-rec-overlay-tr pointer-events-auto">
+                        <button
+                          type="button"
+                          class="ui-btn-secondary ui-btn-compact"
+                          @click.stop="promoteSyncCamera(syncCam.id)"
+                        >Make Primary</button>
+                      </div>
+                      <template x-if="recSyncTileStates[syncCam.id] && recSyncTileStates[syncCam.id].status === 'no_footage'">
+                        <div class="ui-rec-center-overlay">
+                          <span class="text-xs font-medium text-white/90" x-text="recSyncTileStates[syncCam.id].label || 'No footage'"></span>
+                        </div>
+                      </template>
+                    </div>
+                  </template>
+                </div>
+              </template>
 
               <!-- Transport Bar -->
               <div class="ui-rec-transport" role="toolbar" aria-label="Playback transport">
@@ -1731,7 +1775,8 @@
                           </td>
                           <td class="px-3 py-2 text-right whitespace-nowrap">
                             <div class="inline-flex items-center gap-1">
-                              <button type="button" class="ui-btn-secondary ui-btn-compact" @click="watchClipFromList(clip)">Watch</button>
+                              <button type="button" class="ui-btn-secondary ui-btn-compact" @click="openRecQuickPreview(clip)">Watch</button>
+                              <button type="button" class="ui-btn-ghost ui-btn-compact" title="Open in timeline" @click="watchClipFromList(clip)">Timeline</button>
                               <template x-if="isAdmin">
                                 <button type="button" class="ui-btn-ghost ui-btn-compact" @click="toggleClipLock(clip)" x-text="clip.is_locked ? 'Unlock' : 'Lock'"></button>
                               </template>
@@ -1767,7 +1812,8 @@
                       <div class="flex flex-wrap items-center gap-1.5 pt-1">
                         <span class="ui-tag" x-text="(clip.stream_type === 0 ? 'HD' : 'SD') + ' · ' + formatDuration(clip.trimmed_duration_sec || clip.duration_sec)"></span>
                         <span x-show="clip.is_locked" class="ui-tag ui-status-ok">Locked</span>
-                        <button type="button" class="ui-btn-secondary ui-btn-compact ml-auto" @click="watchClipFromList(clip)">Watch</button>
+                        <button type="button" class="ui-btn-secondary ui-btn-compact ml-auto" @click="openRecQuickPreview(clip)">Watch</button>
+                        <button type="button" class="ui-btn-ghost ui-btn-compact" @click="watchClipFromList(clip)">Timeline</button>
                       </div>
                     </div>
                   </div>
@@ -4348,6 +4394,50 @@
             </div>
           </div>
         </template>
+      </div>
+    </div>
+  </template>
+
+  <!-- INLINE CLIP QUICK-PREVIEW MODAL (List View Watch -> Inline Popup or Open in Timeline) -->
+  <template x-if="recQuickModal.open && recQuickModal.clip">
+    <div
+      class="ui-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Clip quick preview"
+      @click.self="closeRecQuickPreview()"
+    >
+      <div class="ui-modal-panel ui-modal-lg ui-modal-glass p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="min-w-0">
+            <h3 class="text-sm font-semibold truncate" x-text="(recActiveCamera ? recActiveCamera.name : 'Clip') + ' · ' + formatLocalTime(recQuickModal.clip.trimmed_start_utc || recQuickModal.clip.start_utc)"></h3>
+            <p class="text-xs text-text-secondary tabular-nums" x-text="formatDuration(recQuickModal.clip.trimmed_duration_sec || recQuickModal.clip.duration_sec) + ' · ' + formatBytes(recQuickModal.clip.size_bytes)"></p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" class="ui-btn-primary ui-btn-compact" @click="openQuickPreviewInTimeline()">Open in Timeline</button>
+            <button type="button" class="ui-btn-ghost ui-btn-compact" aria-label="Close preview" @click="closeRecQuickPreview()">Close</button>
+          </div>
+        </div>
+        <div class="aspect-video w-full bg-black rounded-lg overflow-hidden border border-subtle">
+          <video id="nvr-rec-quick-video" class="w-full h-full object-contain" controls playsinline></video>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5">
+            <div class="ui-segmented" role="group" aria-label="Preview speed">
+              <template x-for="spd in C.RECORDINGS_PLAYER.SPEEDS" :key="spd">
+                <button type="button" class="ui-segmented-btn tabular-nums" :data-active="recQuickModal.speed === spd" @click="setRecQuickSpeed(spd)" x-text="spd + 'x'"></button>
+              </template>
+            </div>
+            <button type="button" class="ui-btn-secondary ui-btn-compact" :aria-pressed="String(recQuickModal.compatH264)" @click="toggleRecQuickCompat()" x-text="recQuickModal.compatH264 ? 'H.264 Compat: ON' : 'H.264 Compat'"></button>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" class="ui-btn-secondary ui-btn-compact" @click="captureRecQuickSnapshot()">Snapshot</button>
+            <button type="button" class="ui-btn-secondary ui-btn-compact" @click="downloadSingleClip(recQuickModal.clip)">Download</button>
+            <template x-if="isAdmin">
+              <button type="button" class="ui-btn-secondary ui-btn-compact" @click="toggleClipLock(recQuickModal.clip)" x-text="recQuickModal.clip.is_locked ? 'Unlock' : 'Lock'"></button>
+            </template>
+          </div>
+        </div>
       </div>
     </div>
   </template>
