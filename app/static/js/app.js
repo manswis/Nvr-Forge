@@ -1528,7 +1528,6 @@
         playerPool.disconnectAll();
         if (nextRoute === C.ROUTES.RECORDINGS) {
           this.initRecordingsWorkspace();
-          await this.loadRecordings(this.recIndexClips.length > 0);
           return;
         }
         this.teardownRecordingsWorkspace();
@@ -2847,6 +2846,15 @@
         return REC.formatDurationHuman(sec);
       },
 
+      _ensureRecPlayerAttached() {
+        if (!this._recPlayer) return;
+        const slotA = document.getElementById("nvr-rec-video-a");
+        const slotB = document.getElementById("nvr-rec-video-b");
+        if (slotA || slotB) {
+          this._recPlayer.attachElements(slotA, slotB);
+        }
+      },
+
       initRecordingsWorkspace() {
         if (!this.authStatus.authenticated) return;
         if (
@@ -2882,11 +2890,7 @@
         }
 
         this.$nextTick(() => {
-          const slotA = document.getElementById("nvr-rec-video-a");
-          const slotB = document.getElementById("nvr-rec-video-b");
-          if (this._recPlayer && (slotA || slotB)) {
-            this._recPlayer.attachElements(slotA, slotB);
-          }
+          this._ensureRecPlayerAttached();
           this.attachRecTimelineLanes();
         });
 
@@ -3000,6 +3004,7 @@
                 return;
               }
               if (this._recPlayer) {
+                this._ensureRecPlayerAttached();
                 this._recPlayer.commitSeek(epochMs, { autoplay: true });
               }
               this.redrawRecTimeline();
@@ -3378,7 +3383,10 @@
       },
 
       toggleRecPlay() {
-        if (this._recPlayer) this._recPlayer.togglePlay();
+        if (this._recPlayer) {
+          this._ensureRecPlayerAttached();
+          this._recPlayer.togglePlay();
+        }
       },
 
       recStepClip(delta) {

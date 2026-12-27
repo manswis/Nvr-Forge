@@ -405,7 +405,11 @@
 
     _loadClipAtTime(clip, mediaTimeSec, targetEpochMs, shouldPlay) {
       const activeEl = this._activeEl();
-      if (!activeEl) return;
+      if (!activeEl) {
+        this._state.playheadMs = targetEpochMs;
+        this._emitState();
+        return;
+      }
 
       // Fast path 1: Same clip already active -> seek cleanly in-place (zero network reload).
       if (this._activeClip && this._activeClip.id === clip.id && activeEl.getAttribute("src")) {

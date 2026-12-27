@@ -139,7 +139,7 @@ def test_sprite_dimensions_and_ffmpeg_command_builder(tmp_path: Path) -> None:
     cmd = build_sprite_ffmpeg_cmd(src, tmp, rows=rows_partial, width_px=w)
     assert cmd[:3] == ["nice", "-n", str(AppConstants.SPRITE_NICE_LEVEL)]
     assert "-skip_frame" in cmd and "nokey" in cmd
-    assert f"tile={AppConstants.SPRITE_COLS}x{rows_partial}" in cmd
+    assert any(f"tile={AppConstants.SPRITE_COLS}x{rows_partial}" in part for part in cmd)
     assert cmd[-1] == str(tmp)
 
 
@@ -294,8 +294,16 @@ def test_sprite_cleanup_parity_and_orphan_reconcile(tmp_path: Path) -> None:
         vod.resolve_sprite_path("missing")
 
     # Path traversal rejected
+    trav_mp4 = cam_dir / "trav.mp4"
+    trav_mp4.write_bytes(b"mp4")
     rec_repo.upsert_clip(
-        _make_clip("c_trav", mp4_vod, sprite_rel_path="../../secret.jpg")
+        _make_clip(
+            "c_trav",
+            trav_mp4,
+            start_utc="2026-12-07T08:00:00Z",
+            end_utc="2026-12-07T08:03:00Z",
+            sprite_rel_path="../../secret.jpg",
+        )
     )
     with pytest.raises(ValidationError):
         vod.resolve_sprite_path("c_trav")
@@ -305,7 +313,13 @@ def test_sprite_cleanup_parity_and_orphan_reconcile(tmp_path: Path) -> None:
 
     # Missing sprite file on disk -> 404 ResourceNotFoundError
     rec_repo.upsert_clip(
-        _make_clip("c_missing_file", mp4_vod, sprite_rel_path="cam_cam_1/nope.sprite.jpg")
+        _make_clip(
+            "c_missing_file",
+            mp4_vod,
+            start_utc="2026-12-07T08:10:00Z",
+            end_utc="2026-12-07T08:13:00Z",
+            sprite_rel_path="cam_cam_1/nope.sprite.jpg",
+        )
     )
     with pytest.raises(ResourceNotFoundError):
         vod.resolve_sprite_path("c_missing_file")
