@@ -15,7 +15,6 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
 from app.config import AppConstants
-
 from app.schemas.recordings import (
     CameraCoverageResponse,
     CoverageSpanResponse,
