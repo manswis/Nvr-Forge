@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from app.db.database import SqliteDatabase
 from app.domain.errors import ValidationError
 from app.domain.models import RecordingClip
+from app.domain.telemetry import DailyCameraVolume
 
 
 def _row_to_clip(row: sqlite3.Row) -> RecordingClip:
@@ -279,3 +280,30 @@ class SqliteRecordingRepository:
         with self._db.transaction() as tx:
             rows = tx.execute(sql, (limit,)).fetchall()
         return [_row_to_clip(r) for r in rows]
+
+    def summarize_daily_volume_by_camera(
+        self,
+        start_utc: str,
+        end_utc: str,
+    ) -> list[DailyCameraVolume]:
+        """Return grouped daily byte totals per camera in one SQL query."""
+        sql = """
+        SELECT
+            substr(start_utc, 1, 10) AS day_utc,
+            camera_id,
+            COALESCE(SUM(size_bytes), 0) AS total_bytes
+        FROM recordings
+        WHERE start_utc >= ? AND start_utc < ?
+        GROUP BY substr(start_utc, 1, 10), camera_id
+        ORDER BY day_utc ASC, camera_id ASC;
+        """
+        with self._db.transaction() as tx:
+            rows = tx.execute(sql, (start_utc, end_utc)).fetchall()
+        return [
+            DailyCameraVolume(
+                day_utc=str(r["day_utc"]),
+                camera_id=str(r["camera_id"]),
+                total_bytes=int(r["total_bytes"]),
+            )
+            for r in rows
+        ]

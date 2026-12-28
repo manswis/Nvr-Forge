@@ -27,6 +27,12 @@ from app.domain.models import (
     UserRecord,
     WebhookTarget,
 )
+from app.domain.telemetry import (
+    DailyCameraVolume,
+    IncidentNoteRecord,
+    IncidentRecord,
+    TelemetrySampleRow,
+)
 
 
 class Clock(Protocol):
@@ -286,6 +292,73 @@ class RecordingRepository(Protocol):
 
     def list_missing_sprites(self, limit: int) -> list[RecordingClip]:
         """Return newest indexed clips lacking a generated trickplay sprite sheet."""
+        ...
+
+    def summarize_daily_volume_by_camera(
+        self,
+        start_utc: str,
+        end_utc: str,
+    ) -> list[DailyCameraVolume]:
+        """Return grouped daily byte totals per camera across ``[start_utc, end_utc)``."""
+        ...
+
+
+class TelemetryRepository(Protocol):
+    """Persistence contract for 5-minute telemetry ring buffer and shared incident state."""
+
+    def upsert_samples(self, samples: Sequence[TelemetrySampleRow]) -> None:
+        """Insert or replace 5-minute bucketed telemetry samples."""
+        ...
+
+    def list_samples_in_range(self, start_utc: str, end_utc: str) -> list[TelemetrySampleRow]:
+        """Return all camera & host samples in ``[start_utc, end_utc]`` ordered chronologically."""
+        ...
+
+    def prune_samples_before(self, cutoff_utc: str) -> int:
+        """Delete samples older than ``cutoff_utc``; returns deleted row count."""
+        ...
+
+    def upsert_incident(self, incident: IncidentRecord) -> None:
+        """Insert or update an outage incident preserving existing ack metadata."""
+        ...
+
+    def ensure_incident_exists(
+        self,
+        incident_key: str,
+        camera_id: str,
+        started_at_utc: str,
+    ) -> None:
+        """Ensure parent incident row exists before attaching notes or acks."""
+        ...
+
+    def set_incident_ack(
+        self,
+        incident_key: str,
+        ack_at_utc: str | None,
+        ack_by: str | None,
+    ) -> bool:
+        """Set or clear incident acknowledgement metadata; returns True if updated."""
+        ...
+
+    def list_incidents_in_range(self, start_utc: str, end_utc: str) -> list[IncidentRecord]:
+        """Return persisted incidents overlapping ``[start_utc, end_utc]``."""
+        ...
+
+    def add_incident_note(
+        self,
+        incident_key: str,
+        created_at_utc: str,
+        author: str,
+        note_text: str,
+    ) -> IncidentNoteRecord:
+        """Append a bounded investigation note to an incident."""
+        ...
+
+    def list_notes_for_incidents(
+        self,
+        incident_keys: Sequence[str],
+    ) -> dict[str, list[IncidentNoteRecord]]:
+        """Batch-fetch investigation notes grouped by ``incident_key``."""
         ...
 
 

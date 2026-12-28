@@ -176,6 +176,52 @@ ALTER TABLE recordings
     ADD COLUMN sprite_meta_json TEXT;
 """
 
+_V7_MIGRATION_SQL = f"""
+CREATE TABLE IF NOT EXISTS telemetry_samples (
+    ts_bucket_utc TEXT NOT NULL,
+    camera_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    bitrate_kbps REAL NOT NULL DEFAULT 0,
+    fps REAL NOT NULL DEFAULT 0,
+    loss_pct REAL NOT NULL DEFAULT 0,
+    signal_dbm REAL,
+    disk_write_p95_ms REAL,
+    cpu_pct REAL,
+    mem_used_mb REAL,
+    mem_total_mb REAL,
+    temp_c REAL,
+    ai_p95_ms REAL,
+    dropped_frames INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (ts_bucket_utc, camera_id)
+);
+CREATE INDEX IF NOT EXISTS idx_telemetry_samples_ts
+    ON telemetry_samples (ts_bucket_utc);
+
+CREATE TABLE IF NOT EXISTS incidents (
+    incident_key TEXT PRIMARY KEY,
+    camera_id TEXT NOT NULL,
+    started_at_utc TEXT NOT NULL,
+    ended_at_utc TEXT,
+    failed_stage INTEGER,
+    diagnosed INTEGER NOT NULL DEFAULT 0,
+    cause TEXT NOT NULL DEFAULT '',
+    ack_at_utc TEXT,
+    ack_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_incidents_started
+    ON incidents (started_at_utc DESC);
+
+CREATE TABLE IF NOT EXISTS incident_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    incident_key TEXT NOT NULL REFERENCES incidents(incident_key) ON DELETE CASCADE,
+    created_at_utc TEXT NOT NULL,
+    author TEXT NOT NULL,
+    note_text TEXT NOT NULL CHECK (length(note_text) <= {AppConstants.TELEMETRY_INCIDENT_NOTE_MAX_LEN})
+);
+CREATE INDEX IF NOT EXISTS idx_incident_notes_key
+    ON incident_notes (incident_key, id);
+"""
+
 _MIGRATIONS: tuple[tuple[int, str], ...] = (
     (1, _V1_MIGRATION_SQL),
     (2, _V2_MIGRATION_SQL),
@@ -183,6 +229,7 @@ _MIGRATIONS: tuple[tuple[int, str], ...] = (
     (4, _V4_MIGRATION_SQL),
     (5, _V5_MIGRATION_SQL),
     (6, _V6_MIGRATION_SQL),
+    (7, _V7_MIGRATION_SQL),
 )
 
 

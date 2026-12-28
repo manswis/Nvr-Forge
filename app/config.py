@@ -219,7 +219,7 @@ class AppConstants:
     DB_FILENAME: str = "nvr.db"
     DB_BACKUP_SUFFIX: str = ".pre_migration.bak"
     DB_BUSY_TIMEOUT_MS: int = 5000
-    DB_LATEST_SCHEMA_VERSION: int = 6
+    DB_LATEST_SCHEMA_VERSION: int = 7
 
     # --- Multi-Provider & Local LAN Constants ---
     PROVIDER_ID_TRUECLOUD: str = "truecloud"
@@ -370,6 +370,23 @@ class AppConstants:
     RECORDING_INDEX_DEFAULT_PAGE_SIZE: int = 50
     RECORDING_INDEX_MAX_PAGE_SIZE: int = 500
     RECORDING_RANGE_MAX_BULK_CLIPS: int = 500
+
+    # --- Telemetry Time-Series, Alert Rules & Incidents (Phase T1) ---
+    TELEMETRY_BUCKET_SEC: int = 300
+    TELEMETRY_RETENTION_DAYS: int = 7
+    TELEMETRY_MAX_BUCKETS: int = 2016
+    TELEMETRY_HOST_ENTITY_ID: str = "__host__"
+    TELEMETRY_VOLUME_DAYS: int = 14
+    TELEMETRY_STALE_SEC: int = 15
+    TELEMETRY_INCIDENT_NOTE_MAX_LEN: int = 300
+    TELEMETRY_INCIDENT_NOTES_MAX: int = 50
+    TELEMETRY_ALLOWED_HOURS: tuple[int, ...] = (6, 12, 24, 72, 168)
+    TELEMETRY_THR_SIGNAL_DBM: float = -100.0
+    TELEMETRY_THR_AI_P95_MS: float = 35.0
+    TELEMETRY_THR_DROPS_PER_BUCKET: int = 3
+    TELEMETRY_THR_DISK_P95_MS: float = 100.0
+    TELEMETRY_THR_OFFLINE_MIN: int = 5
+    TELEMETRY_THR_COVERAGE_PCT: float = 95.0
 
     # --- Trickplay Scrub Sprites (Phase R2) ---
     SPRITE_SUFFIX: str = ".sprite.jpg"
