@@ -154,7 +154,7 @@ def test_build_incidents_and_ladder_all_branches_and_projection() -> None:
             ack_by="admin",
         )
     }
-    notes = {
+    notes: dict[str, tuple[IncidentNoteRecord, ...]] = {
         "c_live:2026-12-28T10:15:00Z": (
             IncidentNoteRecord(
                 1, "c_live:2026-12-28T10:15:00Z", "2026-12-28T10:19:00Z", "admin", "Checked"

@@ -5,7 +5,7 @@ Architectural Layer: Domain Core (100% pure, deterministic, zero I/O).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -346,10 +346,10 @@ def _infer_stage_from_events(run_states: Sequence[str], events: Sequence[EventEn
 
 def build_incidents_and_ladder(
     bucket_keys: Sequence[str],
-    series_by_cam: dict[str, AlignedCameraSeries],
+    series_by_cam: Mapping[str, AlignedCameraSeries],
     events: Sequence[EventEntry],
-    persisted_by_key: dict[str, IncidentRecord],
-    notes_by_key: dict[str, tuple[IncidentNoteRecord, ...]],
+    persisted_by_key: Mapping[str, IncidentRecord],
+    notes_by_key: Mapping[str, tuple[IncidentNoteRecord, ...]],
 ) -> tuple[IncidentView, ...]:
     """Group contiguous fault runs into incidents with 4-stage diagnostic ladders."""
     out: list[IncidentView] = []
