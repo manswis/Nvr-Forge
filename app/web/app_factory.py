@@ -24,6 +24,7 @@ from app.web.routers import (
     recordings,
     settings,
     streams,
+    telemetry,
     ui,
 )
 
@@ -64,6 +65,7 @@ def create_web_app(container: WebAppContainer) -> FastAPI:
     app.include_router(recordings.router)
     app.include_router(settings.router)
     app.include_router(events.router)
+    app.include_router(telemetry.router)
     app.include_router(ui.router)
     app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
     return app

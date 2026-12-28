@@ -59,6 +59,7 @@ from app.services.recorder_ipc import IpcHandler, RecorderIpcServer
 from app.services.recording_indexer import RecordingIndexer
 from app.services.retention_reaper import RetentionReaper, SystemClock
 from app.services.sprite_worker import SpriteWorkerQueue
+from app.services.telemetry_sampler import TelemetrySampler
 from app.services.usb_guard import UsbStorageGuard
 from app.services.webhook_notifier import WebhookNotifier
 
@@ -279,6 +280,7 @@ class RecorderManager:
         idle_rpc_executor: IdleRpcExecutor | None = None,
         rpc_lock_wait_sec: float = AppConstants.HW_RPC_LOCK_WAIT_SEC,
         sprite_worker: SpriteWorkerQueue | None = None,
+        telemetry_sampler: TelemetrySampler | None = None,
     ) -> None:
         self._camera_repo = camera_repo
         self._event_repo = event_repo
@@ -317,6 +319,7 @@ class RecorderManager:
         self._idle_rpc_executor: IdleRpcExecutor | None = idle_rpc_executor
         self._rpc_lock_wait_sec: float = rpc_lock_wait_sec
         self._sprite_worker: SpriteWorkerQueue | None = sprite_worker
+        self._telemetry_sampler: TelemetrySampler | None = telemetry_sampler
         self._rpc_locks: dict[str, asyncio.Lock] = {}
         self._ipc_server: RecorderIpcServer | None = None
         self._stop_event = asyncio.Event()
@@ -327,6 +330,23 @@ class RecorderManager:
     def storage_healthy(self) -> bool:
         """Return latest USB storage health status."""
         return self._storage_healthy
+
+    def run_telemetry_sample_once(self) -> int:
+        """Persist one 5-minute telemetry sample batch for active workers and host."""
+        if self._telemetry_sampler is None:
+            return 0
+        now_utc = datetime.fromtimestamp(self._clock.now_epoch_sec(), tz=UTC)
+        now_mono = self._clock.monotonic()
+        cameras = self._camera_repo.list_all()
+        workers = {cid: w.telemetry() for cid, w in self._workers.items()}
+        rows = self._telemetry_sampler.collect_and_persist_once(
+            cameras=cameras,
+            workers=workers,
+            storage_healthy=self._storage_healthy,
+            now_utc=now_utc,
+            now_mono=now_mono,
+        )
+        return len(rows)
 
     def worker_for(self, camera_id: str) -> CameraStreamWorker:
         """Return managed CameraStreamWorker for ``camera_id`` or raise ValidationError."""
@@ -987,6 +1007,17 @@ class RecorderManager:
                 self._periodic_loop(self._scheduler_interval_sec, self.run_scheduler_tick_once)
             )
         )
+        if self._telemetry_sampler is not None:
+            await asyncio.to_thread(self.run_telemetry_sample_once)
+            self._tasks.append(
+                asyncio.create_task(
+                    self._periodic_loop(
+                        float(AppConstants.TELEMETRY_BUCKET_SEC),
+                        lambda: asyncio.to_thread(self.run_telemetry_sample_once),
+                        initial_delay=True,
+                    )
+                )
+            )
 
     async def stop(self) -> None:
         """Signal graceful stop, cancel background tasks, drain workers, and close UDS IPC."""

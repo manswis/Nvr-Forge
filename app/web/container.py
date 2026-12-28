@@ -19,6 +19,7 @@ from app.services.provider_service import ProviderService
 from app.services.recorder_ipc import send_recorder_ipc_command
 from app.services.settings_service import SettingsService
 from app.services.stream_proxy import StreamProxyService
+from app.services.telemetry_service import TelemetryService
 from app.services.usb_guard import UsbStorageGuard
 from app.services.vod_service import VodService
 
@@ -68,3 +69,4 @@ class WebAppContainer:
     event_bus: EventBus
     ipc_client: RecorderIpcClient | None = None
     hardware_service: HardwareSettingsService | None = None
+    telemetry_service: TelemetryService | None = None

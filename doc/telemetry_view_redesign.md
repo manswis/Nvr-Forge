@@ -240,16 +240,16 @@ Add `summarize_daily_volume_by_camera(start_utc, end_utc, tz_name) -> list[Daily
 ## 4. Checkable Phased Execution Plan & Exit Gates
 
 ### Phase T1 — Vendor ECharts, Constants & SQLite v7 Telemetry Schema
-- [ ] Download and verify pinned `app/static/js/vendor/echarts.min.js` (`v5.5.1`) — zero runtime CDN.
+- [x] Download and verify pinned `app/static/js/vendor/echarts.min.js` (`v5.5.1`) — zero runtime CDN.
 - [x] Add `AppConstants.TELEMETRY_*` threshold & ring-buffer constants in [app/config.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/config.py) and bump `DB_LATEST_SCHEMA_VERSION = 7`.
 - [x] Add `_V7_MIGRATION_SQL` (`telemetry_samples`, `incidents`, `incident_notes`) in [app/db/database.py](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/db/database.py) with pre-migration WAL backup guard.
 - [x] Implement pure domain `app/domain/telemetry.py` + `TelemetryRepository` protocol + `SqliteTelemetryRepository` (`app/db/telemetry_repo.py`) + `summarize_daily_volume_by_camera()` (`app/db/recording_repo.py`) + unit tests (`tests/unit/test_telemetry_domain.py`, `tests/unit/test_telemetry_repo.py`).
 
 ### Phase T2 — Telemetry Sampler, Service & REST Endpoints
-- [ ] Implement `TelemetrySampler` (`app/services/telemetry_sampler.py`) wired into `RecorderManager` & `app/bootstrap.py` (5-min ring buffer + 7-day pruning + real USB write p95 / CPU / memory / thermal readouts).
-- [ ] Implement `TelemetryService` (`app/services/telemetry_service.py`) and register `/api/telemetry/window`, `/api/telemetry/incidents/{key}/ack`, `/api/telemetry/incidents/{key}/notes`, `/api/telemetry/export` in `app/web/routers/telemetry.py` + `app/web/app_factory.py`.
-- [ ] Add `window.nvrHeartbeat()` update hook on SSE messages and `/api/telemetry/window` polls (`STALE_S = 15` stale alert trigger).
-- [ ] Write integration & RBAC tests (`tests/integration/test_telemetry_api.py`).
+- [x] Implement `TelemetrySampler` & `LinuxHostMetricsReader` (`app/services/telemetry_sampler.py`) wired into `RecorderManager` & `app/bootstrap.py` (5-min ring buffer + 7-day pruning + real `/proc` CPU/mem/thermal readouts).
+- [x] Implement `TelemetryService` (`app/services/telemetry_service.py`), frozen DTOs (`app/schemas/telemetry.py`), and register `/api/telemetry/window`, `/api/telemetry/incidents/{key}/ack`, `/api/telemetry/incidents/{key}/notes`, `/api/telemetry/export` in `app/web/routers/telemetry.py` + `app/web/app_factory.py`.
+- [ ] Add `window.nvrHeartbeat()` update hook on SSE messages and `/api/telemetry/window` polls (`STALE_S = 15` stale alert trigger — wired in Phase T3 UI).
+- [x] Write unit & integration/RBAC tests (`tests/unit/test_telemetry_sampler.py`, `tests/integration/test_telemetry_api.py`).
 
 ### Phase T3 — 1:1 Frontend CSS, ECharts Modules & View 3 Markup
 - [ ] Author 1:1 semantic styles from `nvr-forge-telemetry_v3.html` in [frontend/input.css](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/frontend/input.css) mapped to NVR-Forge `--rgb-*` theme & 6-accent tokens (all `10px` prototype fonts normalized to `11px`, `overflow-x: clip`, coarse-pointer `>=40px/44px` touch targets) and compile [app/static/css/app.css](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/css/app.css).

@@ -22,6 +22,7 @@ from app.db.event_repo import SqliteEventRepository
 from app.db.provider_repo import SqliteProviderAccountRepository
 from app.db.recording_repo import SqliteRecordingRepository
 from app.db.settings_repo import SqliteSettingsRepository
+from app.db.telemetry_repo import SqliteTelemetryRepository
 from app.domain.enums import CameraDriver
 from app.domain.models import ProcessSpec, RetentionPolicy
 from app.domain.schedule import compute_effective_state
@@ -54,6 +55,8 @@ from app.services.retention_reaper import ClipLeaseManager, RetentionReaper
 from app.services.settings_service import SettingsService
 from app.services.sprite_worker import SpriteWorkerQueue
 from app.services.stream_proxy import StreamProxyService
+from app.services.telemetry_sampler import TelemetrySampler
+from app.services.telemetry_service import TelemetryService
 from app.services.usb_guard import PosixMountInspector, UsbStorageGuard
 from app.services.vault import AesGcmVault, load_or_create_master_key
 from app.services.vod_service import FfmpegMediaTranscoder, VodService
@@ -233,6 +236,8 @@ def build_recorder_manager(settings: RuntimeSettings) -> RecorderManager:
         max_locked_quota_pct=AppConstants.MAX_LOCKED_QUOTA_PCT,
     )
     sprite_worker = SpriteWorkerQueue(recordings_root=rec_root, recording_repo=rec_repo)
+    tel_repo = SqliteTelemetryRepository(db)
+    telemetry_sampler = TelemetrySampler(telemetry_repo=tel_repo)
     return RecorderManager(
         camera_repo=cam_repo,
         event_repo=ev_repo,
@@ -249,6 +254,7 @@ def build_recorder_manager(settings: RuntimeSettings) -> RecorderManager:
         rpc_channels=rpc_channels,
         idle_rpc_executor=build_live_idle_rpc_executor(),
         sprite_worker=sprite_worker,
+        telemetry_sampler=telemetry_sampler,
     )
 
 
@@ -337,6 +343,16 @@ def build_web_container(settings: RuntimeSettings) -> WebAppContainer:
         ipc_client=ipc_client,
         clock_sync_checker=SntpAndKernelClockSyncChecker(),
     )
+    tel_repo = SqliteTelemetryRepository(db)
+    telemetry_service = TelemetryService(
+        telemetry_repo=tel_repo,
+        recording_repo=rec_repo,
+        camera_repo=cam_repo,
+        event_repo=ev_repo,
+        settings_service=settings_service,
+        usb_guard=usb_guard,
+        ipc_client=ipc_client,
+    )
     return WebAppContainer(
         auth_service=auth_service,
         provider_service=provider_service,
@@ -349,6 +365,7 @@ def build_web_container(settings: RuntimeSettings) -> WebAppContainer:
         event_bus=EventBus(),
         ipc_client=ipc_client,
         hardware_service=hardware_service,
+        telemetry_service=telemetry_service,
     )
 
 
