@@ -295,6 +295,10 @@
       _recHatchOffset: 0,
       _recHatchTimer: null,
       recSyncMode: readBoolPref(C.STORAGE_KEYS.RECORDINGS_SYNC_MODE, false),
+      recSyncLimit: Number(
+        readJsonPref(C.STORAGE_KEYS.RECORDINGS_SYNC_LIMIT, C.RECORDINGS_PLAYER.MAX_SYNC_VIDEO_TILES)
+      ) || C.RECORDINGS_PLAYER.MAX_SYNC_VIDEO_TILES,
+      recSyncFocused: false,
       recSyncTileStates: {},
       _recSyncCoordinator: null,
       _recSyncTimer: null,
@@ -737,7 +741,10 @@
       },
 
       get recSyncSecondaryCameras() {
-        const maxSecondary = Math.max(0, C.RECORDINGS_PLAYER.MAX_SYNC_VIDEO_TILES - 1);
+        const limit = C.RECORDINGS_PLAYER.SYNC_GRID_LIMITS.includes(Number(this.recSyncLimit))
+          ? Number(this.recSyncLimit)
+          : C.RECORDINGS_PLAYER.MAX_SYNC_VIDEO_TILES;
+        const maxSecondary = Math.max(0, limit - 1);
         return (this.recVisibleLanesInfo.visible || [])
           .filter((c) => c.id !== this.recActiveCameraId)
           .slice(0, maxSecondary);
@@ -3437,6 +3444,7 @@
       async setRecSyncMode(enabled) {
         const next = Boolean(enabled);
         this.recSyncMode = next;
+        this.recSyncFocused = false;
         writeBoolPref(C.STORAGE_KEYS.RECORDINGS_SYNC_MODE, next);
         if (this._recSyncCoordinator) {
           this._recSyncCoordinator.setEnabled(next);
@@ -3445,6 +3453,21 @@
           await this.$nextTick();
           await this.refreshRecSyncTiles(true);
         }
+      },
+
+      async setRecSyncLimit(limit) {
+        const num = Number(limit);
+        if (!C.RECORDINGS_PLAYER.SYNC_GRID_LIMITS.includes(num)) return;
+        this.recSyncLimit = num;
+        writeJsonPref(C.STORAGE_KEYS.RECORDINGS_SYNC_LIMIT, num);
+        if (this.recSyncMode) {
+          await this.$nextTick();
+          await this.refreshRecSyncTiles(true);
+        }
+      },
+
+      toggleRecSyncFocused() {
+        this.recSyncFocused = !this.recSyncFocused;
       },
 
       async refreshRecSyncTiles(forceSeek = false) {
@@ -3473,7 +3496,10 @@
         );
       },
 
-      promoteSyncCamera(camId) {
+      promoteSyncCamera(camId, focusPrimary = false) {
+        if (focusPrimary) {
+          this.recSyncFocused = true;
+        }
         if (!camId || camId === this.recActiveCameraId) return;
         this.switchRecActiveCamera(camId, this.recEffectivePlayheadMs);
       },

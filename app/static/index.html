@@ -1239,6 +1239,16 @@
                         <button type="button" class="ui-segmented-btn" :data-active="recSyncMode" @click="setRecSyncMode(true)">All visible</button>
                       </div>
                     </div>
+                    <template x-if="recSyncMode">
+                      <div class="flex items-center justify-between gap-2 text-xs">
+                        <span class="text-text-secondary">Grid tiles</span>
+                        <div class="ui-segmented" role="group" aria-label="Max synchronized tiles">
+                          <template x-for="lim in C.RECORDINGS_PLAYER.SYNC_GRID_LIMITS" :key="lim">
+                            <button type="button" class="ui-segmented-btn tabular-nums" :data-active="recSyncLimit === lim" @click="setRecSyncLimit(lim)" x-text="lim"></button>
+                          </template>
+                        </div>
+                      </div>
+                    </template>
                     <div class="grid grid-cols-2 gap-1.5">
                       <button type="button" class="ui-preset-chip" :data-active="recLanesPref.preset === 'active_only'" @click="setRecLanePreset('active_only')">Active only</button>
                       <button type="button" class="ui-preset-chip" :data-active="recLanesPref.preset === 'default'" @click="setRecLanePreset('default')">Default (Max 4)</button>
@@ -1295,6 +1305,12 @@
 
             <!-- PLAYER + TIMELINE WORKSPACE -->
             <div x-show="cameras.length > 0 && recViewMode === 'player'" class="space-y-3">
+              <!-- Unified Sync Grid (2x2/3x3 Overview) <-> Spotlight Focus (1+N) Stage -->
+              <div
+                class="ui-rec-stage-layout"
+                :data-layout="(recSyncMode && recSyncSecondaryCameras.length > 0 && !recSyncFocused) ? 'grid' : 'focus'"
+                :data-cols="(recSyncSecondaryCameras.length + 1) > 4 ? '3' : '2'"
+              >
               <!-- Dual-<video> Preloaded Continuous 16:9 Stage (Guardrail G1) -->
               <div id="nvr-rec-player-stage" class="ui-rec-player-stage">
                 <video
@@ -1324,15 +1340,23 @@
                   </template>
                 </div>
 
-                <!-- Top-Right Auto-Dismiss Warning Pill when Skip Gaps Jumps a Fault Gap -->
-                <template x-if="recSkippedGapNotice">
-                  <div class="ui-rec-overlay-tr">
+                <!-- Top-Right: Sync Grid/Focus Toggle + Fault-Gap Auto-Skip Warning -->
+                <div class="ui-rec-overlay-tr flex items-center gap-2 pointer-events-auto">
+                  <template x-if="recSyncMode && recSyncSecondaryCameras.length > 0">
+                    <button
+                      type="button"
+                      class="ui-btn-secondary ui-btn-compact"
+                      @click.stop="toggleRecSyncFocused()"
+                      x-text="recSyncFocused ? 'Grid View' : 'Focus'"
+                    ></button>
+                  </template>
+                  <template x-if="recSkippedGapNotice">
                     <div class="ui-tag ui-status-warn px-3 py-1.5">
                       <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                       <span x-text="recSkippedGapNotice"></span>
                     </div>
-                  </div>
-                </template>
+                  </template>
+                </div>
 
                 <!-- Buffering Spinner -->
                 <template x-if="recPlayerSnap.loading || recLoading">
@@ -1363,11 +1387,11 @@
                 </template>
               </div>
 
-              <!-- Secondary Synchronized Camera Tiles (Spotlight 1+N Mode, Max 4 Total Decoders) -->
+              <!-- Secondary Synchronized Camera Tiles (Grid Cells or Focus Strip) -->
               <template x-if="recSyncMode && recSyncSecondaryCameras.length > 0">
                 <div class="ui-rec-sync-strip" aria-label="Synchronized secondary cameras">
                   <template x-for="syncCam in recSyncSecondaryCameras" :key="syncCam.id">
-                    <div class="ui-rec-sync-tile" @click="promoteSyncCamera(syncCam.id)">
+                    <div class="ui-rec-sync-tile" @click="promoteSyncCamera(syncCam.id, true)">
                       <video
                         :id="'nvr-rec-sync-' + syncCam.id"
                         class="w-full h-full object-contain"
@@ -1386,7 +1410,7 @@
                         <button
                           type="button"
                           class="ui-btn-secondary ui-btn-compact"
-                          @click.stop="promoteSyncCamera(syncCam.id)"
+                          @click.stop="promoteSyncCamera(syncCam.id, true)"
                         >Make Primary</button>
                       </div>
                       <template x-if="recSyncTileStates[syncCam.id] && recSyncTileStates[syncCam.id].status === 'no_footage'">
@@ -1398,6 +1422,7 @@
                   </template>
                 </div>
               </template>
+              </div>
 
               <!-- Transport Bar -->
               <div class="ui-rec-transport" role="toolbar" aria-label="Playback transport">

@@ -23,6 +23,7 @@
       RECORDINGS_SKIP_GAPS: "nvr_rec_skip_gaps",
       RECORDINGS_SPEED: "nvr_rec_speed",
       RECORDINGS_SYNC_MODE: "nvr_rec_sync_mode",
+      RECORDINGS_SYNC_LIMIT: "nvr_rec_sync_limit",
       DISPLAY_TIMEZONE_OVERRIDE: "nvr_display_timezone_override",
     }),
 
@@ -283,6 +284,7 @@
       STALL_GUARD_MS: 8000,
       SNAPSHOT_JPEG_QUALITY: 0.92,
       MAX_SYNC_VIDEO_TILES: 4,
+      SYNC_GRID_LIMITS: Object.freeze([2, 4, 6, 9]),
       SYNC_DRIFT_INTERVAL_MS: 500,
       SYNC_DRIFT_THRESHOLD_MS: 750,
     }),

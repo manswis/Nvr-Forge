@@ -76,6 +76,7 @@ def test_recordings_redesign_assets_hygiene_and_compiled_css() -> None:
         ".ui-rec-hover-thumb",
         ".ui-rec-sync-strip",
         ".ui-rec-sync-tile",
+        ".ui-rec-stage-layout",
         ".ui-rec-overlay-tl",
         ".ui-rec-overlay-tr",
         ".ui-rec-center-overlay",
@@ -161,3 +162,7 @@ def test_recordings_redesign_guardrails_g1_to_g4_and_lifecycle() -> None:
     assert "Make Primary" in index_html
     assert "promoteSyncCamera" in app_js
     assert "this._recPlayer.pause()" in app_js
+    assert "ui-rec-stage-layout" in index_html
+    assert "setRecSyncLimit" in app_js
+    assert "toggleRecSyncFocused" in app_js
+    assert "Grid View" in index_html
