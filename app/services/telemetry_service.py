@@ -96,6 +96,9 @@ def _parse_worker_map(raw_workers: object) -> dict[str, WorkerTelemetry]:
             reconnect_attempts=int(entry.get("reconnect_attempts", 0))
             if isinstance(entry.get("reconnect_attempts"), int)
             else 0,
+            pts_drift_warnings=int(entry.get("pts_drift_warnings", 0))
+            if isinstance(entry.get("pts_drift_warnings"), int)
+            else 0,
             mediamtx_recording=bool(entry.get("mediamtx_recording", False)),
         )
     return out

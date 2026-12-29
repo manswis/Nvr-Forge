@@ -111,9 +111,23 @@ def test_telemetry_sampler_deltas_states_incidents_and_prune(tmp_path: Path) -> 
     # Tick 0: c_rec offline -> opens incident; c_idle offline; c_dis idle
     w0 = {
         "c_rec": WorkerTelemetry(
-            "c_rec", WorkerState.OFFLINE_BACKOFF, bytes_rx=1000, dropped_frames=0
+            "c_rec",
+            WorkerState.OFFLINE_BACKOFF,
+            active_stream=1,
+            dropped_frames=0,
+            bytes_rx=1000,
+            reconnect_attempts=0,
+            pts_drift_warnings=0,
         ),
-        "c_idle": WorkerTelemetry("c_idle", WorkerState.OFFLINE_BACKOFF),
+        "c_idle": WorkerTelemetry(
+            "c_idle",
+            WorkerState.OFFLINE_BACKOFF,
+            active_stream=1,
+            dropped_frames=0,
+            bytes_rx=0,
+            reconnect_attempts=0,
+            pts_drift_warnings=0,
+        ),
     }
     rows0 = sampler.collect_and_persist_once(
         cameras=cams,
@@ -133,11 +147,22 @@ def test_telemetry_sampler_deltas_states_incidents_and_prune(tmp_path: Path) -> 
         "c_rec": WorkerTelemetry(
             "c_rec",
             WorkerState.STREAMING,
-            bytes_rx=1000 + 375_000 * 100,  # 1000 kbps * 300s / 8 = 37.5 MB
+            active_stream=1,
             dropped_frames=45,
+            bytes_rx=1000 + 375_000 * 100,  # 1000 kbps * 300s / 8 = 37.5 MB
+            reconnect_attempts=0,
+            pts_drift_warnings=0,
             mediamtx_recording=True,
         ),
-        "c_idle": WorkerTelemetry("c_idle", WorkerState.CONNECTING),
+        "c_idle": WorkerTelemetry(
+            "c_idle",
+            WorkerState.CONNECTING,
+            active_stream=1,
+            dropped_frames=0,
+            bytes_rx=0,
+            reconnect_attempts=0,
+            pts_drift_warnings=0,
+        ),
     }
     rows1 = sampler.collect_and_persist_once(
         cameras=cams,
@@ -169,7 +194,17 @@ def test_telemetry_sampler_deltas_states_incidents_and_prune(tmp_path: Path) -> 
     assert rows2[0].state == "missed"
     rows3 = sampler.collect_and_persist_once(
         cameras=[cams[0]],
-        workers={"c_rec": WorkerTelemetry("c_rec", WorkerState.CONNECTING)},
+        workers={
+            "c_rec": WorkerTelemetry(
+                "c_rec",
+                WorkerState.CONNECTING,
+                active_stream=1,
+                dropped_frames=0,
+                bytes_rx=0,
+                reconnect_attempts=0,
+                pts_drift_warnings=0,
+            )
+        },
         storage_healthy=True,
         now_utc=t1,
         now_mono=600.0,
