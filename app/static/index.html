@@ -43,6 +43,9 @@
   <script defer src="/static/js/recordings_player.js?v=r3"></script>
   <script defer src="/static/js/recordings_timeline.js?v=r3"></script>
   <script defer src="/static/js/recordings_sync.js?v=r4"></script>
+  <script defer src="/static/js/vendor/echarts.min.js?v=551"></script>
+  <script defer src="/static/js/telemetry_charts.js?v=t3"></script>
+  <script defer src="/static/js/telemetry_ctrl.js?v=t3"></script>
   <script defer src="/static/js/charts.js?v=l4d"></script>
   <script defer src="/static/js/settings_ctrl.js?v=l4d"></script>
   <script defer src="/static/js/schedule_ctrl.js?v=l4d"></script>
@@ -1867,212 +1870,684 @@
           </section>
 
           <!-- ============================================================== -->
-          <!-- VIEW 3: TELEMETRY & SYSTEM HEALTH                              -->
+          <!-- VIEW 3: TELEMETRY & SYSTEM HEALTH (1:1 Diagnostic Workspace)   -->
           <!-- ============================================================== -->
-          <section x-show="route === C.ROUTES.TELEMETRY" class="space-y-4">
+          <section id="view-telemetry-root" x-show="route === C.ROUTES.TELEMETRY" class="tel-page">
 
-            <!-- Telemetry Header -->
-            <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-subtle">
-              <div class="flex items-center gap-2.5 min-w-0">
-                <h1 class="text-lg font-semibold tracking-tight truncate">Telemetry &amp; System Health</h1>
+            <!-- Header & Feed Status Pills -->
+            <header class="tel-top">
+              <div class="min-w-0">
+                <h1>Telemetry &amp; System Health</h1>
+                <div class="tel-sub tel-tab">
+                  <span id="tel-feed" x-text="telFeedStatusLabel"></span>
+                  <span> · times in </span>
+                  <span id="tel-tzl" x-text="telTzLabel"></span>
+                </div>
               </div>
-              <div class="flex items-center gap-2 flex-wrap">
-                <span class="ui-tag" :class="health.recorder_connected ? 'ui-status-ok' : 'ui-status-error'" x-text="health.recorder_connected ? 'Recorder Alive' : 'Recorder Offline'"></span>
-                <span class="ui-tag" :class="health.storage_healthy ? 'ui-status-ok' : 'ui-status-warn'" x-text="health.storage_healthy ? ('USB ' + (health.storage_fs_type || 'OK')) : ('USB: ' + health.storage_reason)"></span>
-                <button type="button" class="ui-btn-ghost" aria-label="Refresh telemetry" @click="refreshHealth(); loadTelemetry()">
-                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
-                </button>
+              <div class="tel-row-r">
+                <span
+                  id="tel-rpill"
+                  class="tel-pill"
+                  :class="telStale || !health.recorder_connected ? 'tel-crit' : 'tel-ok'"
+                  x-text="telStale ? 'Telemetry stale' : (health.recorder_connected ? 'Recorder alive' : 'Recorder offline')"
+                ></span>
+                <span
+                  class="tel-pill"
+                  :class="health.storage_healthy ? 'tel-ok' : 'tel-warn'"
+                  x-text="health.storage_healthy ? ('USB ' + (health.storage_fs_type || 'ext4') + ' · rw') : ('USB ' + (health.storage_reason || 'fault'))"
+                ></span>
+                <button type="button" class="tel-btn" aria-label="Refresh telemetry" @click="refreshHealth(); loadTelemetry(false)">Refresh</button>
               </div>
-            </div>
+            </header>
 
-            <!-- Degraded Schedule / Fail-Safe Recording Alert Banner -->
+            <!-- Stale Feed Alert (> 15 s without SSE / poll) -->
+            <section class="tel-card tel-banner bad" id="tel-stale" role="alert" x-show="telStale" x-cloak>
+              <div>
+                <h2 class="tel-crit">Telemetry stale</h2>
+                <div class="tel-sub">
+                  No samples received for <span x-text="telStaleAgeLabel"></span>. Values below are the last known state and may be out of date; the recorder itself may be down.
+                </div>
+              </div>
+            </section>
+
+            <!-- Degraded Schedule / Fail-Safe Recording Alert -->
             <template x-if="degradedCameraEntries.length > 0">
-              <div class="rounded-lg p-4 ui-status-warn space-y-2.5">
-                <div class="text-xs font-semibold">Fail-Safe Schedule Alert — Review Camera Settings</div>
-                <div class="space-y-2">
+              <div class="tel-card tel-banner bad">
+                <div class="space-y-1.5">
+                  <h2 class="tel-warn">Fail-Safe Schedule Alert — Review Camera Settings</h2>
                   <template x-for="entry in degradedCameraEntries" :key="entry.cameraId">
-                    <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div class="min-w-0">
-                        <span class="font-semibold" x-text="entry.cameraName"></span>
-                        <span x-text="' — ' + entry.label"></span>
-                      </div>
-                      <button
-                        type="button"
-                        class="ui-btn-secondary shrink-0"
-                        @click="openCameraSettingsById(entry.cameraId, 'nvr')"
-                      >Review Settings</button>
+                    <div class="flex flex-wrap items-center gap-2 text-xs">
+                      <span class="font-semibold" x-text="entry.cameraName"></span>
+                      <span class="tel-sub" x-text="'— ' + entry.label"></span>
+                      <button type="button" class="tel-btn" @click="openCameraSettingsById(entry.cameraId, 'nvr')">Review Settings</button>
                     </div>
                   </template>
                 </div>
               </div>
             </template>
 
-            <!-- 4-Tile Hairline KPI Strip -->
-            <div class="ui-kpi-grid grid-cols-2 lg:grid-cols-4">
-              <div class="ui-kpi-tile">
-                <span class="text-xs text-text-secondary">Online Cameras</span>
-                <span class="text-lg font-semibold tabular-nums" x-text="activeRecordingCount + ' / ' + health.enabled_camera_count + ' Online'"></span>
-                <span class="text-xs text-text-muted tabular-nums truncate" x-text="health.camera_count + ' configured total'"></span>
-              </div>
-              <div class="ui-kpi-tile">
-                <span class="text-xs text-text-secondary">USB Storage Free</span>
-                <span class="text-lg font-semibold tabular-nums truncate" x-text="storageFreeLabel"></span>
-                <span class="text-xs text-text-muted tabular-nums truncate" x-text="globalSettings.min_free_disk_gb + ' GB min floor · ' + globalSettings.retention_days + 'd retention'"></span>
-              </div>
-              <div class="ui-kpi-tile">
-                <span class="text-xs text-text-secondary">4G Monthly Est.</span>
-                <span class="text-lg font-semibold tabular-nums" x-text="telemetry4gBudget.estimatedMonthlyGb + ' GB'"></span>
-                <span class="text-xs text-text-muted tabular-nums truncate" x-text="telemetry4gBudget.wanCameraCount + ' 4G cam(s)' + (telemetry4gBudget.combinedCapGb ? ' · Cap ' + telemetry4gBudget.combinedCapGb + ' GB' : '')"></span>
-              </div>
-              <div class="ui-kpi-tile">
-                <span class="text-xs text-text-secondary">Gap Events (24h)</span>
-                <span class="text-lg font-semibold tabular-nums" x-text="telemetryGapSummary.total24h"></span>
-                <span class="text-xs text-text-muted tabular-nums truncate" x-text="telemetryGapSummary.stallCount24h + ' storage/stall alert(s)'"></span>
-              </div>
-            </div>
+            <div id="tel-main" class="tel-main" :class="telStale ? 'stale' : ''">
 
-            <!-- Host Engine Strip -->
-            <div class="ui-panel px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div class="flex items-center gap-2">
-                <span class="w-2 h-2 rounded-full" :class="health.recorder_connected ? 'bg-status-ok' : 'bg-status-error'"></span>
-                <span class="font-medium" x-text="health.recorder_connected ? 'Pipelines Active' : 'Recorder Disconnected'"></span>
-              </div>
-              <div class="flex flex-wrap items-center gap-4 text-text-secondary tabular-nums">
-                <span x-text="'Segment: ' + globalSettings.segment_sec + 's fMP4'"></span>
-                <span x-text="'Max Cap: ' + globalSettings.max_storage_gb + ' GB'"></span>
-                <span x-text="'SSE: ' + sseState"></span>
-                <span x-text="'Version: v' + health.version"></span>
-              </div>
-            </div>
-
-            <!-- 2-Column Pure Inline SVG Analytics Grid -->
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <!-- SVG Donut: USB Usage Breakdown -->
-              <div class="ui-panel p-4 space-y-3">
-                <div class="flex items-center justify-between gap-2">
-                  <h2 class="text-xs font-semibold">USB Usage Breakdown (14 Days)</h2>
-                  <span class="text-xs text-text-secondary tabular-nums" x-text="formatBytes(telemetryStorageDonut.totalBytes)"></span>
+              <!-- Operational Attention Banner -->
+              <section class="tel-card tel-banner" id="tel-banner" aria-live="polite" :class="telBannerInfo.bad ? 'bad' : ''">
+                <div>
+                  <h2 :class="telBannerInfo.bad ? 'tel-crit' : 'tel-ok'" x-text="telBannerInfo.title"></h2>
+                  <div class="tel-sub" x-text="telBannerInfo.sub"></div>
                 </div>
-                <div class="flex flex-col sm:flex-row items-center gap-4">
-                  <div class="w-28 h-28 shrink-0" x-html="telemetryStorageDonutSvg"></div>
-                  <div class="flex-1 min-w-0 w-full space-y-2">
-                    <template x-if="telemetryStorageDonut.slices.length === 0">
-                      <p class="text-xs text-text-muted">No indexed clips in the last 14 days yet.</p>
+                <template x-if="telBannerInfo.bad && telBannerInfo.outageIdx !== null">
+                  <button type="button" class="tel-btn" @click="goToTelemetryBucket(telBannerInfo.outageIdx)">Inspect outage start</button>
+                </template>
+              </section>
+
+              <!-- 5-Tile Hairline KPI Grid -->
+              <section class="tel-kpis" id="tel-kpis">
+                <template x-for="card in telKpiCards" :key="card.label">
+                  <div class="tel-card tel-kpi">
+                    <div class="l" x-text="card.label"></div>
+                    <div class="v tel-tab" x-text="card.value"></div>
+                    <template x-if="card.barPct > 0">
+                      <div class="tel-bar"><i :style="'width:' + card.barPct + '%'"></i></div>
                     </template>
-                    <template x-for="sl in telemetryStorageDonut.slices" :key="sl.cameraId">
-                      <div class="flex items-center justify-between gap-2 text-xs">
-                        <span class="flex items-center gap-2 min-w-0">
-                          <span class="w-2.5 h-2.5 rounded-full shrink-0" :style="'background:' + sl.color"></span>
-                          <span class="truncate" x-text="sl.name"></span>
-                        </span>
-                        <span class="tabular-nums text-text-secondary shrink-0" x-text="formatBytes(sl.bytes) + ' (' + sl.pct + '%)'"></span>
-                      </div>
-                    </template>
+                    <div class="s" x-text="card.sub"></div>
                   </div>
-                </div>
-              </div>
+                </template>
+              </section>
 
-              <!-- 14-Day Daily Bandwidth Bars -->
-              <div class="ui-panel p-4 space-y-3">
-                <div class="flex items-center justify-between gap-2">
-                  <h2 class="text-xs font-semibold">Daily Recording Volume (14-Day Bars)</h2>
-                  <span class="text-xs text-text-secondary tabular-nums" x-text="'Avg ' + telemetryBandwidthBars.avgGbPerDay + ' GB/day'"></span>
-                </div>
-                <div class="h-28 flex items-end gap-1.5 pt-2">
-                  <template x-for="bar in telemetryBandwidthBars.bars" :key="bar.date">
-                    <div class="flex-1 min-w-0 h-full flex flex-col justify-end items-center gap-1" :title="bar.date + ': ' + bar.gb + ' GB'">
-                      <div
-                        class="w-full rounded-t bg-accent/80 transition-all"
-                        :style="'height:' + (bar.heightPct > 0 ? bar.heightPct : 2) + '%'"
-                        :class="bar.heightPct === 0 ? 'bg-inset' : ''"
-                      ></div>
+              <!-- Collapsible 7 Alert Rules Strip -->
+              <details class="tel-card tel-rulesbar" id="tel-rules-box">
+                <summary>
+                  <span class="tel-rules-sum">
+                    <span
+                      class="tel-pill"
+                      :class="telFiringRulesCount > 0 ? 'tel-crit' : 'tel-ok'"
+                      x-text="telFiringRulesCount > 0 ? (telFiringRulesCount + ' of ' + ((telData && telData.rules.length) || 0) + ' alert rules firing') : ('All ' + ((telData && telData.rules.length) || 0) + ' alert rules OK')"
+                    ></span>
+                    <template x-if="telFiringRulesCount > 0">
+                      <span class="tel-sub" x-text="telFiringRulesSummary"></span>
+                    </template>
+                  </span>
+                </summary>
+                <div class="tel-rules" id="tel-rules">
+                  <template x-for="rule in (telData ? telData.rules : [])" :key="rule.rule_id">
+                    <div>
+                      <span class="tel-mut" x-text="rule.label"></span>
+                      <b class="tel-tab" :class="rule.firing ? 'tel-crit' : 'tel-ok'" x-text="rule.value_label"></b>
+                      <span class="tel-pill" :class="rule.firing ? 'tel-crit' : 'tel-ok'" x-text="rule.firing ? 'Firing' : 'OK'"></span>
                     </div>
                   </template>
                 </div>
-                <div class="flex items-center justify-between text-xs text-text-muted tabular-nums">
-                  <span x-text="telemetryBandwidthBars.bars.length ? telemetryBandwidthBars.bars[0].label : ''"></span>
-                  <span x-text="formatBytes(telemetryBandwidthBars.totalBytes) + ' total'"></span>
-                  <span x-text="telemetryBandwidthBars.bars.length ? telemetryBandwidthBars.bars[telemetryBandwidthBars.bars.length - 1].label : ''"></span>
-                </div>
-              </div>
-            </div>
+              </details>
 
-            <!-- Events / Admin Audit / Worker Telemetry Tabs -->
-            <div class="ui-panel overflow-hidden">
-              <div class="px-4 py-3 border-b border-subtle flex flex-wrap items-center justify-between gap-3">
-                <div class="ui-segmented">
-                  <template x-for="tb in C.TELEMETRY.TABS" :key="tb.id">
+              <!-- Camera Health · 24h Table -->
+              <section class="tel-card tel-tbl tel-health" id="tel-health">
+                <div class="tel-hd"><h2>Camera health · 24h</h2></div>
+                <div id="tel-cams">
+                  <div class="tel-tr h">
+                    <span>Camera</span>
+                    <span>State</span>
+                    <span title="Share of expected recording time with a live stream (idle off-schedule time excluded)">Availability</span>
+                    <span>Bitrate</span>
+                    <span>FPS</span>
+                    <span>Last frame</span>
+                    <span>Link</span>
+                    <span>Loss</span>
+                  </div>
+                  <template x-if="telCameraHealthRows.length === 0">
+                    <div class="tel-sub py-3">No configured cameras.</div>
+                  </template>
+                  <template x-for="row in telCameraHealthRows" :key="row.id">
+                    <div class="tel-tr tel-tab">
+                      <b x-text="row.name"></b>
+                      <span data-l="State" :class="row.stateClass" x-text="row.stateLabel"></span>
+                      <span data-l="Availability" x-text="row.availability"></span>
+                      <span data-l="Bitrate" x-text="row.bitrate"></span>
+                      <span data-l="FPS" x-text="row.fps"></span>
+                      <span data-l="Last frame" x-text="row.lastFrame"></span>
+                      <span data-l="Link" x-text="row.link"></span>
+                      <span data-l="Loss" x-text="row.loss"></span>
+                    </div>
+                  </template>
+                </div>
+              </section>
+
+              <!-- Sticky Frosted Control Toolbar -->
+              <nav class="tel-toolbar" id="tel-toolbar" :class="telTbMenuOpen ? 'open' : ''" aria-label="Time range, time zone and section navigation">
+                <div class="tel-seg tel-tb-rng" id="tel-rng" role="group" aria-label="Time range">
+                  <template x-for="h in C.TELEMETRY.RANGE_HOURS" :key="h">
                     <button
                       type="button"
-                      class="ui-segmented-btn"
-                      :data-active="telemetryTab === tb.id"
-                      x-show="tb.id !== 'audit' || isAdmin"
-                      @click="telemetryTab = tb.id"
-                      x-text="tb.label"
+                      :aria-pressed="String(telHours === h)"
+                      @click="setTelemetryRange(h)"
+                      x-text="C.TELEMETRY.RANGE_LABELS[h]"
                     ></button>
                   </template>
                 </div>
-                <input
-                  type="search"
-                  class="ui-input w-full sm:w-64"
-                  placeholder="Filter events or audit log..."
-                  x-model="telemetryQuery"
-                >
-              </div>
-
-              <!-- System Events -->
-              <div x-show="telemetryTab === 'events'" class="divide-y divide-subtle max-h-96 overflow-y-auto">
-                <template x-if="filteredTelemetryEvents.length === 0">
-                  <div class="p-4 text-xs text-text-muted">No matching system events.</div>
-                </template>
-                <template x-for="ev in filteredTelemetryEvents" :key="ev.id">
-                  <div class="px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs">
-                    <span class="font-mono text-text-muted tabular-nums shrink-0" x-text="ev.ts_utc"></span>
-                    <span class="ui-tag shrink-0" x-text="ev.event_type"></span>
-                    <span class="font-medium shrink-0" x-show="ev.camera_id" x-text="cameraNameById(ev.camera_id)"></span>
-                    <span class="text-text-secondary ui-selectable min-w-0 flex-1 break-words" x-text="ev.detail"></span>
+                <div class="tel-seg tel-issues" role="group" aria-label="Jump between issues">
+                  <button type="button" id="tel-prev-issue" :disabled="!telCanPrevIssue" title="Jump to previous gap or outage" aria-label="Previous issue" @click="stepTelemetryIssue(-1)">‹<span class="lbl-txt"> Prev issue</span></button>
+                  <button type="button" id="tel-next-issue" :disabled="!telCanNextIssue" title="Jump to next gap or outage" aria-label="Next issue" @click="stepTelemetryIssue(1)"><span class="lbl-txt">Next issue </span>›</button>
+                </div>
+                <button
+                  type="button"
+                  class="tel-btn tel-tb-menu-btn"
+                  id="tel-tb-menu-btn"
+                  :aria-expanded="String(telTbMenuOpen)"
+                  aria-controls="tel-tb-more"
+                  aria-label="More controls"
+                  @click.stop="telTbMenuOpen = !telTbMenuOpen"
+                >⋯</button>
+                <div class="tel-tb-more" id="tel-tb-more">
+                  <input
+                    type="date"
+                    class="tel-btn tel-tb-dt"
+                    id="tel-dt"
+                    aria-label="Jump to date"
+                    :min="telDateBounds.min"
+                    :max="telDateBounds.max"
+                    :value="telDateBounds.value"
+                    @change="jumpTelemetryDate($event.target.value)"
+                  >
+                  <button type="button" class="tel-btn tel-tb-now" id="tel-nowb" @click="jumpTelemetryNow()">Now</button>
+                  <div class="tel-seg tel-tb-tz" id="tel-tz" role="group" aria-label="Time zone">
+                    <button type="button" :aria-pressed="String(telTzMode === 'browser')" @click="setTelemetryTzMode('browser')">Browser</button>
+                    <button type="button" :aria-pressed="String(telTzMode === 'camera')" @click="setTelemetryTzMode('camera')">Camera</button>
+                    <button type="button" :aria-pressed="String(telTzMode === 'utc')" @click="setTelemetryTzMode('utc')">UTC</button>
                   </div>
-                </template>
-              </div>
+                  <button type="button" class="tel-btn tel-tb-exp" id="tel-exp" @click="exportTelemetryBundle()">Export bundle</button>
+                  <span class="jump">
+                    <a href="#tel-investigate" @click="telTbMenuOpen = false">Investigate</a>
+                    <a href="#tel-incidents" @click="telTbMenuOpen = false">Incidents</a>
+                    <a href="#tel-host" @click="telTbMenuOpen = false">Host</a>
+                    <a href="#tel-capacity" @click="telTbMenuOpen = false">Capacity</a>
+                  </span>
+                </div>
+              </nav>
 
-              <!-- Admin Audit Log -->
-              <div x-show="telemetryTab === 'audit' && isAdmin" class="divide-y divide-subtle max-h-96 overflow-y-auto">
-                <template x-if="filteredTelemetryAudit.length === 0">
-                  <div class="p-4 text-xs text-text-muted">No matching audit entries.</div>
-                </template>
-                <template x-for="entry in filteredTelemetryAudit" :key="entry.id">
-                  <div class="px-4 py-2.5 flex flex-wrap items-center gap-2 text-xs">
-                    <span class="font-mono text-text-muted tabular-nums shrink-0" x-text="entry.ts_utc"></span>
-                    <span class="ui-tag shrink-0" x-text="entry.actor"></span>
-                    <span class="font-medium shrink-0" x-text="entry.action"></span>
-                    <span class="text-text-secondary ui-selectable min-w-0 flex-1 break-words" x-text="entry.detail"></span>
-                  </div>
-                </template>
-              </div>
-
-              <!-- Live Recorder Workers -->
-              <div x-show="telemetryTab === 'workers'" class="divide-y divide-subtle">
-                <template x-if="cameras.length === 0">
-                  <div class="p-4 text-xs text-text-muted">No configured cameras.</div>
-                </template>
-                <template x-for="cam in cameras" :key="cam.id">
-                  <div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div class="min-w-0">
-                      <div class="font-semibold truncate" x-text="cam.name"></div>
-                      <div class="text-text-muted font-mono ui-selectable" x-text="cam.device_id + ' · ' + cam.driver"></div>
+              <!-- Investigate Split: Fluid Left Column + Sticky 340px Inspector -->
+              <div class="tel-invest" id="tel-investigate">
+                <div class="tel-inv-main">
+                  <!-- Recording Timeline Card -->
+                  <section class="tel-card">
+                    <div class="tel-hd">
+                      <div>
+                        <h2>Recording timeline</h2>
+                        <div class="tel-sub">Hover to inspect, click to pin, drag to zoom, ← → step 5 min. Range and navigation are in the bar above.</div>
+                      </div>
                     </div>
-                    <div class="flex items-center gap-2 tabular-nums flex-wrap">
-                      <span
-                        class="ui-tag"
-                        :class="cameraRecordingBadge(cam).cssClass"
-                        x-text="cameraRecordingBadge(cam).label"
-                      ></span>
-                      <span class="ui-tag" x-text="(workerFor(cam.id) && workerFor(cam.id).state) || 'idle'"></span>
-                      <span class="ui-tag" x-text="cameraThroughputLabel(cam)"></span>
+                    <div class="tel-legend" style="margin-bottom:4px">
+                      <span><i class="tel-s-rec"></i>Recording</span>
+                      <span><i class="tel-s-idle"></i>Idle (off-schedule)</span>
+                      <span><i class="tel-s-off"></i>Offline</span>
+                      <span><i class="tel-s-missed"></i>Recording missed</span>
+                      <span><i class="tel-s-gap"></i>Gap</span>
+                    </div>
+                    <div class="tel-tl" style="padding-top:18px">
+                      <div id="tel-lbls">
+                        <template x-for="lane in telTimelineLanes" :key="lane.id">
+                          <div class="tel-lbl">
+                            <b class="truncate" x-text="lane.name"></b>
+                            <span x-text="lane.link"></span>
+                          </div>
+                        </template>
+                      </div>
+                      <div class="tel-scrub" id="tel-tracks" tabindex="0" aria-label="Recording timeline, use arrow keys to inspect">
+                        <template x-for="lane in telTimelineLanes" :key="lane.id">
+                          <div class="tel-row" role="img" :aria-label="lane.name + ' state over time'">
+                            <template x-for="(seg, idx) in lane.runs" :key="idx">
+                              <i
+                                class="tel-seg-b"
+                                :class="'tel-s-' + seg.st"
+                                :title="seg.title"
+                                :style="'left:' + seg.leftPct + '%;width:' + seg.widthPct + '%'"
+                              ></i>
+                            </template>
+                          </div>
+                        </template>
+                        <div class="tel-axis">
+                          <template x-for="(tk, idx) in telTimelineTicks" :key="idx">
+                            <span :style="'left:' + tk.leftPct + '%'" x-text="tk.label"></span>
+                          </template>
+                        </div>
+                        <b class="tel-cur"></b>
+                        <div class="tel-sel"></div>
+                      </div>
+                    </div>
+                  </section>
+
+                  <!-- Ingest Bitrate ECharts Card -->
+                  <section class="tel-card">
+                    <div class="tel-hd">
+                      <h2>Ingest bitrate</h2>
+                      <div class="tel-legend" id="tel-bl">
+                        <template x-for="cam in (telData ? telData.cams : [])" :key="cam.id">
+                          <button
+                            type="button"
+                            class="tel-leg-btn"
+                            :aria-pressed="String(isTelemetryCamVisible(cam.id))"
+                            @click="toggleTelemetryCam(cam.id)"
+                          >
+                            <i :style="'background:rgb(var(' + cam.token + '))'"></i>
+                            <span x-text="cam.name"></span>
+                          </button>
+                        </template>
+                      </div>
+                    </div>
+                    <div class="tel-echart-wrap tel-scrub" id="tel-plot" role="img" aria-label="Bitrate per camera over time">
+                      <div class="tel-echart-canvas" id="tel-plot-canvas"></div>
+                      <b class="tel-cur"></b>
+                      <div class="tel-sel"></div>
+                    </div>
+                    <div class="tel-plot-readout tel-tab">
+                      <span id="tel-br-readout" x-html="telBrReadoutHtml"></span>
+                      <span class="tel-mut">Click legend to toggle · shaded band = usual range (p10–p90) · red = offline</span>
+                    </div>
+                  </section>
+
+                  <!-- Link Quality 2-up Sparklines -->
+                  <section class="tel-card">
+                    <div class="tel-hd">
+                      <div>
+                        <h2>Link quality</h2>
+                        <div class="tel-sub">Cellular signal and packet loss on the same cursor. Dashed line = alert threshold.</div>
+                      </div>
+                    </div>
+                    <div class="tel-minis two" id="tel-minis">
+                      <div class="tel-mini">
+                        <div class="mh"><span>Cellular signal</span><span class="mv tel-mv tel-tab" data-m="0"></span></div>
+                        <div class="tel-mplot tel-scrub" role="img" aria-label="Cellular signal">
+                          <div class="tel-mplot-canvas" id="tel-mini-canvas-0"></div>
+                          <b class="tel-cur"></b>
+                          <div class="tel-sel"></div>
+                        </div>
+                      </div>
+                      <div class="tel-mini">
+                        <div class="mh"><span>Packet loss</span><span class="mv tel-mv tel-tab" data-m="1"></span></div>
+                        <div class="tel-mplot tel-scrub" role="img" aria-label="Packet loss">
+                          <div class="tel-mplot-canvas" id="tel-mini-canvas-1"></div>
+                          <b class="tel-cur"></b>
+                          <div class="tel-sel"></div>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                </div>
+
+                <!-- Sticky Right-Hand Inspector -->
+                <aside class="tel-inv-side" aria-label="Inspector">
+                  <section class="tel-card">
+                    <div class="tel-insp" id="tel-insp" :class="(!telInspOpen) ? 'compact' : ''" aria-live="polite">
+                      <div class="tel-hd" style="margin:0">
+                        <div>
+                          <b class="tel-tab" x-text="telInspectorData.timeLabel"></b>
+                          <span class="tel-tag" x-text="telInspectorData.tag"></span>
+                        </div>
+                        <template x-if="telPin">
+                          <button type="button" class="tel-btn" @click="telPin = false; telCur = telHi; syncTelemetryCursorDom()">Back to live</button>
+                        </template>
+                        <div class="tel-phone-only">
+                          <div class="tel-seg">
+                            <button type="button" aria-label="Back 5 minutes" @click="telPin = true; telCur = Math.max(telLo, telCur - 1); syncTelemetryCursorDom()">‹ 5m</button>
+                            <button type="button" aria-label="Forward 5 minutes" @click="telPin = true; telCur = Math.min(telHi, telCur + 1); syncTelemetryCursorDom()">5m ›</button>
+                          </div>
+                          <button type="button" class="tel-btn" :aria-expanded="String(telInspOpen)" @click="telInspOpen = !telInspOpen" x-text="telInspOpen ? 'Less' : 'Details'"></button>
+                        </div>
+                      </div>
+
+                      <div class="tel-ig">
+                        <template x-for="card in telInspectorData.cards" :key="card.id">
+                          <div class="tel-ic">
+                            <div class="flex justify-between gap-2">
+                              <b x-text="card.name"></b>
+                              <span :class="card.stateClass" x-text="card.stateLabel"></span>
+                            </div>
+                            <div class="tel-m tel-tab">
+                              <div>Bitrate<b x-text="card.bitrate"></b><small x-text="card.usualBand"></small></div>
+                              <div>FPS<b x-text="card.fps"></b></div>
+                              <div>Loss<b x-text="card.loss"></b></div>
+                              <div>Signal<b x-text="card.signal"></b></div>
+                            </div>
+                            <div class="tel-meta-ln" x-text="card.meta"></div>
+                            <div class="tel-diag">
+                              <span x-text="card.showFull ? (card.summary + ' · ' + card.detail) : card.summary"></span>
+                              <template x-if="card.detail">
+                                <button
+                                  type="button"
+                                  class="tel-inline-tgl"
+                                  @click="toggleTelemetryDiagExpand(card.id)"
+                                  x-text="card.showFull ? 'less' : 'more…'"
+                                ></button>
+                              </template>
+                            </div>
+                            <div class="tel-ftl" style="margin-top:6px">
+                              <template x-if="card.hasFootage">
+                                <a class="tel-lnk" href="#" @click.prevent="openRecordingsAt(card.id, card.targetMs)">Play footage around this time</a>
+                              </template>
+                              <template x-if="!card.hasFootage">
+                                <span>
+                                  <span class="tel-mut">No footage at this time</span> ·
+                                  <a class="tel-lnk" href="#" @click.prevent="openRecordingsAt(card.id, card.targetMs - 600000)">last footage before</a>
+                                </span>
+                              </template>
+                            </div>
+                          </div>
+                        </template>
+                      </div>
+
+                      <div class="tel-near">
+                        <div class="tel-near-hd tel-tab">
+                          <b x-text="telInspectorData.nearTotal + ' event' + (telInspectorData.nearTotal === 1 ? '' : 's') + ' within ±15 min'"></b>
+                          <template x-if="telInspectorData.nearCrit > 0">
+                            <span class="tel-crit" x-text="telInspectorData.nearCrit + ' crit'"></span>
+                          </template>
+                          <template x-if="telInspectorData.nearWarn > 0">
+                            <span class="tel-warn" x-text="telInspectorData.nearWarn + ' warn'"></span>
+                          </template>
+                          <template x-if="telInspectorData.nearTotal > 0">
+                            <button type="button" class="tel-inline-tgl" @click="telShowNearEvents = !telShowNearEvents" x-text="telShowNearEvents ? 'Hide' : 'Show'"></button>
+                          </template>
+                        </div>
+                        <template x-if="telShowNearEvents && telInspectorData.nearEvents.length > 0">
+                          <div class="tel-near-list">
+                            <template x-for="(ne, idx) in telInspectorData.nearEvents" :key="idx">
+                              <div class="tel-near-row tel-tab">
+                                <span class="tel-mut" x-text="ne.time"></span>
+                                <span :class="'tel-' + ne.sev" x-text="ne.type"></span>
+                                <span x-text="ne.cam"></span>
+                              </div>
+                            </template>
+                          </div>
+                        </template>
+                      </div>
+                    </div>
+                  </section>
+                </aside>
+              </div>
+
+              <!-- Incidents, Event Log & Admin Audit Log -->
+              <section class="tel-card tel-incidents" id="tel-incidents">
+                <div class="tel-hd">
+                  <div>
+                    <h2>Incidents &amp; events</h2>
+                    <div class="tel-sub">Follows the time range. Related stalls, misses and recoveries are grouped per outage.</div>
+                  </div>
+                  <div class="tel-row-r">
+                    <div class="tel-seg" role="group" aria-label="View">
+                      <template x-for="tb in C.TELEMETRY.TABS" :key="tb.id">
+                        <button
+                          type="button"
+                          :aria-pressed="String(telemetryTab === tb.id)"
+                          x-show="tb.id !== 'audit' || isAdmin"
+                          @click="telemetryTab = tb.id; telEventLimit = C.TELEMETRY.EVENT_LOG_PAGE_SIZE"
+                          x-text="tb.label"
+                        ></button>
+                      </template>
+                    </div>
+                    <div class="tel-seg" x-show="telemetryTab === 'inc'" role="group" aria-label="Incident status">
+                      <button type="button" :aria-pressed="String(telIncFilter === '')" @click="telIncFilter = ''">All</button>
+                      <button type="button" :aria-pressed="String(telIncFilter === 'ong')" @click="telIncFilter = 'ong'">Ongoing</button>
+                      <button type="button" :aria-pressed="String(telIncFilter === 'unack')" @click="telIncFilter = 'unack'">Unacked</button>
+                    </div>
+                    <div class="tel-seg" x-show="telemetryTab !== 'audit'" role="group" aria-label="Severity">
+                      <button type="button" :aria-pressed="String(telSevFilter === '')" @click="telSevFilter = ''">All</button>
+                      <button type="button" :aria-pressed="String(telSevFilter === 'crit')" @click="telSevFilter = 'crit'">Critical</button>
+                      <button type="button" :aria-pressed="String(telSevFilter === 'warn')" @click="telSevFilter = 'warn'">Warning</button>
+                      <button type="button" :aria-pressed="String(telSevFilter === 'info')" @click="telSevFilter = 'info'">Info</button>
+                    </div>
+                    <select class="tel-btn" aria-label="Camera" x-model="telCamFilter" x-show="telemetryTab !== 'audit'">
+                      <option value="">All cameras</option>
+                      <template x-for="cam in cameras" :key="cam.id">
+                        <option :value="cam.name" x-text="cam.name"></option>
+                      </template>
+                      <option value="Host">Host</option>
+                    </select>
+                    <input type="search" class="tel-search" placeholder="Filter…" aria-label="Filter events" x-model="telemetryQuery">
+                  </div>
+                </div>
+
+                <!-- 5-Tile Window Summary Strip -->
+                <div class="tel-est" id="tel-est">
+                  <div><b class="tel-tab" x-text="telWindowStats.open"></b><span>Open incidents</span></div>
+                  <div><b class="tel-tab" x-text="telWindowStats.resolved"></b><span>Resolved in range</span></div>
+                  <div><b class="tel-tab" x-text="telWindowStats.lost"></b><span>Lost recording</span></div>
+                  <div><b class="tel-tab" x-text="telWindowStats.offline"></b><span>Offline time</span></div>
+                  <div><b class="tel-tab" x-text="telWindowStats.missed"></b><span>Missed windows</span></div>
+                </div>
+
+                <!-- Tab 1: Incidents Accordion -->
+                <div x-show="telemetryTab === 'inc'">
+                  <template x-if="telFilteredIncidents.length === 0">
+                    <div class="tel-sub py-2.5">No incidents match the current filters.</div>
+                  </template>
+                  <template x-for="inc in telFilteredIncidents" :key="inc.key">
+                    <details class="tel-inc" :class="inc.sev" :open="Boolean(telOpenIncidents[inc.key])" @toggle="telOpenIncidents[inc.key] = $event.target.open">
+                      <summary>
+                        <div class="tel-it">
+                          <b x-text="inc.title"></b>
+                          <span class="tel-chip" x-text="inc.cameraName"></span>
+                          <span class="tel-pill" :class="inc.ong ? 'tel-crit' : 'tel-ok'" x-text="inc.ong ? 'Ongoing' : 'Resolved'"></span>
+                          <template x-if="inc.ackLabel">
+                            <span class="tel-chip" x-text="inc.ackLabel"></span>
+                          </template>
+                          <div class="tel-sub tel-tab" x-text="inc.startLabel + ' → ' + inc.endLabel + ' · ' + inc.durLabel"></div>
+                        </div>
+                        <div class="tel-chips tel-tab">
+                          <template x-if="inc.miss > 0">
+                            <span class="tel-chip tel-crit" x-text="inc.miss + ' missed · ~' + inc.lost + ' min lost'"></span>
+                          </template>
+                        </div>
+                      </summary>
+                      <div class="tel-ib">
+                        <div class="tel-cause">
+                          <b>Probable cause</b> · <span x-text="inc.cause"></span>
+                          <span class="tel-chip" x-text="inc.diagnosed ? 'Diagnosed by recorder' : 'Inferred'"></span>
+                        </div>
+                        <div class="tel-lad" aria-label="Diagnostic ladder">
+                          <template x-for="(lbl, idx) in inc.ladder" :key="lbl">
+                            <span
+                              :class="idx === inc.fail ? 'f' : (idx > inc.fail ? 'k' : '')"
+                              x-text="(idx < inc.fail ? '✓ ' : (idx === inc.fail ? '✗ ' : '– ')) + lbl"
+                            ></span>
+                          </template>
+                        </div>
+                        <template x-if="inc.steps.length > 0">
+                          <ol class="tel-steps">
+                            <template x-for="(st, sIdx) in inc.steps" :key="sIdx">
+                              <li :class="st.sev">
+                                <span class="tm-col tel-tab"><span class="o" x-text="st.timeTxt"></span><span class="of" x-text="st.offTxt"></span></span>
+                                <span class="tp-col"><span class="tel-code" x-text="st.type"></span></span>
+                                <span class="msg-col" x-text="st.msg"></span>
+                              </li>
+                            </template>
+                          </ol>
+                        </template>
+                        <template x-if="inc.notes && inc.notes.length > 0">
+                          <ul class="tel-notes">
+                            <template x-for="nt in inc.notes" :key="nt.id">
+                              <li><span class="tel-mut tel-tab" x-text="'[' + nt.author + '] '"></span><span x-text="nt.note_text"></span></li>
+                            </template>
+                          </ul>
+                        </template>
+                        <template x-if="isAdmin">
+                          <div class="tel-noteadd">
+                            <input
+                              class="tel-txt"
+                              maxlength="300"
+                              placeholder="Add a note (e.g. rebooted router)"
+                              aria-label="Incident note"
+                              x-model="telNoteDrafts[inc.key]"
+                              @keydown.enter.prevent="saveTelemetryIncidentNote(inc)"
+                            >
+                            <button type="button" class="tel-btn" @click="saveTelemetryIncidentNote(inc)">Save note</button>
+                          </div>
+                        </template>
+                        <div class="tel-acts">
+                          <button type="button" class="tel-btn" @click="goToTelemetryBucket(inc.a)">View on timeline</button>
+                          <a class="tel-btn tel-lnk" href="#" @click.prevent="openRecordingsAt(inc.cameraId, inc.ts - 600000)">Last footage before</a>
+                          <template x-if="isAdmin">
+                            <button type="button" class="tel-btn" @click="ackTelemetryIncident(inc)" x-text="inc.ackAt ? 'Unacknowledge' : 'Acknowledge'"></button>
+                          </template>
+                          <button type="button" class="tel-btn" @click="copyTelemetryDiagnostics(inc, $event.currentTarget)">Copy diagnostics</button>
+                        </div>
+                      </div>
+                    </details>
+                  </template>
+                </div>
+
+                <!-- Tab 2: Day-Grouped Event Log -->
+                <div x-show="telemetryTab === 'log'">
+                  <template x-if="telFilteredEventGroups.rows.length === 0">
+                    <div class="tel-sub py-2.5">No matching events.</div>
+                  </template>
+                  <template x-for="ev in telFilteredEventGroups.rows" :key="ev.id">
+                    <div>
+                      <template x-if="ev.showDay">
+                        <div class="tel-day" x-text="ev.day"></div>
+                      </template>
+                      <div class="tel-lg tel-tab" tabindex="0" role="button" @click="goToTelemetryBucket(ev.i)" @keydown.enter.prevent="goToTelemetryBucket(ev.i)">
+                        <span class="tel-bar" :class="ev.sev"></span>
+                        <span><span x-text="ev.time"></span><small x-text="ev.ago"></small></span>
+                        <div>
+                          <b x-text="ev.label"></b>
+                          <span class="tel-code" x-text="ev.type"></span>
+                          <div class="tel-sub">
+                            <span class="tel-chip" x-text="ev.cam"></span>
+                            <span x-text="ev.msg"></span>
+                            <template x-if="ev.repeatLabel">
+                              <span class="tel-cnt" x-text="ev.repeatLabel"></span>
+                            </template>
+                          </div>
+                        </div>
+                        <span class="ctx" x-text="ev.ctx"></span>
+                      </div>
+                    </div>
+                  </template>
+                  <template x-if="telFilteredEventGroups.remaining > 0">
+                    <div class="py-2.5 text-center">
+                      <button type="button" class="tel-btn" @click="telEventLimit += C.TELEMETRY.EVENT_LOG_PAGE_SIZE" x-text="'Show more (' + telFilteredEventGroups.remaining + ' remaining)'"></button>
+                    </div>
+                  </template>
+                </div>
+
+                <!-- Tab 3: Admin Audit Log -->
+                <div x-show="telemetryTab === 'audit' && isAdmin" class="divide-y divide-subtle max-h-96 overflow-y-auto">
+                  <template x-if="filteredTelemetryAudit.length === 0">
+                    <div class="tel-sub py-2.5">No matching audit entries.</div>
+                  </template>
+                  <template x-for="entry in filteredTelemetryAudit" :key="entry.id">
+                    <div class="px-2 py-2 flex flex-wrap items-center gap-2 text-xs">
+                      <span class="font-mono text-text-muted tabular-nums shrink-0" x-text="entry.ts_utc"></span>
+                      <span class="tel-chip shrink-0" x-text="entry.actor"></span>
+                      <span class="font-medium shrink-0" x-text="entry.action"></span>
+                      <span class="text-text-secondary ui-selectable min-w-0 flex-1 break-words" x-text="entry.detail"></span>
+                    </div>
+                  </template>
+                </div>
+              </section>
+
+              <!-- Pipeline & Host Signals + Recorder & Host KV -->
+              <div class="tel-g2 tel-host" id="tel-host">
+                <section class="tel-card">
+                  <div class="tel-hd">
+                    <div>
+                      <h2>Pipeline &amp; host signals</h2>
+                      <div class="tel-sub">Check these when a camera was healthy but a gap still happened.</div>
                     </div>
                   </div>
-                </template>
+                  <div class="tel-minis two" id="tel-minis2">
+                    <div class="tel-mini">
+                      <div class="mh"><span>AI inference p95</span><span class="mv tel-mv tel-tab" data-m="2"></span></div>
+                      <div class="tel-mplot tel-scrub" role="img" aria-label="AI inference p95">
+                        <div class="tel-mplot-canvas" id="tel-mini-canvas-2"></div>
+                        <b class="tel-cur"></b>
+                        <div class="tel-sel"></div>
+                      </div>
+                    </div>
+                    <div class="tel-mini">
+                      <div class="mh"><span>Dropped frames</span><span class="mv tel-mv tel-tab" data-m="3"></span></div>
+                      <div class="tel-mplot tel-scrub" role="img" aria-label="Dropped frames">
+                        <div class="tel-mplot-canvas" id="tel-mini-canvas-3"></div>
+                        <b class="tel-cur"></b>
+                        <div class="tel-sel"></div>
+                      </div>
+                    </div>
+                    <div class="tel-mini">
+                      <div class="mh"><span>USB write p95</span><span class="mv tel-mv tel-tab" data-m="4"></span></div>
+                      <div class="tel-mplot tel-scrub" role="img" aria-label="USB write p95">
+                        <div class="tel-mplot-canvas" id="tel-mini-canvas-4"></div>
+                        <b class="tel-cur"></b>
+                        <div class="tel-sel"></div>
+                      </div>
+                    </div>
+                    <div class="tel-mini">
+                      <div class="mh"><span>Host CPU</span><span class="mv tel-mv tel-tab" data-m="5"></span></div>
+                      <div class="tel-mplot tel-scrub" role="img" aria-label="Host CPU">
+                        <div class="tel-mplot-canvas" id="tel-mini-canvas-5"></div>
+                        <b class="tel-cur"></b>
+                        <div class="tel-sel"></div>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="tel-card">
+                  <div class="tel-hd"><h2>Recorder &amp; host</h2></div>
+                  <div class="tel-kv tel-tab">
+                    <span>Recorder uptime</span><span x-text="telHostKvSummary.uptime"></span>
+                    <span>Worker restarts (24h)</span><span x-text="telHostKvSummary.restarts"></span>
+                    <span>Pipelines active</span><span x-text="telHostKvSummary.pipes"></span>
+                    <span>Segment</span><span x-text="telHostKvSummary.segment"></span>
+                    <span class="sep"></span>
+                    <span>CPU</span><span x-text="telHostKvSummary.cpu"></span>
+                    <span>Memory</span><span x-text="telHostKvSummary.memory"></span>
+                    <span>Temperature</span><span x-text="telHostKvSummary.temp"></span>
+                    <span>AI inference p95</span><span x-text="telHostKvSummary.ai"></span>
+                    <span>Dropped frames (24h)</span><span x-text="telHostKvSummary.drops24"></span>
+                    <span class="sep"></span>
+                    <span>USB write p95</span><span x-text="telHostKvSummary.disk"></span>
+                    <span>USB device</span><span x-text="telHostKvSummary.usbDevice"></span>
+                    <span>SSE</span><span x-text="telHostKvSummary.sse"></span>
+                    <span>Version</span><span x-text="telHostKvSummary.version"></span>
+                  </div>
+                </section>
               </div>
+
+              <!-- Daily Volume 14d & Retention -->
+              <div class="tel-g2 tel-capacity" id="tel-capacity">
+                <section class="tel-card">
+                  <div class="tel-hd">
+                    <h2>Daily volume · 14 d</h2>
+                    <span class="tel-sub tel-tab" id="tel-vol" x-text="telVolumeSummaryLabel"></span>
+                  </div>
+                  <div class="tel-echart-wrap">
+                    <div class="tel-echart-canvas" id="tel-bars-canvas"></div>
+                  </div>
+                  <div class="tel-plot-readout tel-tab">
+                    <span id="tel-vol-readout" x-text="telVolReadout"></span>
+                    <span x-text="telData && telData.vol.labels.length ? (telData.vol.labels[0] + ' → Today') : ''"></span>
+                  </div>
+                  <div class="tel-legend" id="tel-vl" style="margin-top:6px">
+                    <template x-for="cam in (telData ? telData.cams : [])" :key="cam.id">
+                      <button
+                        type="button"
+                        class="tel-leg-btn"
+                        :aria-pressed="String(isTelemetryCamVisible(cam.id))"
+                        @click="toggleTelemetryCam(cam.id)"
+                      >
+                        <i :style="'background:rgb(var(' + cam.token + '))'"></i>
+                        <span x-text="cam.name"></span>
+                      </button>
+                    </template>
+                  </div>
+                </section>
+
+                <section class="tel-card">
+                  <div class="tel-hd"><h2>Retention</h2></div>
+                  <div class="tel-kv tel-tab">
+                    <span>Retention pool</span><span x-text="telHostKvSummary.retentionPool"></span>
+                  </div>
+                  <div class="tel-sub" style="margin-top:10px">Free space, days remaining and the 4G data estimate are in the summary cards at the top.</div>
+                </section>
+              </div>
+
             </div>
           </section>
         </main>

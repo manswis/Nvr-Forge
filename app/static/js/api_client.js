@@ -321,6 +321,41 @@
         end_utc: endUtc,
       })}`,
 
+    // --- Telemetry Window, Incidents & Diagnostics ---
+    getTelemetryWindow: (hours = 24, endUtc = null, tz = "UTC", opts = {}) =>
+      requestJson(
+        `/api/telemetry/window${buildQuery({
+          hours,
+          end_utc: endUtc,
+          tz,
+        })}`,
+        opts.signal ? { signal: opts.signal } : {}
+      ),
+    ackTelemetryIncident: (incidentKey, cameraId, startedAtUtc, acknowledged = true) =>
+      requestJson(`/api/telemetry/incidents/${encodeURIComponent(incidentKey)}/ack`, {
+        method: "POST",
+        body: JSON.stringify({
+          acknowledged: Boolean(acknowledged),
+          camera_id: cameraId,
+          started_at_utc: startedAtUtc,
+        }),
+      }),
+    addTelemetryIncidentNote: (incidentKey, cameraId, startedAtUtc, text) =>
+      requestJson(`/api/telemetry/incidents/${encodeURIComponent(incidentKey)}/notes`, {
+        method: "POST",
+        body: JSON.stringify({
+          text,
+          camera_id: cameraId,
+          started_at_utc: startedAtUtc,
+        }),
+      }),
+    exportTelemetryUrl: (hours = 24, endUtc = null, tz = "UTC") =>
+      `/api/telemetry/export${buildQuery({
+        hours,
+        end_utc: endUtc,
+        tz,
+      })}`,
+
     // --- Settings, Webhooks, Events & Audit ---
     getSettings: () => requestJson("/api/settings"),
     updateSettings: (payload) =>

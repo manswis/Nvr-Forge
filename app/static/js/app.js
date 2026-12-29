@@ -20,6 +20,8 @@
   const REC_TL = root.NVR_RECORDINGS_TIMELINE;
   const REC_SYNC = root.NVR_RECORDINGS_SYNC;
   const CHARTS = root.NVR_CHARTS;
+  const TEL = root.NVR_TELEMETRY;
+  const TEL_CHARTS = root.NVR_TELEMETRY_CHARTS;
   const CFG = root.NVR_SETTINGS;
   const SCHED = root.NVR_SCHEDULE;
   const HW = root.NVR_HARDWARE;
@@ -323,12 +325,47 @@
       },
 
       // --- View 3: Telemetry & System Health ---
-      telemetryTab: "events",
+      telemetryTab: "inc",
       telemetryLoading: false,
       telemetryQuery: "",
       telemetryEvents: [],
       telemetryAudit: [],
       telemetryClips14d: [],
+      telData: null,
+      telHours:
+        typeof window !== "undefined" && window.innerWidth <= C.TELEMETRY.PHONE_BREAKPOINT_PX
+          ? C.TELEMETRY.MOBILE_RANGE_HOURS
+          : C.TELEMETRY.DEFAULT_RANGE_HOURS,
+      telEndUtc: null,
+      telTzMode: "browser",
+      telLo: 0,
+      telHi: 0,
+      telCur: 0,
+      telPin: false,
+      telHiddenCamIds: [],
+      telIncFilter: "",
+      telSevFilter: "",
+      telCamFilter: "",
+      telEventLimit: C.TELEMETRY.EVENT_LOG_PAGE_SIZE,
+      telOpenIncidents: {},
+      telNoteDrafts: {},
+      telExpandedDiagCams: {},
+      telCollapsedDiagCams: {},
+      telShowNearEvents: false,
+      telInspOpen: false,
+      telTbMenuOpen: false,
+      telFeedAgeSec: 0,
+      telStale: false,
+      telVolReadout: "Hover a day bar to inspect",
+      _telBrChart: null,
+      _telBarsChart: null,
+      _telMiniCharts: [],
+      _telScrubCleanups: [],
+      _telResizeObs: null,
+      _telResizeBound: null,
+      _telTickTimer: null,
+      _telRafPending: false,
+      _telAbortCtrl: null,
 
       // --- View 4: Unified Per-Camera Sheet ---
       cameraSheetOpen: false,
@@ -1408,6 +1445,11 @@
 
       startRealtime() {
         this.stopRealtime();
+        root.nvrHeartbeat = () => {
+          this.lastTelemetryAtMs = Date.now();
+          this.telFeedAgeSec = 0;
+          this.telStale = false;
+        };
         this._pollTimer = setInterval(() => this.refreshHealth(), C.TIMINGS_MS.HEALTH_POLL);
         this.connectSse();
       },
@@ -1444,6 +1486,7 @@
           this.health = await API.getHealth();
           this.telemetryLoaded = true;
           this.lastTelemetryAtMs = Date.now();
+          if (typeof root.nvrHeartbeat === "function") root.nvrHeartbeat();
           this._syncFaultTimestamps();
           this.evaluateAttention(!wasLoaded);
           if (this.route === C.ROUTES.LIVE) {
@@ -1482,11 +1525,22 @@
           this.sseState = "connected";
           this.sseRetryMs = C.TIMINGS_MS.SSE_RECONNECT_INITIAL;
           this.lastTelemetryAtMs = Date.now();
+          if (typeof root.nvrHeartbeat === "function") root.nvrHeartbeat();
           this.evaluateAttention(false);
         };
-        es.addEventListener("camera_state", () => this.refreshHealth());
-        es.addEventListener("storage_alert", () => this.refreshHealth());
+        es.addEventListener("heartbeat", () => {
+          if (typeof root.nvrHeartbeat === "function") root.nvrHeartbeat();
+        });
+        es.addEventListener("camera_state", () => {
+          if (typeof root.nvrHeartbeat === "function") root.nvrHeartbeat();
+          this.refreshHealth();
+        });
+        es.addEventListener("storage_alert", () => {
+          if (typeof root.nvrHeartbeat === "function") root.nvrHeartbeat();
+          this.refreshHealth();
+        });
         es.addEventListener("recording_closed", () => {
+          if (typeof root.nvrHeartbeat === "function") root.nvrHeartbeat();
           if (this.route === C.ROUTES.RECORDINGS) {
             this.loadRecordings(true);
           }
@@ -1552,15 +1606,16 @@
         this.streamStates = leavingStates;
         playerPool.disconnectAll();
         if (nextRoute === C.ROUTES.RECORDINGS) {
+          this.teardownTelemetryWorkspace();
           this.initRecordingsWorkspace();
           return;
         }
         this.teardownRecordingsWorkspace();
         if (nextRoute === C.ROUTES.TELEMETRY) {
-          await this.loadTelemetry(
-            this.telemetryEvents.length > 0 || this.telemetryClips14d.length > 0
-          );
+          this.initTelemetryWorkspace();
+          return;
         }
+        this.teardownTelemetryWorkspace();
       },
 
       // --- Auth Handlers ---
@@ -1603,6 +1658,7 @@
         this.timePicker.open = false;
         this.newKeyForm.createdPlaintext = "";
         this.teardownRecordingsWorkspace();
+        this.teardownTelemetryWorkspace();
         await API.logout().catch(() => {});
         this.stopRealtime();
         this.cameras = [];
@@ -1631,9 +1687,15 @@
       },
       setThemeMode(mode) {
         this.theme = THEME.saveThemePreferences(mode, this.theme.accent, this.theme.fontScale);
+        if (this.route === C.ROUTES.TELEMETRY) {
+          this.$nextTick(() => this.renderTelemetryCharts());
+        }
       },
       setAccent(accentId) {
         this.theme = THEME.saveThemePreferences(this.theme.mode, accentId, this.theme.fontScale);
+        if (this.route === C.ROUTES.TELEMETRY) {
+          this.$nextTick(() => this.renderTelemetryCharts());
+        }
       },
       setFontScale(pct) {
         this.theme = THEME.saveThemePreferences(this.theme.mode, this.theme.accent, pct);
@@ -3970,33 +4032,938 @@
       },
 
       // --- View 3: Telemetry & System Health ---
-      async loadTelemetry(silent = false) {
-        if (!silent) {
-          this.telemetryLoading = true;
+      openRecordingsAt(cameraId, targetEpochMs) {
+        const ts = Number(targetEpochMs);
+        const safeCam = cameraId && this.cameras.some((c) => c.id === cameraId)
+          ? cameraId
+          : (this.cameras[0] && this.cameras[0].id) || null;
+        if (safeCam) {
+          this.recActiveCameraId = safeCam;
         }
-        try {
-          const endDate = REC.todayInTimezone(this.displayTimezone);
-          const startDate = REC.shiftDateStr(endDate, -(C.TELEMETRY.ANALYTICS_DAYS - 1));
-          const startUtc = `${startDate}T00:00:00Z`;
-          const endUtc = `${endDate}T23:59:59Z`;
+        if (Number.isFinite(ts) && ts > 0) {
+          const ymd = TEL.formatDateKey(ts, this.displayTimezone);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
+            this.recDate = ymd;
+            this.recCalendarMonth = ymd.slice(0, 7);
+          }
+          this._recPendingTargetEpochMs = ts;
+        }
+        this.recViewMode = "player";
+        this.navigate(C.ROUTES.RECORDINGS);
+        if (Number.isFinite(ts) && ts > 0) {
+          this.$nextTick(() => this.loadRecordings(false, { targetEpochMs: ts }));
+        }
+      },
 
-          const [events, audit, clipBatches] = await Promise.all([
-            API.listEvents(null, C.TELEMETRY.EVENTS_LIMIT).catch(() => []),
-            this.isAdmin ? API.listAuditLog(C.TELEMETRY.AUDIT_LIMIT).catch(() => []) : [],
-            Promise.all(
-              this.cameras.map((cam) =>
-                API.listRecordings(cam.id, startUtc, endUtc, false).catch(() => [])
-              )
-            ),
-          ]);
-          this.telemetryEvents = events;
-          this.telemetryAudit = audit;
-          this.telemetryClips14d = clipBatches.flat();
-        } finally {
-          if (!silent) {
-            this.telemetryLoading = false;
+      get telActiveTz() {
+        const camTz =
+          (this.cameras.find((c) => c.timezone && c.timezone !== "UTC") || this.cameras[0] || {})
+            .timezone ||
+          (this.globalSettings && this.globalSettings.timezone) ||
+          "UTC";
+        return TEL.resolveActiveTz(this.telTzMode, camTz, this.browserTimezone);
+      },
+
+      get telTzLabel() {
+        const camTz =
+          (this.cameras.find((c) => c.timezone && c.timezone !== "UTC") || this.cameras[0] || {})
+            .timezone ||
+          (this.globalSettings && this.globalSettings.timezone) ||
+          "UTC";
+        return TEL.formatTzLabel(this.telTzMode, camTz, this.browserTimezone);
+      },
+
+      get telFeedStatusLabel() {
+        if (this.telStale) {
+          return `Last sample ${TEL.durMs(this.telFeedAgeSec * 1000)} ago`;
+        }
+        return `Live · last sample ${this.telFeedAgeSec} s ago`;
+      },
+
+      get telStaleAgeLabel() {
+        return TEL.durMs(this.telFeedAgeSec * 1000);
+      },
+
+      get telFiringRulesCount() {
+        const rules = (this.telData && this.telData.rules) || [];
+        return rules.filter((r) => r.firing).length;
+      },
+
+      get telFiringRulesSummary() {
+        const rules = (this.telData && this.telData.rules) || [];
+        return rules.filter((r) => r.firing).map((r) => r.label).join(" · ");
+      },
+
+      get telCameraHealthRows() {
+        if (!this.telData || !this.telData.cams.length) return [];
+        const d = this.telData;
+        const nLast = Math.max(0, d.bucketMs.length - 1);
+        return d.cams.map((c) => {
+          const s = c.st[nLast] || "idle";
+          let k = nLast;
+          while (k >= 0 && TEL.isOff(c.st[k])) k -= 1;
+          const offDur = TEL.durMs((nLast - k) * C.TELEMETRY.BUCKET_MS);
+          const sigVal = c.sig[nLast];
+          return {
+            id: c.id,
+            name: c.name,
+            stateLabel: C.TELEMETRY.STATE_LABELS[s] || s,
+            stateClass: `tel-${C.TELEMETRY.STATE_CLASSES[s] || "mut"}`,
+            availability: `${c.availabilityPct.toFixed(1)}%`,
+            bitrate: s === "rec" ? `${Math.round(c.br[nLast] || 0)} kbps` : "—",
+            fps: c.fps[nLast] ? String(Math.round(c.fps[nLast])) : "—",
+            lastFrame: TEL.isOff(s) ? `${offDur} ago` : "< 1 s",
+            link: `${c.link}${sigVal != null ? ` · ${Math.round(sigVal)} dBm` : ""}`,
+            loss: `${(c.loss[nLast] != null ? c.loss[nLast] : 0).toFixed(1)}%`,
+          };
+        });
+      },
+
+      get telBannerInfo() {
+        if (!this.telData || !this.telData.cams.length) {
+          return { bad: false, title: "All systems operational", sub: "No configured cameras yet.", outageIdx: null };
+        }
+        const d = this.telData;
+        const nLast = Math.max(0, d.bucketMs.length - 1);
+        const badCam = d.cams.find((c) => TEL.isOff(c.st[nLast]));
+        if (!badCam) {
+          return {
+            bad: false,
+            title: "All systems operational",
+            sub: "Every camera reachable and recording as expected.",
+            outageIdx: null,
+          };
+        }
+        let k = nLast;
+        while (k > 0 && TEL.isOff(badCam.st[k - 1])) k -= 1;
+        const ongoingInc = d.incidents.find((inc) => inc.ong && inc.cameraId === badCam.id) || d.incidents.find((inc) => inc.ong);
+        const durLabel = TEL.durMs((nLast - k + 1) * C.TELEMETRY.BUCKET_MS);
+        const missedCount = d.incidents
+          .filter((inc) => inc.cameraId === badCam.id)
+          .reduce((sum, inc) => sum + (inc.miss || 0), 0);
+        return {
+          bad: true,
+          title: `Attention · ${badCam.name} offline for ${durLabel}`,
+          sub: `${ongoingInc ? ongoingInc.cause + " · " : ""}${missedCount} missed bucket(s) in window`,
+          outageIdx: k,
+        };
+      },
+
+      get telKpiCards() {
+        if (!this.telData) return [];
+        const d = this.telData;
+        const cams = d.cams;
+        const nLast = Math.max(0, d.bucketMs.length - 1);
+        const on = cams.filter((c) => !TEL.isOff(c.st[nLast]));
+        const offNames = cams.filter((c) => TEL.isOff(c.st[nLast])).map((c) => c.name).join(", ");
+        const avgCov = cams.length
+          ? cams.reduce((s, c) => s + c.availabilityPct, 0) / cams.length
+          : 100;
+        const covSub = cams.length
+          ? cams.map((c) => `${c.name} ${c.availabilityPct.toFixed(0)}%`).join(" · ")
+          : "No cameras";
+
+        const totAt = (idx) => cams.reduce((s, c) => s + (c.br[idx] || 0), 0);
+        const tailCount = Math.min(12, Math.max(1, d.bucketMs.length));
+        let tailSum = 0;
+        for (let i = Math.max(0, nLast - tailCount + 1); i <= nLast; i += 1) tailSum += totAt(i);
+        const avgKbps = tailSum / tailCount;
+        let peakKbps = 0;
+        for (let i = 0; i < d.bucketMs.length; i += 1) peakKbps = Math.max(peakKbps, totAt(i));
+
+        const st = d.storage;
+        const freeLabel = st.freeGb != null ? `${st.freeGb} GB` : st.reason;
+        const daysTxt = st.daysLeft != null ? `≈${st.daysLeft.toFixed(1)} d left` : "—";
+        const usedPct = st.capGb > 0 && st.freeGb != null
+          ? Math.max(0, Math.min(100, Math.round(((st.capGb - st.freeGb) / st.capGb) * 100)))
+          : 0;
+
+        const wan4g = this.telemetry4gBudget;
+        const capPct = wan4g.combinedCapGb > 0
+          ? Math.min(100, Math.round((wan4g.estimatedMonthlyGb / wan4g.combinedCapGb) * 100))
+          : 0;
+
+        return [
+          {
+            label: "Cameras online",
+            value: `${on.length} / ${cams.length}`,
+            sub: on.length < cams.length ? `${offNames} offline` : "All reachable",
+            barPct: 0,
+          },
+          {
+            label: `Recording coverage · ${this.telHours}h`,
+            value: `${avgCov.toFixed(1)}%`,
+            sub: covSub,
+            barPct: Math.max(0, Math.min(100, Math.round(avgCov))),
+          },
+          {
+            label: "USB storage free",
+            value: freeLabel,
+            sub: `${daysTxt} (${st.rateGbPerDay.toFixed(1)} GB/d)`,
+            barPct: usedPct,
+          },
+          {
+            label: "Ingest now",
+            value: `${(avgKbps / 1000).toFixed(1)} Mbps`,
+            sub: `peak ${(peakKbps / 1000).toFixed(1)} Mbps · ${this.telHours}h`,
+            barPct: 0,
+          },
+          {
+            label: "4G data · month est.",
+            value: `${wan4g.estimatedMonthlyGb} GB`,
+            sub: wan4g.combinedCapGb
+              ? `of ${wan4g.combinedCapGb} GB plan · ${wan4g.wanCameraCount} cam(s)`
+              : `${wan4g.wanCameraCount} 4G cam(s)`,
+            barPct: capPct,
+          },
+        ];
+      },
+
+      get telHostKvSummary() {
+        const d = this.telData;
+        const h = d ? d.host : { cpu: [], ai: [], drops: [], disk: [] };
+        const nLast = d && d.bucketMs.length ? d.bucketMs.length - 1 : 0;
+        const cams = d ? d.cams : [];
+        const activePipes = cams.filter((c) => !TEL.isOff(c.st[nLast])).length;
+        const drops24 = (h.drops || []).reduce((s, v) => s + (Number(v) || 0), 0);
+        const cpuLast = h.cpu && h.cpu[nLast] != null ? `${Math.round(h.cpu[nLast])}%` : "—";
+        const aiLast = h.ai && h.ai[nLast] != null ? `${Math.round(h.ai[nLast])} ms` : "— (no AI worker)";
+        const diskLast = h.disk && h.disk[nLast] != null ? `${Math.round(h.disk[nLast])} ms` : "—";
+        const hostLive = (this.health && this.health.host) || {};
+        const memLabel =
+          hostLive.mem_used_mb != null && hostLive.mem_total_mb != null
+            ? `${Math.round(hostLive.mem_used_mb)} MB / ${Math.round(hostLive.mem_total_mb)} MB`
+            : "—";
+        const tempLabel = hostLive.temp_c != null ? `${Math.round(hostLive.temp_c)} °C` : "—";
+        const uptimeLabel = hostLive.uptime_sec != null ? TEL.durMs(hostLive.uptime_sec * 1000) : "—";
+        return {
+          uptime: uptimeLabel,
+          restarts: hostLive.restarts_24h != null ? String(hostLive.restarts_24h) : "0",
+          pipes: `${activePipes} / ${cams.length}`,
+          segment: `${this.globalSettings.segment_sec} s fMP4`,
+          cpu: cpuLast,
+          memory: memLabel,
+          temp: tempLabel,
+          ai: aiLast,
+          drops24: `${drops24} frames`,
+          disk: diskLast,
+          usbDevice: `${(d && d.storage.fsType) || "ext4"} · ${(d && d.storage.healthy) ? "rw" : "fault"}`,
+          sse: this.sseState || "connected",
+          version: `v${this.health.version || "0.1.0"}`,
+          retentionPool: `${this.globalSettings.max_storage_gb} GB max · ${this.globalSettings.retention_days}d · ${this.globalSettings.lock_quota_policy}`,
+        };
+      },
+
+      get telTimelineTicks() {
+        if (!this.telData || !this.telData.bucketMs.length) return [];
+        const d = this.telData;
+        const lo = this.telLo;
+        const hi = this.telHi;
+        const spanCount = Math.max(1, hi - lo + 1);
+        const tracksEl = document.getElementById("tel-tracks");
+        const widthPx = (tracksEl && tracksEl.clientWidth) || 700;
+        const stepH = TEL.computeAdaptiveStepHours(widthPx, (spanCount * 5) / 60);
+        const tz = this.telActiveTz;
+        const ticks = [];
+        for (let i = lo; i <= hi; i += 1) {
+          const t = d.bucketMs[i];
+          const [h, m] = TEL.formatHmParts(t, tz);
+          if (m === 0 && h % stepH === 0) {
+            const leftPct = ((i - lo + 0.5) / spanCount) * 100;
+            const label =
+              stepH >= 24
+                ? TEL.formatWeekday(t, tz)
+                : stepH >= 12
+                ? `${TEL.formatWeekday(t, tz)} ${TEL.formatTime(t, tz)}`
+                : TEL.formatTime(t, tz);
+            ticks.push({ leftPct: leftPct.toFixed(3), label });
           }
         }
+        return ticks;
+      },
+
+      get telTimelineLanes() {
+        if (!this.telData) return [];
+        const d = this.telData;
+        const lo = this.telLo;
+        const hi = this.telHi;
+        const spanCount = Math.max(1, hi - lo + 1);
+        return d.cams.map((c) => ({
+          id: c.id,
+          name: c.name,
+          link: c.link,
+          runs: TEL.computeTimelineRuns(c.st, lo, hi).map(([st, a, b]) => ({
+            st,
+            title: C.TELEMETRY.STATE_LABELS[st] || st,
+            leftPct: (((a - lo) / spanCount) * 100).toFixed(3),
+            widthPct: (((b - a) / spanCount) * 100).toFixed(3),
+          })),
+        }));
+      },
+
+      get telBrReadoutHtml() {
+        if (!this.telData || !this.telData.bucketMs.length) return "";
+        const d = this.telData;
+        const cur = Math.min(d.bucketMs.length - 1, Math.max(0, this.telCur));
+        const hiddenSet = new Set(this.telHiddenCamIds);
+        const parts = d.cams.map((c) => {
+          if (hiddenSet.has(c.id)) return `${TEL.escHtml(c.name)}: hidden`;
+          const br = Math.round(c.br[cur] || 0);
+          return `<b>${TEL.escHtml(c.name)}</b> ${TEL.isOff(c.st[cur]) ? '<span class="tel-crit">offline</span>' : `${br} kbps`}`;
+        });
+        return `<span>${TEL.escHtml(TEL.formatTime(d.bucketMs[cur], this.telActiveTz))}</span> · ${parts.join(" · ")}`;
+      },
+
+      get telInspectorData() {
+        if (!this.telData || !this.telData.bucketMs.length) {
+          return { timeLabel: "—", tag: "Live", cards: [], nearEvents: [] };
+        }
+        const d = this.telData;
+        const cur = Math.min(d.bucketMs.length - 1, Math.max(0, this.telCur));
+        const t = d.bucketMs[cur];
+        const tz = this.telActiveTz;
+        const tag = this.telPin ? "Pinned" : this.telHi === d.bucketMs.length - 1 ? "Live" : "Window end";
+
+        const cards = d.cams.map((c) => {
+          const s = c.st[cur] || "idle";
+          let summary = "Outside schedule; camera asleep (live-only).";
+          let detail = "";
+          if (TEL.isOff(s)) {
+            let k = cur;
+            while (k > 0 && TEL.isOff(c.st[k - 1])) k -= 1;
+            const inc = d.incidents.find((z) => z.cameraId === c.id && k >= z.a && k <= z.b);
+            summary = `Unreachable since ${TEL.formatTime(d.bucketMs[k], tz)} (${TEL.durMs((cur - k + 1) * C.TELEMETRY.BUCKET_MS)})`;
+            detail = `Last good frame ≈ ${TEL.formatTime(d.bucketMs[Math.max(0, k - 1)], tz)}.${inc ? ` ${inc.cause}` : ""}`;
+          } else if (s === "gap") {
+            summary = "Stream stalled for one interval; segment missing";
+            detail = "Recovered on next interval.";
+          } else if (s === "rec") {
+            summary = "Recording normally.";
+          }
+          const isExp = Boolean(
+            detail &&
+              (this.telExpandedDiagCams[c.id] || (this.telPin && !this.telCollapsedDiagCams[c.id]))
+          );
+          return {
+            id: c.id,
+            name: c.name,
+            state: s,
+            stateLabel: C.TELEMETRY.STATE_LABELS[s] || s,
+            stateClass: `tel-${C.TELEMETRY.STATE_CLASSES[s] || "mut"}`,
+            bitrate: s === "rec" ? `${Math.round(c.br[cur] || 0)} kbps` : "—",
+            usualBand: `usual ${Math.round(c.p10)}–${Math.round(c.p90)}`,
+            fps: c.fps[cur] ? String(Math.round(c.fps[cur])) : "—",
+            loss: `${(c.loss[cur] != null ? c.loss[cur] : 0).toFixed(1)}%`,
+            signal: c.sig[cur] != null ? `${Math.round(c.sig[cur])} dBm` : "wired",
+            meta: `${c.profile} · ${c.sched}`,
+            summary,
+            detail,
+            showFull: isExp,
+            hasFootage: s === "rec",
+            targetMs: t,
+          };
+        });
+
+        const near = (this._telEvents || []).filter(
+          (e) => Math.abs(e.t - t) <= C.TELEMETRY.NEAR_EVENTS_WINDOW_MS
+        );
+        return {
+          timeLabel: TEL.formatDayTime(t, tz),
+          tag,
+          cards,
+          nearEvents: near.slice(0, C.TELEMETRY.NEAR_EVENTS_MAX).map((e) => ({
+            time: TEL.formatTimeSec(e.t, tz),
+            sev: e.sev,
+            type: e.type,
+            cam: e.cam,
+          })),
+          nearTotal: near.length,
+          nearCrit: near.filter((e) => e.sev === "crit").length,
+          nearWarn: near.filter((e) => e.sev === "warn").length,
+        };
+      },
+
+      get telWindowStats() {
+        if (!this.telData || !this.telData.bucketMs.length) {
+          return { open: 0, resolved: 0, lost: "0 min", offline: "0 min", missed: 0 };
+        }
+        const d = this.telData;
+        const L0 = d.bucketMs[this.telLo];
+        const L1 = d.bucketMs[this.telHi] + C.TELEMETRY.BUCKET_MS;
+        const cf = this.telCamFilter;
+        const inRange = d.incidents.filter(
+          (x) => x.ts <= L1 && x.te >= L0 && (!cf || x.cameraName === cf)
+        );
+        const open = inRange.filter((x) => x.ong).length;
+        const scCams = d.cams.filter((c) => !cf || c.name === cf);
+        const lostMin =
+          scCams.reduce(
+            (s, c) => s + c.st.slice(this.telLo, this.telHi + 1).filter((st) => st === "missed" || st === "gap").length,
+            0
+          ) * 5;
+        const offMin =
+          scCams.reduce(
+            (s, c) => s + c.st.slice(this.telLo, this.telHi + 1).filter(TEL.isOff).length,
+            0
+          ) * 5;
+        const missed = (this._telGroups || []).filter(
+          (g) => g.type === "schedule_missed_offline" && g.t >= L0 && g.t < L1 && (!cf || g.cam === cf)
+        ).length;
+        return {
+          open,
+          resolved: Math.max(0, inRange.length - open),
+          lost: TEL.durMs(lostMin * 60000),
+          offline: TEL.durMs(offMin * 60000),
+          missed,
+        };
+      },
+
+      get telFilteredIncidents() {
+        if (!this.telData || !this.telData.bucketMs.length) return [];
+        const d = this.telData;
+        const L0 = d.bucketMs[this.telLo];
+        const L1 = d.bucketMs[this.telHi] + C.TELEMETRY.BUCKET_MS;
+        const cf = this.telCamFilter;
+        const q = this.telemetryQuery.trim().toLowerCase();
+        const tz = this.telActiveTz;
+        return d.incidents
+          .filter((inc) => {
+            if (inc.ts > L1 || inc.te < L0) return false;
+            if (cf && inc.cameraName !== cf) return false;
+            if (this.telIncFilter === "ong" && !inc.ong) return false;
+            if (this.telIncFilter === "unack" && inc.ackAt) return false;
+            if (this.telSevFilter && inc.sev !== this.telSevFilter) return false;
+            if (!q) return true;
+            const hay = [
+              inc.title,
+              inc.cameraName,
+              inc.cause,
+              ...(inc.notes || []).map((n) => n.note_text),
+            ]
+              .join(" ")
+              .toLowerCase();
+            return hay.includes(q);
+          })
+          .map((inc) => ({
+            ...inc,
+            startLabel: TEL.formatDayTime(inc.ts, tz),
+            endLabel: inc.ong ? "now" : TEL.formatTime(inc.te, tz),
+            durLabel: TEL.durMs(inc.te - inc.ts),
+            ackLabel: inc.ackAt ? `Acknowledged ${TEL.formatTime(Date.parse(inc.ackAt), tz)}` : "",
+            steps: (this._telEvents || [])
+              .filter((e) => e.cam === inc.cameraName && e.t >= inc.ts && e.t <= inc.te + C.TELEMETRY.BUCKET_MS)
+              .sort((a, b) => a.t - b.t)
+              .map((e) => ({
+                timeTxt: TEL.formatTimeSec(e.t, tz),
+                offTxt: e.t - inc.ts < 60000 ? "start" : `+${TEL.durMs(e.t - inc.ts)}`,
+                sev: e.sev,
+                type: e.type,
+                msg: e.msg,
+              })),
+          }));
+      },
+
+      get telFilteredEventGroups() {
+        if (!this.telData || !this.telData.bucketMs.length) return { rows: [], remaining: 0 };
+        const d = this.telData;
+        const L0 = d.bucketMs[this.telLo];
+        const L1 = d.bucketMs[this.telHi] + C.TELEMETRY.BUCKET_MS;
+        const cf = this.telCamFilter;
+        const q = this.telemetryQuery.trim().toLowerCase();
+        const tz = this.telActiveTz;
+        const matching = (this._telGroups || []).filter((g) => {
+          if (g.t < L0 || g.t >= L1) return false;
+          if (this.telSevFilter && g.sev !== this.telSevFilter) return false;
+          if (cf && g.cam !== cf) return false;
+          if (!q) return true;
+          const lbl = C.TELEMETRY.EVENT_LABELS[g.type] || "";
+          return `${lbl} ${g.type} ${g.cam} ${g.msg}`.toLowerCase().includes(q);
+        });
+        const sliced = matching.slice(0, this.telEventLimit);
+        let prevDay = "";
+        const rows = sliced.map((g) => {
+          const day = TEL.formatDayHeader(g.t, tz, this.nowMs);
+          const showDay = day !== prevDay;
+          prevDay = day;
+          const cam = d.cams.find((c) => c.name === g.cam);
+          const lossVal = cam && cam.loss[g.i] != null ? `${cam.loss[g.i]}%` : "";
+          const sigVal = cam && cam.sig[g.i] != null ? `${Math.round(cam.sig[g.i])} dBm` : "";
+          return {
+            id: `${g.id}_${g.t}`,
+            i: g.i,
+            day,
+            showDay,
+            time: TEL.formatTime(g.t, tz),
+            ago: `${TEL.durMs(this.nowMs - g.t)} ago`,
+            label: C.TELEMETRY.EVENT_LABELS[g.type] || g.type,
+            type: g.type,
+            sev: g.sev,
+            cam: g.cam,
+            msg: g.msg,
+            repeatLabel: g.n > 1 ? `×${g.n} since ${TEL.formatTime(g.t0, tz)}` : "",
+            ctx: [lossVal ? `loss ${lossVal}` : "", sigVal].filter(Boolean).join(" · "),
+          };
+        });
+        return { rows, remaining: Math.max(0, matching.length - sliced.length) };
+      },
+
+      get telVolumeSummaryLabel() {
+        if (!this.telData) return "";
+        const hiddenSet = new Set(this.telHiddenCamIds);
+        let total = 0;
+        for (const row of this.telData.vol.matrix) {
+          this.telData.cams.forEach((c, ci) => {
+            if (!hiddenSet.has(c.id)) total += Number(row[ci]) || 0;
+          });
+        }
+        return `${total.toFixed(0)} GB total · avg ${(total / C.TELEMETRY.ANALYTICS_DAYS).toFixed(1)} GB/day`;
+      },
+
+      get telDateBounds() {
+        if (!this.telData || !this.telData.bucketMs.length) return { min: "", max: "", value: "" };
+        const ms = this.telData.bucketMs;
+        const tz = this.telActiveTz;
+        return {
+          min: TEL.formatDateKey(ms[0], tz),
+          max: TEL.formatDateKey(ms[ms.length - 1], tz),
+          value: TEL.formatDateKey(ms[Math.min(ms.length - 1, this.telHi)], tz),
+        };
+      },
+
+      get telCanPrevIssue() {
+        return Boolean(this.telData && this.telData.issueStarts.some((i) => i < this.telCur));
+      },
+
+      get telCanNextIssue() {
+        return Boolean(this.telData && this.telData.issueStarts.some((i) => i > this.telCur));
+      },
+
+      initTelemetryWorkspace() {
+        if (!this.authStatus.authenticated) return;
+        clearInterval(this._telTickTimer);
+        this._telTickTimer = setInterval(() => {
+          if (!this.lastTelemetryAtMs) return;
+          this.telFeedAgeSec = Math.max(0, Math.floor((Date.now() - this.lastTelemetryAtMs) / 1000));
+          this.telStale = this.telFeedAgeSec > 15;
+        }, 1000);
+
+        if (!this._telResizeBound) {
+          this._telResizeBound = () => {
+            if (this.route !== C.ROUTES.TELEMETRY) return;
+            if (this._telBrChart) this._telBrChart.resize();
+            if (this._telBarsChart) this._telBarsChart.resize();
+            for (const ch of this._telMiniCharts) {
+              if (ch) ch.resize();
+            }
+            const tbEl = document.getElementById("tel-toolbar");
+            if (tbEl) {
+              document.documentElement.style.setProperty("--tb", `${tbEl.offsetHeight}px`);
+            }
+            requestAnimationFrame(() => this.syncTelemetryCursorDom());
+          };
+          window.addEventListener("resize", this._telResizeBound);
+        }
+        this.loadTelemetry(Boolean(this.telData));
+      },
+
+      teardownTelemetryWorkspace() {
+        if (this._telAbortCtrl) {
+          this._telAbortCtrl.abort();
+          this._telAbortCtrl = null;
+        }
+        clearInterval(this._telTickTimer);
+        this._telTickTimer = null;
+        if (this._telResizeBound) {
+          window.removeEventListener("resize", this._telResizeBound);
+          this._telResizeBound = null;
+        }
+        if (Array.isArray(this._telScrubCleanups)) {
+          for (const fn of this._telScrubCleanups) {
+            if (typeof fn === "function") fn();
+          }
+          this._telScrubCleanups = [];
+        }
+        this._telBrChart = TEL_CHARTS.disposeChart(this._telBrChart);
+        this._telBarsChart = TEL_CHARTS.disposeChart(this._telBarsChart);
+        for (const ch of this._telMiniCharts || []) {
+          TEL_CHARTS.disposeChart(ch);
+        }
+        this._telMiniCharts = [];
+      },
+
+      async loadTelemetry(silent = false) {
+        if (this._telAbortCtrl) {
+          this._telAbortCtrl.abort();
+        }
+        const ctrl = new AbortController();
+        this._telAbortCtrl = ctrl;
+        if (!silent) this.telemetryLoading = true;
+        try {
+          const tzParam = this.telActiveTz || "UTC";
+          const [winDto, events, audit] = await Promise.all([
+            API.getTelemetryWindow(this.telHours, this.telEndUtc, tzParam, { signal: ctrl.signal }),
+            API.listEvents(null, C.TELEMETRY.EVENTS_LIMIT).catch(() => []),
+            this.isAdmin ? API.listAuditLog(C.TELEMETRY.AUDIT_LIMIT).catch(() => []) : [],
+          ]);
+          if (ctrl.signal.aborted) return;
+
+          if (typeof root.nvrHeartbeat === "function") root.nvrHeartbeat();
+          const adapted = TEL.adaptWindowPayload(
+            winDto,
+            this.cameras,
+            this.health,
+            this.globalSettings,
+            this.telActiveTz
+          );
+          const grouped = TEL.groupEvents(events, adapted.bucketMs, adapted.camNameById);
+          this._telEvents = grouped.events;
+          this._telGroups = grouped.groups;
+          this.telemetryEvents = events;
+          this.telemetryAudit = audit;
+          this.telData = adapted;
+
+          const n = Math.max(0, adapted.bucketMs.length - 1);
+          this.telLo = 0;
+          this.telHi = n;
+          if (!this.telPin || this.telCur > n) {
+            this.telCur = n;
+          }
+          for (const inc of adapted.incidents) {
+            if (inc.ong && this.telOpenIncidents[inc.key] == null) {
+              this.telOpenIncidents[inc.key] = true;
+            }
+          }
+          this.$nextTick(() => {
+            this.renderTelemetryCharts();
+            this.attachTelemetryScrubbers();
+            this.syncTelemetryCursorDom();
+            const tbEl = document.getElementById("tel-toolbar");
+            if (tbEl) {
+              document.documentElement.style.setProperty("--tb", `${tbEl.offsetHeight}px`);
+            }
+          });
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+          this.pushToast((err && err.detail) || "Failed to load telemetry window", "error");
+        } finally {
+          if (!silent) this.telemetryLoading = false;
+        }
+      },
+
+      renderTelemetryCharts() {
+        if (!this.telData) return;
+        const d = this.telData;
+        const lo = this.telLo;
+        const hi = this.telHi;
+        const tz = this.telActiveTz;
+        const hiddenSet = new Set(this.telHiddenCamIds);
+        const labels = [];
+        for (let i = lo; i <= hi; i += 1) {
+          labels.push(TEL.formatTime(d.bucketMs[i], tz));
+        }
+
+        const plotCanvas = document.getElementById("tel-plot-canvas");
+        this._telBrChart = TEL_CHARTS.buildBitrateChart(plotCanvas, this._telBrChart, {
+          cameras: d.cams,
+          hiddenCamIds: hiddenSet,
+          lo,
+          hi,
+          labels,
+          runsFn: (c) => TEL.computeTimelineRuns(c.st, lo, hi),
+          isOffFn: TEL.isOff,
+        });
+
+        const miniSpecs = TEL.buildMiniSpecs(d.cams, d.host);
+        this._telMiniCharts = TEL_CHARTS.buildMiniCharts(
+          miniSpecs,
+          (idx) => document.getElementById(`tel-mini-canvas-${idx}`),
+          this._telMiniCharts,
+          { lo, hi, labels }
+        );
+
+        const barsCanvas = document.getElementById("tel-bars-canvas");
+        this._telBarsChart = TEL_CHARTS.buildDailyVolumeChart(barsCanvas, this._telBarsChart, {
+          cameras: d.cams,
+          hiddenCamIds: hiddenSet,
+          labels: d.vol.labels,
+          dayMatrix: d.vol.matrix,
+        });
+        const lastRow = d.vol.matrix[d.vol.matrix.length - 1] || [];
+        const todayTot = d.cams.reduce(
+          (s, c, ci) => s + (hiddenSet.has(c.id) ? 0 : Number(lastRow[ci]) || 0),
+          0
+        );
+        this.telVolReadout = `Today: ${todayTot.toFixed(2)} GB total`;
+      },
+
+      syncTelemetryCursorDom() {
+        if (!this.telData || !this.telData.bucketMs.length) return;
+        const d = this.telData;
+        const lo = this.telLo;
+        const hi = this.telHi;
+        const spanCount = Math.max(1, hi - lo + 1);
+        const cur = Math.min(hi, Math.max(lo, this.telCur));
+        const pct = `${(((cur - lo + 0.5) / spanCount) * 100).toFixed(3)}%`;
+        const tStr = TEL.formatTime(d.bucketMs[cur], this.telActiveTz);
+
+        const miniEls = [...document.querySelectorAll("#view-telemetry-root .tel-mplot")];
+        const chartForEl = (wp) => {
+          if (!wp) return null;
+          if (wp.id === "tel-plot") return this._telBrChart;
+          if (wp.classList && wp.classList.contains("tel-mplot")) {
+            return this._telMiniCharts[miniEls.indexOf(wp)] || null;
+          }
+          return null;
+        };
+
+        document.querySelectorAll("#view-telemetry-root .tel-cur").forEach((el) => {
+          const wp = el.parentElement;
+          const px = TEL_CHARTS.chartX(chartForEl(wp), cur - lo, spanCount);
+          el.style.left = px != null ? `${px}px` : pct;
+          el.dataset.t = tStr;
+          const wd = (wp && wp.clientWidth) || 1;
+          const xx = px != null ? px : (parseFloat(pct) / 100) * wd;
+          el.classList.toggle("edge-r", xx > wd - 34);
+          el.classList.toggle("edge-l", xx < 34);
+        });
+
+        const miniSpecs = TEL.buildMiniSpecs(d.cams, d.host);
+        document.querySelectorAll("#view-telemetry-root .tel-mv").forEach((el) => {
+          const spec = miniSpecs[Number(el.dataset.m)];
+          if (!spec) return;
+          el.textContent = spec.ser
+            .map((s) => (s.d[cur] == null ? "—" : `${s.d[cur]}${spec.u}`))
+            .join(" · ");
+        });
+      },
+
+      scheduleTelemetryCursorSync() {
+        if (this._telRafPending) return;
+        this._telRafPending = true;
+        requestAnimationFrame(() => {
+          this._telRafPending = false;
+          this.syncTelemetryCursorDom();
+        });
+      },
+
+      attachTelemetryScrubbers() {
+        for (const fn of this._telScrubCleanups || []) {
+          if (typeof fn === "function") fn();
+        }
+        this._telScrubCleanups = [];
+        const miniEls = [...document.querySelectorAll("#view-telemetry-root .tel-mplot")];
+        const opts = {
+          getLo: () => this.telLo,
+          getCount: () => Math.max(1, this.telHi - this.telLo + 1),
+          getChartFor: (wp) => {
+            if (!wp) return null;
+            if (wp.id === "tel-plot") return this._telBrChart;
+            if (wp.classList && wp.classList.contains("tel-mplot")) {
+              return this._telMiniCharts[miniEls.indexOf(wp)] || null;
+            }
+            return null;
+          },
+          onHoverIdx: (idx) => {
+            if (!this.telPin && idx !== this.telCur) {
+              this.telCur = idx;
+              this.scheduleTelemetryCursorSync();
+            }
+          },
+          onPinIdx: (idx) => {
+            this.telPin = true;
+            this.telCur = idx;
+            this.syncTelemetryCursorDom();
+          },
+          onLeave: () => {
+            if (!this.telPin && this.telCur !== this.telHi) {
+              this.telCur = this.telHi;
+              this.scheduleTelemetryCursorSync();
+            }
+          },
+          onZoomRange: (a, z) => {
+            const minSpan = C.TELEMETRY.MIN_ZOOM_BUCKETS - 1;
+            const maxIdx = this.telData ? Math.max(0, this.telData.bucketMs.length - 1) : z;
+            const end = z - a < minSpan ? Math.min(maxIdx, a + minSpan) : z;
+            this.telLo = a;
+            this.telHi = end;
+            this.telPin = false;
+            this.telCur = end;
+            this.$nextTick(() => {
+              this.renderTelemetryCharts();
+              this.syncTelemetryCursorDom();
+            });
+          },
+          onStep: (delta) => {
+            this.telPin = true;
+            this.telCur = Math.min(this.telHi, Math.max(this.telLo, this.telCur + delta));
+            this.syncTelemetryCursorDom();
+          },
+        };
+
+        for (const [id, sel] of [
+          ["tel-tracks", null],
+          ["tel-plot", null],
+          ["tel-minis", ".tel-mplot"],
+          ["tel-minis2", ".tel-mplot"],
+        ]) {
+          const el = document.getElementById(id);
+          if (el) {
+            this._telScrubCleanups.push(
+              TEL.attachScrubber(el, sel ? Object.assign({ selector: sel }, opts) : opts)
+            );
+          }
+        }
+      },
+
+      setTelemetryRange(hours) {
+        this.telHours = Number(hours) || C.TELEMETRY.DEFAULT_RANGE_HOURS;
+        this.telPin = false;
+        this.loadTelemetry(false);
+      },
+
+      setTelemetryTzMode(mode) {
+        this.telTzMode = mode;
+        this.$nextTick(() => {
+          this.renderTelemetryCharts();
+          this.syncTelemetryCursorDom();
+        });
+      },
+
+      jumpTelemetryDate(dateStr) {
+        if (!dateStr) return;
+        this.telEndUtc = `${dateStr}T23:59:59Z`;
+        this.telPin = false;
+        this.loadTelemetry(false);
+      },
+
+      jumpTelemetryNow() {
+        this.telEndUtc = null;
+        this.telPin = false;
+        this.telTbMenuOpen = false;
+        this.loadTelemetry(false);
+      },
+
+      stepTelemetryIssue(delta) {
+        if (!this.telData) return;
+        const starts = this.telData.issueStarts;
+        const target =
+          delta < 0
+            ? [...starts].reverse().find((i) => i < this.telCur)
+            : starts.find((i) => i > this.telCur);
+        if (target != null) this.goToTelemetryBucket(target);
+      },
+
+      goToTelemetryBucket(idx) {
+        if (!this.telData || !this.telData.bucketMs.length) return;
+        const maxIdx = this.telData.bucketMs.length - 1;
+        this.telPin = true;
+        this.telCur = Math.min(maxIdx, Math.max(0, Number(idx) || 0));
+        if (this.telCur < this.telLo || this.telCur > this.telHi) {
+          this.telLo = 0;
+          this.telHi = maxIdx;
+          this.$nextTick(() => this.renderTelemetryCharts());
+        }
+        this.$nextTick(() => {
+          this.syncTelemetryCursorDom();
+          const tr = document.getElementById("tel-tracks");
+          if (tr && typeof tr.scrollIntoView === "function") {
+            tr.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
+        });
+      },
+
+      toggleTelemetryCam(camId) {
+        if (!this.telData) return;
+        const next = new Set(this.telHiddenCamIds);
+        if (next.has(camId)) {
+          next.delete(camId);
+        } else if (next.size < this.telData.cams.length - 1) {
+          next.add(camId);
+        }
+        this.telHiddenCamIds = [...next];
+        this.$nextTick(() => {
+          this.renderTelemetryCharts();
+          this.syncTelemetryCursorDom();
+        });
+      },
+
+      isTelemetryCamVisible(camId) {
+        return !this.telHiddenCamIds.includes(camId);
+      },
+
+      toggleTelemetryDiagExpand(camId) {
+        const exp = Object.assign({}, this.telExpandedDiagCams);
+        const col = Object.assign({}, this.telCollapsedDiagCams);
+        const currentlyExpanded = Boolean(exp[camId] || (this.telPin && !col[camId]));
+        if (currentlyExpanded) {
+          delete exp[camId];
+          col[camId] = true;
+        } else {
+          delete col[camId];
+          exp[camId] = true;
+        }
+        this.telExpandedDiagCams = exp;
+        this.telCollapsedDiagCams = col;
+      },
+
+      async ackTelemetryIncident(inc) {
+        if (!this.isAdmin || !inc) return;
+        try {
+          const nextAck = !Boolean(inc.ackAt);
+          const res = await API.ackTelemetryIncident(
+            inc.key,
+            inc.cameraId,
+            inc.startedAtUtc,
+            nextAck
+          );
+          inc.ackAt = res.ack_at_utc || null;
+          this.pushToast(nextAck ? "Incident acknowledged" : "Acknowledgement cleared", "info");
+        } catch (err) {
+          this.pushToast((err && err.detail) || "Failed to update acknowledgement", "error");
+        }
+      },
+
+      async saveTelemetryIncidentNote(inc) {
+        if (!this.isAdmin || !inc) return;
+        const raw = String(this.telNoteDrafts[inc.key] || "").trim().slice(0, C.TELEMETRY.NOTE_MAX_LEN);
+        if (!raw) return;
+        try {
+          const note = await API.addTelemetryIncidentNote(
+            inc.key,
+            inc.cameraId,
+            inc.startedAtUtc,
+            raw
+          );
+          inc.notes = (inc.notes || []).concat([note]);
+          this.telNoteDrafts = Object.assign({}, this.telNoteDrafts, { [inc.key]: "" });
+          this.pushToast("Note saved", "info");
+        } catch (err) {
+          this.pushToast((err && err.detail) || "Failed to save note", "error");
+        }
+      },
+
+      copyTelemetryDiagnostics(inc, btnEl) {
+        const text = TEL.buildDiagnosticCopyText(inc, this.telActiveTz, this.telTzLabel);
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          navigator.clipboard
+            .writeText(text)
+            .then(() => {
+              if (btnEl) btnEl.textContent = "Copied";
+              setTimeout(() => {
+                if (btnEl) btnEl.textContent = "Copy diagnostics";
+              }, 1500);
+            })
+            .catch(() => this.pushToast("Clipboard copy failed", "error"));
+        }
+      },
+
+      exportTelemetryBundle() {
+        this.telTbMenuOpen = false;
+        window.location.href = API.exportTelemetryUrl(
+          this.telHours,
+          this.telEndUtc,
+          this.telActiveTz || "UTC"
+        );
       },
 
       // --- View 4: Unified Per-Camera Sheet ---
@@ -5536,6 +6503,12 @@
             this.mobileMenuOpen = false;
           } else if (this.route === C.ROUTES.RECORDINGS && this.recRange.active) {
             this.clearRecRangeSelection();
+          } else if (this.route === C.ROUTES.TELEMETRY && this.telTbMenuOpen) {
+            this.telTbMenuOpen = false;
+          } else if (this.route === C.ROUTES.TELEMETRY && this.telPin) {
+            this.telPin = false;
+            this.telCur = this.telHi;
+            this.syncTelemetryCursorDom();
           }
           return;
         }

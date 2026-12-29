@@ -248,17 +248,17 @@ Add `summarize_daily_volume_by_camera(start_utc, end_utc, tz_name) -> list[Daily
 ### Phase T2 — Telemetry Sampler, Service & REST Endpoints
 - [x] Implement `TelemetrySampler` & `LinuxHostMetricsReader` (`app/services/telemetry_sampler.py`) wired into `RecorderManager` & `app/bootstrap.py` (5-min ring buffer + 7-day pruning + real `/proc` CPU/mem/thermal readouts).
 - [x] Implement `TelemetryService` (`app/services/telemetry_service.py`), frozen DTOs (`app/schemas/telemetry.py`), and register `/api/telemetry/window`, `/api/telemetry/incidents/{key}/ack`, `/api/telemetry/incidents/{key}/notes`, `/api/telemetry/export` in `app/web/routers/telemetry.py` + `app/web/app_factory.py`.
-- [ ] Add `window.nvrHeartbeat()` update hook on SSE messages and `/api/telemetry/window` polls (`STALE_S = 15` stale alert trigger — wired in Phase T3 UI).
+- [x] Add `window.nvrHeartbeat()` update hook on SSE messages and `/api/telemetry/window` polls (`STALE_S = 15` stale alert trigger — wired in Phase T3 UI).
 - [x] Write unit & integration/RBAC tests (`tests/unit/test_telemetry_sampler.py`, `tests/integration/test_telemetry_api.py`).
 
 ### Phase T3 — 1:1 Frontend CSS, ECharts Modules & View 3 Markup
-- [ ] Author 1:1 semantic styles from `nvr-forge-telemetry_v3.html` in [frontend/input.css](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/frontend/input.css) mapped to NVR-Forge `--rgb-*` theme & 6-accent tokens (all `10px` prototype fonts normalized to `11px`, `overflow-x: clip`, coarse-pointer `>=40px/44px` touch targets) and compile [app/static/css/app.css](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/css/app.css).
-- [ ] Split View 3 JS cleanly (`1 file = 1 responsibility`):
+- [x] Author 1:1 semantic styles from `nvr-forge-telemetry_v3.html` in [frontend/input.css](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/frontend/input.css) mapped to NVR-Forge `--rgb-*` theme & 6-accent tokens (all `10px` prototype fonts normalized to `11px`, `overflow-x: clip`, coarse-pointer `>=40px/44px` touch targets) and compile [app/static/css/app.css](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/css/app.css).
+- [x] Split View 3 JS cleanly (`1 file = 1 responsibility`):
   - `app/static/js/telemetry_charts.js`: ECharts bitrate (`p10–p90`, offline red `markArea`), 6 mini sparklines with dashed `THR` lines, and 14-day stacked volume bars with camera toggle pills.
   - `app/static/js/telemetry_ctrl.js`: Timeline scrubber (`rAF` cursor sync, drag-to-zoom `.sel`, `←`/`→` 5-min step), Inspector card builder, Incident accordion + 4-stage ladder + step timeline, and diagnostic JSON bundle export.
-- [ ] Replace View 3 section in [app/static/index.html](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/index.html) matching `nvr-forge-telemetry_v3.html` 1:1, wire into [app/static/js/app.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/app.js) + `openRecordingsAt(cameraId, epochMs)` View 2 deep-links, and keep Admin Audit Log tab accessible.
+- [x] Replace View 3 section in [app/static/index.html](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/index.html) matching `nvr-forge-telemetry_v3.html` 1:1, wire into [app/static/js/app.js](file:///Users/manojbiswas/Documents/Projects/Nvr-Forge/app/static/js/app.js) + `openRecordingsAt(cameraId, epochMs)` View 2 deep-links, and keep Admin Audit Log tab accessible.
 
 ### Phase T4 — Exhaustive Verification & Exit Gate
-- [ ] Add UI contract tests (`tests/ui/test_telemetry_redesign_ui.py`) asserting zero CDN links, zero sub-11px (`text-[10px]` / `font-size: 10px`), zero emojis, zero `100vh`, vendored `echarts.min.js` load order, compiled CSS parity, and View 2 deep-link wiring.
+- [x] Add UI contract tests (`tests/ui/test_telemetry_redesign_ui.py`) asserting zero CDN links, zero sub-11px (`text-[10px]` / `font-size: 10px`), zero emojis, zero `100vh`, vendored `echarts.min.js` load order, compiled CSS parity, and View 2 deep-link wiring.
 - [ ] Run full automated suite on `lab`: `ruff check .`, `mypy --strict app tests`, `docker compose --profile test run --rm nvr-test`, and `pytest -s tests/integration` (`>= 95%` / target `99.9%+` branch coverage).
 - [ ] Live visual & interactive sign-off on `lab` (`50ft Road` & `30ft Road1`) across Dark/Light themes, desktop (`1280px+`), tablet (`<=1000px`), and phone (`<=700px`): synchronized cursor, drag-to-zoom, 7 alert rules, incident ack/notes persistence, JSON export, and View 2 footage jump.
