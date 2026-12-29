@@ -175,6 +175,13 @@ def test_build_incidents_and_ladder_all_branches_and_projection() -> None:
     assert by_cam["c_live"].ack_by == "admin"
     assert len(by_cam["c_live"].notes) == 1
 
+    # Direct _infer_stage_from_events branches (unrelated event -> off vs gap)
+    from app.domain.telemetry import _infer_stage_from_events
+
+    unrelated = [EventEntry(3, "2026-12-28T10:01:00Z", "c", CameraEventType.ONLINE.value, "")]
+    assert _infer_stage_from_events(["off"], unrelated) == 0
+    assert _infer_stage_from_events(["gap"], []) == 3
+
     # Storage projection edge cases (empty, 0B/day, positive rate)
     assert project_storage_days_left(100, 10, []) == (0.0, None)
     assert project_storage_days_left(100, 10, [DailyCameraVolume("2026-12-28", "c1", 0)]) == (

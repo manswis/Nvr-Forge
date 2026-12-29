@@ -288,6 +288,7 @@ class AppConstants:
     RETENTION_DEFAULT_MAX_STORAGE_GB: float = 0.0
     BYTES_PER_GB: int = 1024 * 1024 * 1024
     SECONDS_PER_DAY: int = 86400
+    SECONDS_PER_HOUR: int = 3600
     SECONDS_PER_MINUTE: int = 60
     MINUTES_PER_HOUR: int = 60
 

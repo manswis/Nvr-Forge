@@ -145,7 +145,11 @@ def _classify_camera_state(
 ) -> str:
     """Map camera schedule + worker telemetry to canonical ``rec|idle|off|missed|gap``."""
     if not cam.enabled or not eff.should_record:
-        if worker is not None and worker.state in {WorkerState.OFFLINE, WorkerState.SLOT_BUSY}:
+        if worker is not None and worker.state in {
+            WorkerState.OFFLINE_BACKOFF,
+            WorkerState.SLOT_BUSY,
+            WorkerState.AUTH_LOCKED,
+        }:
             return "off"
         return "idle"
     if not storage_healthy:
@@ -154,7 +158,12 @@ def _classify_camera_state(
         return "off"
     if worker.state == WorkerState.STREAMING and worker.mediamtx_recording:
         return "rec"
-    if worker.state in {WorkerState.OFFLINE, WorkerState.SLOT_BUSY, WorkerState.PAUSED}:
+    if worker.state in {
+        WorkerState.OFFLINE_BACKOFF,
+        WorkerState.SLOT_BUSY,
+        WorkerState.AUTH_LOCKED,
+        WorkerState.PAUSED_FOR_APP,
+    }:
         return "missed"
     return "gap"
 

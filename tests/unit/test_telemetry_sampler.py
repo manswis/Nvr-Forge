@@ -77,11 +77,11 @@ def test_linux_host_metrics_reader_valid_corrupt_and_missing(tmp_path: Path) -> 
     (proc_dir / "stat").write_text("cpu  bad 0 0 0\n", encoding="utf-8")
     assert reader._read_cpu_pct() is None
 
-    # Reset and compute real delta (50% busy across 1000 jiffies)
+    # Reset and compute real delta (300 busy / 800 total = 37.5%)
     reader._prev_cpu = (800, 1000)
     (proc_dir / "stat").write_text("cpu  350 0 150 1300 0 0 0 0\n", encoding="utf-8")
     snap2 = reader.read_snapshot()
-    assert snap2.cpu_pct == 50.0
+    assert snap2.cpu_pct == 37.5
 
 
 @pytest.mark.unit
@@ -110,8 +110,10 @@ def test_telemetry_sampler_deltas_states_incidents_and_prune(tmp_path: Path) -> 
 
     # Tick 0: c_rec offline -> opens incident; c_idle offline; c_dis idle
     w0 = {
-        "c_rec": WorkerTelemetry("c_rec", WorkerState.OFFLINE, bytes_rx=1000, dropped_frames=0),
-        "c_idle": WorkerTelemetry("c_idle", WorkerState.OFFLINE),
+        "c_rec": WorkerTelemetry(
+            "c_rec", WorkerState.OFFLINE_BACKOFF, bytes_rx=1000, dropped_frames=0
+        ),
+        "c_idle": WorkerTelemetry("c_idle", WorkerState.OFFLINE_BACKOFF),
     }
     rows0 = sampler.collect_and_persist_once(
         cameras=cams,
