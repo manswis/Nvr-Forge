@@ -17,7 +17,7 @@ from app.db.recording_repo import SqliteRecordingRepository
 from app.db.settings_repo import SqliteSettingsRepository
 from app.db.telemetry_repo import SqliteTelemetryRepository
 from app.domain.enums import UserRole
-from app.domain.models import CameraRecord, DiskUsageStats, MountEntry, RecordingClip
+from app.domain.models import AuthPrincipal, CameraRecord, DiskUsageStats, MountEntry, RecordingClip
 from app.domain.telemetry import TelemetrySampleRow
 from app.services.auth_service import AuthService, SessionTokenSigner
 from app.services.camera_service import CameraService
@@ -53,7 +53,7 @@ class _StubInspector:
         self._path = path
 
     def read_mounts(self) -> list[MountEntry]:
-        return [MountEntry("/", "ext4", read_only=False)]
+        return [MountEntry("/dev/sdb1", str(self._path.resolve()), "ext4", ("rw",))]
 
     def stat_device_id(self, path: Path) -> int:
         return 1
@@ -64,7 +64,14 @@ class _StubInspector:
 
 
 class _StubProxyHttp:
-    async def fetch(self, method: str, url: str, headers: dict[str, str], body: bytes | None = None):
+    async def forward(
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        content: bytes,
+        timeout_sec: float,
+    ) -> tuple[int, dict[str, str], bytes]:
         return 200, {}, b""
 
 
@@ -80,13 +87,32 @@ class _StubTranscoder:
 
 
 class _StubNetSdk:
-    async def setup_rpc(self, camera, password: str, body: dict[str, object]):
+    async def send_setup_rpc(
+        self, camera: CameraRecord, password: str, request_body: dict[str, object]
+    ) -> dict[str, object]:
         return {}
 
 
 class _StubWebhookHttp:
-    async def post_json(self, url: str, payload: dict[str, object], timeout_sec: float) -> int:
-        return 200
+    async def get_json(
+        self, url: str, headers: dict[str, str], timeout_sec: float
+    ) -> tuple[int, str]:
+        raise NotImplementedError
+
+    async def post_form(
+        self, url: str, form_data: dict[str, str], headers: dict[str, str], timeout_sec: float
+    ) -> tuple[int, str]:
+        raise NotImplementedError
+
+    async def request_json(
+        self,
+        method: str,
+        url: str,
+        body: dict[str, object] | None,
+        headers: dict[str, str],
+        timeout_sec: float,
+    ) -> tuple[int, str]:
+        return 200, "{}"
 
 
 class _StubIpcClient:
@@ -167,14 +193,19 @@ def _build_env(
         provider_service=ProviderService(build_default_provider_registry(), prov_repo, cam_repo, ev_repo, vault),
         camera_service=CameraService(cam_repo, ev_repo, vault),
         usb_guard=usb_guard,
-        stream_proxy=StreamProxyService(cam_repo, "pw", _StubProxyHttp()),
+        stream_proxy=StreamProxyService(
+            camera_repo=cam_repo,
+            internal_password="pw",
+            http_client=_StubProxyHttp(),
+        ),
         vod_service=VodService(
-            rec_repo,
-            cam_repo,
-            ev_repo,
-            storage_dir / "recordings",
-            ClipLeaseManager(tmp_path / "leases", clock=clock),
-            _StubTranscoder(),
+            recording_repo=rec_repo,
+            camera_repo=cam_repo,
+            event_repo=ev_repo,
+            recordings_root=storage_dir / "recordings",
+            lease_manager=ClipLeaseManager(tmp_path / "leases", clock=clock),
+            compat_cache_dir=tmp_path / "compat",
+            transcoder=_StubTranscoder(),
             clock=clock,
         ),
         netsdk_client=NetSdkClient(cam_repo, ev_repo, vault, _StubNetSdk()),
@@ -193,7 +224,13 @@ async def test_telemetry_window_triage_rbac_and_export(tmp_path: Path) -> None:
     cam_repo.upsert(CameraRecord("cam_1", "50ft Road", "6233744713", 0, "admin", "v1:x"))
     admin_user = auth_svc.bootstrap_admin("admin", "StrongPass123!")
     _, admin_cookie = auth_svc.authenticate_password("admin", "StrongPass123!")
-    auth_svc.create_user(admin_user, "viewer1", "StrongPass123!", UserRole.VIEWER)
+    admin_principal = AuthPrincipal(
+        actor_id=admin_user.id,
+        username=admin_user.username,
+        role=UserRole.ADMIN,
+        auth_kind="session",
+    )
+    auth_svc.create_user(admin_principal, "viewer1", "StrongPass123!", UserRole.VIEWER)
     _, viewer_cookie = auth_svc.authenticate_password("viewer1", "StrongPass123!")
 
     tel_repo.upsert_samples([
