@@ -2344,7 +2344,7 @@
                           <template x-for="(lbl, idx) in inc.ladder" :key="lbl">
                             <span
                               :class="idx === inc.fail ? 'f' : (idx > inc.fail ? 'k' : '')"
-                              x-text="(idx < inc.fail ? '✓ ' : (idx === inc.fail ? '✗ ' : '– ')) + lbl"
+                              x-text="(idx < inc.fail ? 'OK: ' : (idx === inc.fail ? 'FAIL: ' : 'SKIP: ')) + lbl"
                             ></span>
                           </template>
                         </div>

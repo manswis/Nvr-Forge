@@ -206,7 +206,7 @@ class TelemetryService:
         persisted_map = {inc.incident_key: inc for inc in persisted_incs}
         raw_notes = self._telemetry_repo.list_notes_for_incidents(list(persisted_map.keys()))
         notes_map = {k: tuple(v) for k, v in raw_notes.items()}
-        events = self._event_repo.list_recent(limit=AppConstants.EVENT_LOG_QUERY_LIMIT_MAX)
+        events = self._event_repo.list_events(limit=AppConstants.TELEMETRY_EVENTS_QUERY_LIMIT)
         incidents = build_incidents_and_ladder(
             bucket_keys, cam_series, events, persisted_map, notes_map
         )

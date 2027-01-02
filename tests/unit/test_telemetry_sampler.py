@@ -180,7 +180,7 @@ def test_telemetry_sampler_deltas_states_incidents_and_prune(tmp_path: Path) -> 
     assert by_cam1["__host__"].dropped_frames == 45
 
     incs = repo.list_incidents_in_range("2026-12-28T09:00:00Z", "2026-12-28T11:00:00Z")
-    rec_inc = [i for i in incs if i.camera_id == "c_rec"][0]
+    rec_inc = next(i for i in incs if i.camera_id == "c_rec")
     assert rec_inc.ended_at_utc == "2026-12-28T10:05:00Z"
 
     # Storage unhealthy + missing worker branches

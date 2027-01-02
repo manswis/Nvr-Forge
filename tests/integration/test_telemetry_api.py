@@ -17,7 +17,7 @@ from app.db.recording_repo import SqliteRecordingRepository
 from app.db.settings_repo import SqliteSettingsRepository
 from app.db.telemetry_repo import SqliteTelemetryRepository
 from app.domain.enums import UserRole
-from app.domain.models import CameraRecord, MountEntry, DiskUsageStats, RecordingClip
+from app.domain.models import CameraRecord, DiskUsageStats, MountEntry, RecordingClip
 from app.domain.telemetry import TelemetrySampleRow
 from app.services.auth_service import AuthService, SessionTokenSigner
 from app.services.camera_service import CameraService
